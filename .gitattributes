@@ -1,0 +1,21 @@
+* text=auto eol=lf
+
+# Unity serialised files merge as text
+*.meta text
+*.unity text
+*.prefab text
+*.asset text
+*.mat text
+
+# Binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.psd binary
+*.fbx binary
+*.glb binary
+*.mp4 binary
+*.mov binary
+*.wav binary
+*.ttf binary
+*.otf binary

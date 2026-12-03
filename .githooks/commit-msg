@@ -1,0 +1,50 @@
+#!/bin/sh
+# Checks commit messages against CONTRIBUTING.md.
+
+msg_file="$1"
+# Drop comment lines and everything below a verbose-commit scissors line.
+msg=$(sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$msg_file")
+header=$(printf '%s\n' "$msg" | sed -n '1p')
+
+fail() {
+    echo "commit-msg: $1" >&2
+    echo "See CONTRIBUTING.md for the commit message format." >&2
+    exit 1
+}
+
+# Git's own merge messages are left alone.
+case "$header" in
+    "Merge "*) exit 0 ;;
+esac
+
+types='feat|fix|docs|style|refactor|perf|test|chore'
+
+if ! printf '%s\n' "$header" | grep -Eq "^(($types)(\([a-z0-9-]+\))?|revert): .+"; then
+    fail "header must look like '<type>(<scope>): <subject>'"
+fi
+
+subject=$(printf '%s\n' "$header" | sed -E 's/^[^:]+: //')
+
+if ! printf '%s\n' "$header" | grep -q '^revert: '; then
+    case "$subject" in
+        [[:upper:]]*) fail "subject must not start with a capital letter" ;;
+    esac
+fi
+
+case "$subject" in
+    *.) fail "subject must not end with a full stop" ;;
+esac
+
+if printf '%s\n' "$msg" | grep -Eq '^.{101,}$'; then
+    fail "no line may be longer than 100 characters"
+fi
+
+if printf '%s\n' "$msg" | grep -Eiq '^co-authored-by:.*(claude|anthropic|copilot|openai|cursor|gemini|\[bot\])'; then
+    fail "no AI co-author lines"
+fi
+
+if printf '%s\n' "$msg" | grep -Eiq 'generated with .*(claude|copilot|cursor|chatgpt|gemini)'; then
+    fail "no 'generated with' footers"
+fi
+
+exit 0

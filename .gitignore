@@ -1,0 +1,61 @@
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Unity projects, wherever they sit in the repo (spikes, plugin dev project)
+**/[Ll]ibrary/
+**/[Tt]emp/
+**/[Oo]bj/
+**/[Bb]uilds/
+**/[Ll]ogs/
+**/[Uu]ser[Ss]ettings/
+**/[Mm]emoryCaptures/
+**/[Rr]ecordings/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.unityproj
+*.apk
+*.aab
+*.unitypackage
+crashlytics-build.properties
+
+# Xcode / Swift
+xcuserdata/
+DerivedData/
+*.xcuserstate
+.build/
+.swiftpm/
+*.ipa
+*.dSYM/
+
+# C++ / CMake / Android native
+build/
+cmake-build-*/
+out/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+compile_commands.json
+.cxx/
+.gradle/
+local.properties
+# Native build outputs. If prebuilt libraries are ever shipped inside a plugin,
+# add an explicit exception for that plugin's folder here.
+*.o
+*.a
+*.so
+*.dylib
+
+# Local environment and secrets
+.env
+.env.*
