@@ -1,0 +1,572 @@
+# Onlooker: design for the first release
+
+Written 2026-12-06, when the spikes ended. It turns their answers into what to
+build. Read [PLAN.md](PLAN.md) first for the goal and the milestones, and
+[PROTOCOL.md](PROTOCOL.md) for the wire format.
+
+Two kinds of statement appear here, and they are marked:
+
+- **Proven**: measured in a spike. The number and the place it came from are
+  given. Do not re-derive it; do not change it without measuring again.
+- **Proposed**: a design choice nobody has built yet. It is the best current
+  guess. If it turns out wrong, change it and say so here.
+
+## The spike code is the reference
+
+The spikes are throwaway, and none of their code moves into the product. But
+they work, on the real devices, and every detail below was read off them. When
+this page is unclear, read the code.
+
+| What | Where |
+|---|---|
+| Headset: QR readings, clock, pairing, alignment | `spikes/05-hardware-encode/quest/Assets/Spike/PhonePoseSpike.cs` |
+| Headset: extra camera, packing, readback, encoder thread | `spikes/05-hardware-encode/quest/Assets/Spike/VideoPicture.cs` |
+| Headset: packing shader | `spikes/05-hardware-encode/quest/Assets/Spike/Pack.shader` |
+| Headset: MediaCodec | `spikes/05-hardware-encode/quest/Assets/Plugins/Android/OnlookerEncoder.java` |
+| Headset: project settings, scene, build | `spikes/05-hardware-encode/quest/Assets/Editor/SpikeSetup.cs` |
+| Phone: tracking, QR, link, picture, recording | `spikes/05-hardware-encode/ios/Sources/Model.swift` |
+| Phone: decoder and compositing | `spikes/05-hardware-encode/ios/Sources/Decoder.swift` |
+| Alignment solved offline from a log, with a self-test | `spikes/03-phone-pose/analyse.py` |
+| Results, with numbers | `spikes/FINDINGS.md` |
+
+Spike 5 contains everything from spikes 3 and 4 that still matters. Of spikes
+1 to 4 only the findings are worth reading, and `analyse.py` above.
+
+## The parts
+
+```
+plugins/unity   Unity package. Runs inside the developer's app on the headset.
+                Owns: the extra camera, packing, the Quest adapter (QR
+                readings, room anchor), settings. C# with a thin binding.
+
+core            C++17 library with a C API. Runs on both devices.
+                Owns: protocol, link, clock, pose history, alignment, session
+                state, video packets, encoder and decoder backends.
+
+apps/ios        iPhone app. Owns: ARKit capture, the QR on screen, compositing,
+                preview, recording. Swift with a thin binding.
+```
+
+The rule for what goes where: if a second headset or a second phone platform
+would need the same code, it belongs in the core. If it touches an engine or
+an OS service that only exists on one platform, it belongs in the wrapper.
+
+### What the core must not depend on
+
+No engine, no UI, no platform SDK in the portable part. The alignment, the
+clock, the protocol and the session logic must build and run their tests on a
+Mac with nothing attached. That is what makes most of the work checkable
+without a headset on someone's head.
+
+Platform code (MediaCodec, VideoToolbox) sits behind one small interface each,
+in its own folder, compiled only for its OS.
+
+## How one frame travels
+
+Proven in spike 5; this is the flow to rebuild.
+
+1. The phone's tracking delivers a camera frame with a pose, 60 times a
+   second. The phone sends every pose. Every second frame is a key frame: the
+   phone keeps a copy of its camera image under the frame's timestamp.
+2. The headset converts the pose into its own coordinates (alignment, below).
+3. Up to 30 times a second the headset takes the newest key pose it has not
+   used, places the extra camera there with the phone's lens as projection,
+   and renders the app's content with a transparent background.
+4. A shader packs colour and alpha into one frame in the encoder's pixel
+   layout. The frame is read back from the GPU without blocking.
+5. A worker thread hands the frame to the hardware encoder with the pose's
+   timestamp as presentation time. The encoder's output goes out over TCP.
+6. The phone decodes each frame, finds the kept camera image with the same
+   timestamp, composites, shows the result and appends it to the recording.
+
+Measured: 30 frames a second end to end, none lost in a three minute take;
+about 60 ms from pose to frame arriving (median, to a stand-in on a Mac);
+content stays on a fast-moving hand in every frame.
+
+## Core
+
+### Clock
+
+See PROTOCOL.md. Keep the last 30 pongs, use the offset of the one with the
+shortest round trip. **Proven**: 5 ms round trip, about 2 ms a minute of drift.
+
+### Pose history
+
+- Poses arrive with the phone's timestamp, an epoch and a tracking state.
+- When the epoch changes, drop every stored pose: the older ones are in a
+  different coordinate system.
+- To get the pose at a given phone time, interpolate between the two poses
+  either side of it. Refuse if either is not in normal tracking, if they are
+  in different epochs, or if they are more than 0.1 s apart.
+- The phone's speed at a time is the distance between the poses 0.05 s before
+  and after it, divided by 0.1 s.
+
+**Proven** detail: poses come in bursts over Wi-Fi when the headset is sending
+little itself. Never assume one pose per frame.
+
+### Alignment
+
+The headset is the source of truth. Both devices know which way is down, so
+converting a phone position `p` into headset coordinates is
+
+```
+headset = turn(heading) * (scale * p) + offset
+rotation = turn(heading) * phone rotation
+```
+
+where `turn` is a rotation about the vertical.
+
+Conventions, so that every formula on this page has one meaning:
+
+- All alignment maths is in the headset's convention, which is Unity's:
+  left-handed, y up, metres. Positions and rotations on the headset side are
+  relative to the room anchor.
+- The phone's values arrive right-handed. They are flipped on arrival
+  (PROTOCOL.md, "Coordinates"), before anything else touches them.
+  **Proposed**: the core does the flip when it decodes a message, so no
+  wrapper can forget it.
+- `turn(h)` takes `(x, y, z)` to `(x cos h + z sin h, y, -x sin h + z cos h)`.
+  As a quaternion `(x, y, z, w)` it is `(0, sin(h/2), 0, cos(h/2))`.
+- Quaternions multiply the usual way: `a * b` applies `b` first.
+  `replay.py` has the few lines of quaternion code spelled out.
+
+In the formula above, `scale` is 1 unless sightings
+more than 1 m apart say otherwise (the two devices measured distance 1.2%
+differently in one run), and is only accepted between 0.97 and 1.03.
+
+Everything on the headset side is stored relative to a spatial anchor, not the
+headset's own origin. The origin moves when the user recentres; the anchor
+does not. **Proven** in spike 3, run 7.
+
+#### Inputs
+
+One matched reading per sighting of the QR:
+
+- from the headset adapter: the centre of the QR, its rotation and its width,
+  with the headset's time of the reading;
+- from the pose history: where the phone's screen centre was at that moment,
+  `pose.position + pose.rotation * lever`, and the phone's rotation.
+
+A reading is dropped when:
+
+| Rule | Value | Why |
+|---|---|---|
+| Width differs from the stated size | more than 3% | Those readings are at the wrong distance (spike 2) |
+| Head turning | over 15 degrees a second in the last 0.5 s | The reading is up to 0.3 s old |
+| Head moving | over 0.05 m/s in the last 0.5 s | Same |
+| Phone moving | over 0.08 m/s | The moment of the reading is only roughly known |
+| Different epoch, or older than 20 s | | Not the same coordinate system; stale |
+
+The headset's QR readings carry no timestamp and arrive about twice a second.
+How late they are is estimated: the fit from positions is run for delays from
+0 to 0.4 s in steps of 0.04 s, and the delay with the smallest error wins.
+Nothing changes unless all of this holds: at least 12 readings that have a
+phone pose at every one of the eleven delays, the fit succeeds at every delay
+(so at least 12 cm of sideways spread), and the best and worst errors differ
+by more than 2 mm. Spike 3
+measured delays between 100 and 260 ms, different from run to run. The start
+value is 0.16 s. With the phone held still nothing can tell delays apart, and
+the delay does not matter. A reading waits 0.15 s before it is matched, so the
+poses either side of it have arrived.
+
+#### Two ways to the heading
+
+**From positions.** Closed form over the matched points: remove both means,
+then
+
+```
+heading = atan2( sum(q.x * p.z - q.z * p.x), sum(q.x * p.x + q.z * p.z) )
+```
+
+with `p` the phone points and `q` the headset points. Fit, drop points further
+out than the larger of 8 mm and three times the sorted residual at index
+`n / 4`, fit again, up to four times, stopping when nothing more is dropped
+or fewer than 6 points would be left. Its doubt in degrees is
+`max(fit error, 2 mm) / sideways spread`. It needs at least 12 cm of sideways
+spread to say anything. Height differences and movement towards the headset do
+not help.
+
+**From the QR's orientation.** For each reading,
+
+```
+m = qr rotation * QrToCamera * inverse(phone rotation)
+```
+
+should be a pure turn about the vertical. `QrToCamera` is the fixed rotation
+between the QR's axes and the camera's, `(-0.7071, 0.7071, 0, 0)` as a Unity
+quaternion: the code is upright on a portrait screen and the camera's image is
+landscape. It belongs to the axes MR Utility Kit gives a QR code; another
+source of readings needs its own.
+
+- If `m` turns the up direction more than 2 degrees away from up, the reading
+  is dropped.
+- The reading's heading is `atan2(-v.z, v.x)` with `v = m * (1, 0, 0)`.
+- The heading is the middle one of these. Exactly: take each angle's
+  difference from the first reading's, wrapped to -180..180; sort; take
+  element `n / 2` (whole-number division, so the upper of two middle values,
+  never their mean); add the first reading's angle back.
+- They must agree within 2 degrees: sorted element `9n / 10` minus sorted
+  element `n / 10`.
+- The offset: compute `q - turn * (scale * p)` for every point and take the
+  mean. Each point's miss is its distance from that mean. Drop the points
+  whose miss is over the larger of 8 mm and three times the sorted miss at
+  index `n / 4`. The offset is the mean of the rest.
+- The doubt of a heading found this way is taken as 1.2 degrees.
+
+The indexes matter. With 6 or 12 readings a textbook median gives a different
+answer, and the replay check below will fail.
+
+The positions win when their doubt is 1.2 degrees or less, or when there are
+no usable orientations.
+
+#### When pairing ends
+
+The fit runs once a second, not on every reading. Pairing ends at the first
+run where there are at least 6 readings, spread over at least 2 s, and either
+the doubt is 0.4 degrees or less, or the phone has been still (under 0.02 m/s)
+for 1.5 s. Then the alignment is frozen.
+
+**Proven**: 5 to 7.5 s from first sight of the QR to locked, with the phone
+held still. The quick heading is good to about 1 degree (0.1 to 1.7 against
+the position heading in seven logs; 0.94 between two pairings of one take).
+
+What 1 degree costs: the error pivots around the pairing spot. Content sits
+off by 1.7 cm for each metre between it and the pairing spot. Pair near the
+wearer. The app should say so.
+
+#### After pairing
+
+- A QR seen again is scored, not used: how far is it from where the alignment
+  puts the phone's screen? That number is the honest check of the alignment,
+  and is free whenever the screen faces the headset.
+- Four such sightings within a few seconds, later than 3 s after locking,
+  mean the user is showing the QR on purpose: pair again.
+- While pairing again, the old alignment stays in use, with one exception
+  the spike has and the logs contain. If four readings in a row are more than
+  25 mm from where the alignment puts them, the readings from before the
+  first of the four are thrown away and the offset alone is refitted at once,
+  keeping the old heading (`CheckPoint` and `OffsetOnly` in
+  `PhonePoseSpike.cs`). It shows in a log as a `fit` with `offsetOnly`. The
+  full fit then replaces it when pairing ends. A re-scan far from the first
+  pairing spot triggers this, as in `take1.jsonl`. Keep the rule: it decides
+  which readings the second pairing uses.
+- A new epoch from the phone is not handled beyond dropping stored poses. The
+  phone warns its user (below). The moving mode will deal with it.
+
+#### Testing it without devices
+
+Every spike session wrote a log: each QR reading as the headset saw it
+(`qr`), each phone message with its arrival time (`pose`, `pong`, `info`, with
+`hr`), and what the live fit produced (`fit`, `lock`, `check`). Replaying a
+log through the new solver must give the logged `lock` and `check` values.
+
+| Log | What it holds |
+|---|---|
+| `spikes/05-hardware-encode/Captures/take1.jsonl` | Pairing by orientation, a re-scan 2.05 m away (error 4.7 cm), a second pairing |
+| `spikes/04-first-picture/Captures/run3.jsonl` | Tripod: pairing, re-scan 0.8 m away (1.4 cm), second pairing 0.13 degrees from the first |
+| `spikes/04-first-picture/Captures/run1.jsonl`, `run2.jsonl` | Pairing by positions, the slow old way |
+| `spikes/03-phone-pose/Captures/run1.jsonl` to `run8.jsonl` | Longer walks, drift, a 12 cm map jump (run 7), scale (run 7) |
+
+The exact match is to the live values in the same log. Older logs were made by
+older versions of the rules, so replaying them gives a comparison, not an
+equality.
+
+This is known to work. `spikes/05-hardware-encode/replay.py <log>` does it in
+Python for the path the last takes used (heading from the QR's orientation,
+phone held still). On `take1.jsonl` and on spike 4's `run3.jsonl` it matches
+the live values to 0.0002 degrees and 0.01 mm, and gives the same re-scan
+errors (47.1 mm and 14.1 mm). It is the oracle for the new solver: same
+inputs, same outputs.
+
+What the replay does not cover:
+
+- **When to lock.** It takes the moments from the log's `lock` lines and
+  works out the values at those moments. So the test for the new solver has
+  two parts. First, asked for a fit at the logged lock times, it gives the
+  logged values. Second, driven by a once-a-second tick, it decides to lock
+  on its own; the tick's phase can be read off the log's `fit` lines, which
+  are written at each run that produced a fit.
+- **The fit from positions and the choice of delay.** The oracle for those is
+  `PhonePoseSpike.cs` itself. Test them on made-up points with a known
+  answer; `spikes/03-phone-pose/analyse.py --selftest` shows the pattern,
+  though its own fit is an older search, not the closed form.
+
+Two details the replay had to get right, both about time: a reading counts
+for a fit only once it has waited its 0.15 s, and the clock offset used for a
+reading is the one known at that moment, not a later, better one.
+
+### Session
+
+**Proposed.** One state machine, the same on both devices, so both can show
+the user the same words:
+
+```
+idle -> connecting -> pairing -> live -> (pairing again | lost) -> live
+```
+
+Version 0 has no notion of a lost link. See PROTOCOL.md for what is missing.
+
+### Video
+
+The core owns the packet format and the two backends.
+
+**Encoder, Android. Proven** with Java `MediaCodec` fed from memory:
+
+- Hardware encoders `c2.qti.hevc.encoder` and `c2.qti.avc.encoder`, 1440 by
+  2160 and (on the desk only, never drawn on the phone) 1920 by 2160, 30 fps, 12 Mbit/s constant, key frame every second,
+  no B-frames, real-time priority, parameter sets in front of key frames,
+  BT.709 video range. If the encoder refuses the extra settings, fall back to
+  size, colour format, bit rate, frame rate and key interval only.
+- Input by `getInputImage`. The encoder wants rows of 1536 bytes for a frame
+  1440 wide. Read the row and pixel strides from the image; never assume
+  them.
+- A frame costs 3.2 ms to copy in and 7 to 11 ms to encode.
+- If no input buffer is free, drop the frame and count it. Never wait.
+
+**Proposed**: use the NDK's `AMediaCodec` from C++, so the plugin ships one
+native library and no Java. Nobody has tried it here. If it costs more than a
+day, keep the Java class behind the same interface and move on.
+
+**Decoder, Apple. Proven** with VideoToolbox, on iPhone and on a Mac:
+
+- Split the payload at start codes. Parameter sets (H.264 types 7 and 8; HEVC
+  types 32, 33, 34) build the format description. Picture units go to the
+  decoder with a four-byte length in front of each instead of the start code.
+- A new decoder session whenever the parameter sets change.
+- Decode every frame, in order: each builds on the one before. Drawing may be
+  skipped when it falls behind; decoding may not.
+- Output `420YpCbCr8BiPlanarVideoRange`.
+
+Because VideoToolbox also runs on a Mac, the decoder is tested on the host:
+`spikes/05-hardware-encode/Captures/headset-stream.olv` is three seconds of
+the real headset's stream (91 packets, 90 frames, three key frames, HEVC,
+1440 by 2160). All 90 must decode. `spikes/05-hardware-encode/mac_check/`
+does this with the spike's decoder.
+
+### C API
+
+**Proposed.** Plain C, opaque handles, no callbacks into managed code from
+foreign threads: the wrapper polls. Functions return a status; nothing throws
+across the boundary. Times are doubles in seconds, positions three floats,
+rotations four floats `x, y, z, w` in the caller's convention, stated per
+function. Design it from the two wrappers' needs, not in the abstract; what
+each wrapper does is in the next two sections.
+
+**Proposed** ground rules for the build, none of them tried:
+
+- No third-party code in what ships, except a small JSON reader copied into
+  the tree if writing one is not worth it. A test framework fetched by CMake
+  is fine; it does not ship.
+- Android: `arm64-v8a` only. The spike's project has minimum API level 32.
+  Unity's NDK (r27c) is at
+  `/Applications/Unity/Hub/Editor/6000.5.2f1/PlaybackEngines/AndroidPlayer/NDK`.
+- Apple: a static library for iOS 17.0 and later (the spike's minimum) and
+  for the Mac, where the tests run.
+
+## Unity package
+
+The promise: installing the package is the whole integration.
+
+### What it does each frame
+
+As in "How one frame travels". The details that matter, all **proven**:
+
+- The extra camera is a normal camera, disabled, and enabled for one frame at
+  a time. Not stereo (`stereoTargetEye` none, `allowXRRendering` off).
+- Clear colour `(0, 0, 0, 0)`. Post-processing off: with it on, URP throws
+  the alpha away by default.
+- Target `ARGB32`, 24-bit depth, 4x MSAA.
+- The result is premultiplied alpha. URP's stock opaque, transparent,
+  particle and UI shaders all give correct alpha with no changes (spike 1).
+- Projection from the phone's `intr`:
+
+  ```
+  m[0,0] = 2 fx / w      m[0,2] = 1 - 2 cx / w
+  m[1,1] = 2 fy / h      m[1,2] = 2 cy / h - 1
+  m[2,2] = -(f + n) / (f - n)      m[2,3] = -2 f n / (f - n)      m[3,2] = -1
+  ```
+
+- Packing: one draw into an `R8_UNorm` target `width` by `3 * height`, which
+  is byte for byte the encoder's layout for a frame `width` by `2 * height`.
+  The shader file documents the rows.
+- The picture has the shape of the phone's camera image, the `width` and
+  `height` in `intr` (4:3 on the iPhone). Resolution is a setting; shape is
+  not. The phone scales the frame by width only, so another shape would not
+  line up.
+- Readback with `AsyncGPUReadback.RequestIntoNativeArray` into a pool of four
+  buffers. If none is free, drop the frame. Do not render a new frame while
+  two readbacks are outstanding.
+- The copy into the encoder happens on a worker thread, never on the main
+  thread.
+- Things only the wearer should see (the plugin's own status text) are kept
+  out of the extra view. The spike did it with layers, in a way the package
+  must not copy: it took layer 5, which is Unity's own UI layer, so an app's
+  UI would vanish from the picture, and it removed layer 6 from every camera
+  in the scene. The package may not claim or change the app's layers. How to
+  hide its own objects from one camera without that is not worked out.
+
+Cost, **proven** (Quest 3, 72 Hz, Vulkan, 1440 by 1080, 30 fps):
+
+| Scene | Extra view | App fps | GPU | CPU | Late frames |
+|---|---|---|---|---|---|
+| Plain | Off | 72 | 26% | 14% | About 0.1 a second |
+| Plain | On | 72 | 27% | 24% | None |
+| 1,000 lit spheres | Off | 72 | 82% | 25% | 0.6 to 1.1 a second |
+| 1,000 lit spheres | On | 72 | 88% | 40% | 2.1 to 2.6 a second |
+
+The package is not allowed to do worse than this. `bench.py` and
+`run_bench.sh` in spike 5 measure it; port the bench mode.
+
+### The Quest adapter
+
+Everything Meta-specific, behind one interface, so another headset can be
+added.
+
+- QR readings: MR Utility Kit trackables, with
+  `TrackerConfiguration.QRCodeTrackingEnabled`. Position, rotation, width and
+  payload per reading. About two readings a second.
+- The room anchor: an `OVRSpatialAnchor` created at pairing, on the floor
+  under the head.
+- Permissions: `com.oculus.permission.USE_ANCHOR_API` and
+  `com.oculus.permission.USE_SCENE` (Spatial Data, required for QR readings).
+  The prompt is the wearer's to answer.
+
+### Not proven, and the first things to find out
+
+The spikes ran in a project built for them. Nothing has been tried in someone
+else's app. Each of these is a small experiment, to do before building much
+on top:
+
+1. **Starting without a scene object.** `RuntimeInitializeOnLoadMethod`
+   creating the camera and the rest at launch. Expected to work.
+2. **QR readings without the MR Utility Kit object.** The spike's scene has
+   an `MRUK` object placed by `SpikeSetup.cs`, and the app may have its own
+   with other settings. Meta's documentation names a lower-level route in the
+   Core SDK, `OVRAnchor.Tracker`, "for full control"
+   ([trackables](https://developers.meta.com/vr/documentation/unity/unity-mr-utility-kit-trackables)).
+   Try that first: it would remove the dependency on MR Utility Kit. It must
+   give position, rotation, width and payload. Its axes may differ from MR
+   Utility Kit's, and the spike reads the centre and width from the
+   trackable's `PlaneRect`; `QrToCamera` and the centre must be checked again
+   against a pairing that is known to be right.
+3. **The permission.** Settled by the same page: the Spatial Data permission
+   (`com.oculus.permission.USE_SCENE`) is required for all tracking, QR codes
+   included. The package must request it and must work out what to show when
+   the user refuses.
+4. **Dependencies.** The spike uses Meta XR Core SDK 210 and MR Utility Kit
+   209. Proposed: the package depends on the Core SDK, and on MR Utility Kit
+   only if item 2 fails. An app built on Unity's OpenXR plugin without Meta's
+   SDK is then not supported in the first release; say so in the README.
+   Meta's docs note that many apps use Unity's XR Origin and not
+   `OVRCameraRig`, so do not rely on `OVRManager` or the rig's anchor objects
+   being in the scene (spike 1, setup notes). Find the head through the main
+   camera.
+5. **Manifest.** A build step that adds the permissions. Meta's own tooling
+   rewrites the manifest too; make sure the two do not fight.
+6. **The app's render pipeline settings.** HDR on, post-processing on the main
+   camera, a custom renderer feature, the built-in pipeline. First release:
+   URP only; detect the rest and say so in the settings page.
+7. **Passthrough materials.** Shaders that punch holes for passthrough have
+   not been looked at in the extra view.
+8. **90 and 120 Hz, and a worn headset.** All cost figures are at 72 Hz with
+   the headset on a desk, except the one real take.
+
+### Settings
+
+One page: on or off, resolution, frame rate, codec, bit rate, include in
+release builds (default off). The spike's start options (`width`, `height`,
+`fps`, `mbps`, `codec`) show which values were exercised.
+
+## iPhone app
+
+All **proven** in spike 5 unless marked.
+
+- `ARWorldTrackingConfiguration` with gravity alignment. Back wide camera
+  only; the front camera is never used.
+- The QR is drawn from its module grid at exactly 50 mm across, in the centre
+  of the screen: `lever` is measured to the screen's centre. iOS does not
+  report how many pixels make a millimetre. The spike has the iPhone 15 Pro's
+  figure written in (`App.swift`: 460 pixels per inch at 3 pixels per point).
+  The app needs that figure per phone model, next to `lever`, and must refuse
+  to pair on a model it has no figure for instead of guessing. It carries the
+  address the phone would send from on the local network (the code that finds
+  it is in `Model.swift`; listing interfaces does not show Wi-Fi on current
+  iOS). It is redrawn when the address changes.
+- Key images: every second camera frame is scaled to the picture's width and
+  kept, 24 deep.
+- Compositing: `colour + camera * (1 - alpha)` in linear light. The spike
+  does it with Core Image; the traps are in the next section. **Proposed**:
+  Metal, when depth is added. Core Image is fast enough for now.
+- The composite is drawn once, into a buffer that goes both to the screen and
+  to the recording. Recording is fragmented, so the file plays even if the
+  app is killed. A new file per pairing.
+- The picture is landscape in memory and rotated upright for the screen and
+  the file: 1080 by 1440.
+- A jump in tracking during a take raises the epoch and shows a red warning
+  telling the user to pair again.
+- `lever`, from the lens to the QR's centre, per phone model. Only
+  `iPhone16,1` is measured: `[47, -21, 8]` mm. `spikes/03-phone-pose/analyse.py`
+  solves it from a log. **Proposed** for unknown models: work it out from the
+  screen's size and the camera's position, and refine it from pairing data.
+- Local network and camera permission texts are in the spike's `project.yml`.
+
+Not built: a real interface (the spike shows status text), output to a screen,
+choosing what to record, anything for the moving mode.
+
+## Traps already paid for
+
+Each of these cost time in the spikes.
+
+**Unity and the headset**
+
+- Readback gives the frame in the order the shader wrote it; whether the
+  first row in memory is the top row depends on the graphics API. The spike
+  has a `flip` option. On Quest with Vulkan no flip was needed.
+- Poses arriving in bursts starve a render loop that waits for a new pose:
+  16 to 26 frames a second instead of 30 against a stand-in. In the real take
+  it reached 30. Measure with the real phone before optimising.
+- A headset lying on a desk sleeps. For tests without a wearer the wear
+  sensor is overridden, and must be restored afterwards.
+- A system dialog left open (the spatial data prompt, the boundary) blocks an
+  app from starting, with no error in the app's log.
+- The first seconds after launch have hitches; the bench leaves out its
+  first cycle.
+
+**iPhone**
+
+- `CIAdditionCompositing` adds the alpha of both images, giving 2. Set alpha
+  to one afterwards or the result is wrong on screen and in the file.
+- Core Image colour-manages a decoded frame unless told not to. The alpha
+  half must be read as plain numbers; the colour half is then converted from
+  sRGB by hand.
+- Video can hold values slightly outside black to white. Clamp before use.
+- iOS asks for local network access on first run, and nothing arrives until
+  the user allows it.
+- Once, the phone app answered `info` on its first launch and then sent no
+  poses until it was restarted. The cause was not found. Watch for it.
+
+**Measuring**
+
+- The start of a phone move looks like drift if a still stretch is cut too
+  generously.
+- A test video for the decoder must be premultiplied in RGB, before the
+  conversion to video colour, or the colours come out wrong for a reason that
+  is not the decoder's.
+- A position error of a few centimetres is invisible on content 2 m away and
+  obvious on the phone itself seen from 40 cm. Judge alignment in the
+  picture, not by a box drawn on the phone in the headset.
+
+## What comes after the first release
+
+In order. None of it is designed.
+
+1. **Depth.** In the first picture, content behind the wearer is drawn in
+   front of them. The phone has depth and person segmentation; the headset
+   can send the depth of its content. This is the first feature after the
+   release, and the flaw viewers will notice first.
+2. **The moving mode.** Correcting the phone's pose while it is carried. The
+   open test from spike 4 (one pairing, five minutes of walking, QR at the
+   end) is the measurement that says how much it is needed.
+3. **No copy on the headset.** Hand the GPU image to the encoder directly.
+   Removes most of the 10 to 15 points of CPU the extra view costs.
+4. A tighter quick heading: wait for a steadier set of readings.

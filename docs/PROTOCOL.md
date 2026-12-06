@@ -1,0 +1,237 @@
+# Onlooker protocol
+
+What the headset and the phone say to each other.
+
+**Version 0** is described here. It is exactly what the spike 5 apps speak, and
+it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1 is version 0
+plus the changes listed at the end. Nothing in version 1 is built yet.
+
+The two spike apps are throwaway code, but they are the truth for any detail
+this page leaves out. The two stand-ins are test tools and speak a cut-down
+version: the stand-in headset never sends `reset` or pings, and the stand-in
+phone sends 30 poses a second, every one a key pose, with a fixed epoch.
+
+| Side | File |
+|---|---|
+| Phone, control and video in | `spikes/05-hardware-encode/ios/Sources/Model.swift`, `Decoder.swift` |
+| Headset, control | `spikes/05-hardware-encode/quest/Assets/Spike/PhonePoseSpike.cs` |
+| Headset, video out | `spikes/05-hardware-encode/quest/Assets/Plugins/Android/OnlookerEncoder.java`, `Assets/Spike/Pack.shader` |
+| Stand-in phone | `spikes/05-hardware-encode/fake_phone.py` |
+| Stand-in headset | `spikes/05-hardware-encode/fake_headset.py` |
+
+## Roles
+
+The phone listens; the headset connects. Both are on the same local network.
+
+| Channel | Transport | Port on the phone | Carries |
+|---|---|---|---|
+| Control | UDP | 47800 | Pairing, clock sync, the phone's camera pose |
+| Video | TCP | 47801 | The headset's extra view, encoded |
+
+The headset learns the phone's address from the QR code. The phone sends
+control messages back to whichever address last sent it a `hello`.
+
+## The pairing QR
+
+The phone shows a QR code holding this text:
+
+```
+onlooker://pair?h=<IPv4 address>&p=<control port>&k=<key>&s=<size>
+```
+
+| Field | Meaning |
+|---|---|
+| `h` | The phone's address on the local network |
+| `p` | The control port, 47800 |
+| `k` | A random key of 16 characters from `a-z0-9`, new each time the app starts. Version 0 does not check it |
+| `s` | The printed width of the code in millimetres, 50 |
+
+The code must be drawn at exactly the size `s` states, measured across the
+code itself, without the quiet zone. The headset drops every reading whose
+measured width differs from `s` by more than 3%: in spike 2 those were the
+readings at the wrong distance, 41% of all. Error correction level M.
+
+The phone redraws the code when its address changes.
+
+## Control channel
+
+Each UDP datagram is one JSON object in UTF-8. The field `t` names the message.
+Unknown fields must be ignored. Unknown messages must be ignored.
+
+### Headset to phone
+
+| `t` | Fields | When |
+|---|---|---|
+| `hello` | `reset` (bool, optional) | First message after reading the QR, with `reset: true`. Repeated without `reset` every 0.5 s until an `info` with both `lever` and `intr` has arrived |
+| `ping` | `id` (int), `ts` (number: headset clock, seconds) | Every 0.2 s for the first 25, then every second |
+
+`hello` with `reset: true` makes the phone restart its tracking with a clean
+map and count a new epoch (see `pose`). Pairing starts from a clean map so the
+phone has no older map to snap back to.
+
+### Phone to headset
+
+| `t` | Fields | When |
+|---|---|---|
+| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `pt` | Answer to each `hello` |
+| `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
+| `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame, 60 a second |
+
+`pt` is always the phone's clock in seconds: the time since the phone started,
+which is the clock its camera frames are stamped with. `pose`, `pong` and
+`info` must all use that one clock, or the offset the headset works out means
+nothing. In `pose` it is the timestamp of the camera frame the pose belongs
+to, sent with five decimals.
+
+`info`:
+
+- `model`: the hardware name, for example `iPhone16,1`.
+- `qrMM`: the code's width in millimetres, the same value as `s` in the QR.
+- `lever`: from the lens of the back camera to the centre of the QR on the
+  screen, in millimetres, in the phone camera's frame (below). The phone's
+  tracking reports the lens; the headset sees the QR. The value depends on
+  the phone model. Measured for the iPhone 15 Pro: `[47, -21, 8]`.
+- `intr`: `[fx, fy, cx, cy, width, height]`, the back camera's focal lengths
+  and centre in pixels of an image `width` by `height`, y running down. The
+  headset builds the extra camera's projection from these.
+
+`pose`:
+
+- `p`: position of the back camera's lens, metres.
+- `q`: its rotation as a quaternion `[x, y, z, w]`.
+- `s`: tracking state. 2 normal, 1 limited, 0 none. The headset uses only
+  poses with 2.
+- `e`: epoch. It goes up by one whenever the phone's coordinate system may
+  have changed: after a reset, and whenever the pose jumps (below). Poses
+  from different epochs must not be mixed or interpolated across.
+- `k`: 1 if the phone kept this frame's camera image for the picture, else 0.
+  Every second frame is a key frame, which gives 30 pictures a second. The
+  headset renders the extra view only from key poses.
+
+The phone raises the epoch when the step between two frames differs from the
+step before it by more than 2 cm. A hand cannot do that within one frame; the
+phone's tracking correcting its map can.
+
+### Coordinates
+
+`p` and `q` are in the phone's own tracking space as ARKit reports it with
+gravity alignment: right-handed, y up, metres. The camera's frame is the
+sensor's: x along the long side of the phone, the lens looking along -z. The
+image is landscape, also when the phone is held upright.
+
+Unity is left-handed. The headset converts on arrival:
+
+```
+position = ( p.x,  p.y, -p.z)
+rotation = (-q.x, -q.y,  q.z,  q.w)
+lever    = ( l.x,  l.y, -l.z) / 1000
+```
+
+After that the camera looks along +z, and the rendered image has the same
+landscape orientation as the phone's camera image.
+
+### Clocks
+
+The two clocks are unrelated. The headset estimates the difference from the
+pings:
+
+```
+round trip = arrival time of the pong - ts
+offset     = pt - (ts + arrival time) / 2          (phone time minus headset time)
+```
+
+It uses the offset of the quickest of the last 30 round trips. The clocks
+drift apart by about 2 ms a minute, which is why old pings are forgotten.
+Measured round trip: 5 ms.
+
+The offset is needed for one thing only: matching a QR reading, which the
+headset times with its own clock, to the phone pose of the same moment.
+The picture does not use it (next section).
+
+## Video channel
+
+The headset opens one TCP connection to port 47801 and writes packets. The
+phone writes nothing back.
+
+### Packet
+
+A header of 24 bytes, little-endian, then the payload.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | The characters `OLV1` |
+| 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame |
+| 5 | 1 | Codec: 0 H.264, 1 HEVC |
+| 6 | 2 | Unused, zero |
+| 8 | 2 | Width of the picture in pixels |
+| 10 | 2 | Height of the picture in pixels (the colour half, see below) |
+| 12 | 4 | Payload length in bytes |
+| 16 | 8 | Timestamp: 64-bit float, seconds |
+
+The payload is the encoder's output as it comes: units separated by start
+codes (Annex B). Key frames carry the stream settings (parameter sets) in
+front, so a decoder can start at any key frame. A key frame is sent every
+second. There are no frames that depend on later ones.
+
+The phone refuses payloads over 8 MiB and closes the connection on a bad
+header.
+
+### The timestamp is the whole synchronisation
+
+The timestamp of a frame is the `pt` of the key pose it was rendered from. The
+headset passes it through the encoder as the frame's presentation time in
+whole microseconds, so it comes back equal to within a microsecond, not bit
+for bit.
+
+The phone keeps its last 24 key images (0.8 s) under their timestamps. When a
+frame arrives it looks for the image whose timestamp is within 2 ms and draws
+the two together. A frame with no match is dropped. No clock sync is involved,
+and delay in the network or the encoder cannot misalign the picture; it only
+makes it later.
+
+### The frame
+
+One video frame holds the extra view twice: colour on top, alpha below.
+
+```
++--------------------+
+|       colour       |   width x height
++--------------------+
+|   alpha, as grey   |   width x height
++--------------------+
+```
+
+- The encoded frame is `width` by `2 * height`. The header states `width` and
+  `height` of one half. The half must have the shape of the phone's camera
+  image (`intr` width to height, 4:3 on the iPhone): the phone scales it by
+  width only. Proven end to end: 1440 by 1080. 1920 by 1080 was encoded and
+  sent on the desk to measure cost and was never drawn on a phone; it would
+  not line up.
+- Colour is multiplied by alpha (premultiplied), encoded with the sRGB curve,
+  BT.709, video range (16 to 235).
+- Alpha is a plain number from 0 to 1 written as brightness in video range.
+  Its colour-difference values are neutral (128).
+- The compositor works in linear light:
+  `result = colour + camera * (1 - alpha)`.
+
+Encoder settings used in spike 5: constant bit rate 12 Mbit/s, 30 frames a
+second, key frame every second, no B-frames, real-time priority.
+
+## What version 0 leaves out
+
+Needed before a release. Each is a change to this page first, then code.
+
+| Missing | Proposal for version 1 |
+|---|---|
+| Version | `hello` carries `v: 1`; `info` answers with the versions the phone speaks. A side that does not understand the other says so on screen |
+| Key | `hello` carries the `k` from the QR. The phone ignores a `hello` with the wrong key and accepts video only from the address that sent the right one |
+| Losing the link | Neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan |
+| Ending | No goodbye. Add a `bye`, and close video cleanly |
+| Picture settings | The headset picks size, rate and codec on its own. Let the phone state what it wants in `info` and the headset confirm in the stream settings |
+| Depth | A third part of the frame for depth, so the phone can draw the wearer in front of content. Layout not designed yet |
+| Privacy | Everything is in the clear on the local network. Decide whether that is acceptable for a first release |
+| IPv6 | Only IPv4 addresses are handled |
+
+Keep version 0 working while the new parts are built: each new part can then
+be tested against the spike 5 app on the other device. Add the key check and
+the version field once both new parts exist.

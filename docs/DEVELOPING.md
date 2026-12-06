@@ -1,0 +1,188 @@
+# Developing Onlooker
+
+How to build, run and test on the real devices, and how to test without them.
+Everything here was used during the spikes.
+
+Values that belong to one person's machine and devices (serial numbers, device
+identifiers, network addresses, the signing team) are not in this file. They
+are in `CLAUDE.local.md` at the repository root, which is not committed. The
+commands below use placeholders such as `<headset serial>`.
+
+## Tools
+
+| Tool | Version used |
+|---|---|
+| Unity | 6000.5.2f1, with Android build support (its NDK is r27c) |
+| Meta XR Core SDK | 210.0.0 |
+| MR Utility Kit | 209.0.0 |
+| URP | 17.5.0 |
+| Unity OpenXR plugin | 1.16.1 |
+| Quest 3 system software | v210 (Android 14) |
+| Xcode | 27.2 |
+| iOS on the phone | 27.2.1 |
+| xcodegen | 2.45 |
+| CMake | 3.31 |
+| Python | 3.14, for the stand-ins and analysis scripts |
+| ffmpeg | 9, for test videos and for looking at streams |
+
+Use the newest Unity, 6000.5. Meta's project setup tool paired it with package
+versions meant for Unity 6.0, which did not compile; the versions above are
+the ones that do. They are set in `Packages/manifest.json`.
+
+## Headset
+
+A Unity project is built from the command line, with the editor closed:
+
+```sh
+UNITY=/Applications/Unity/Hub/Editor/6000.5.2f1/Unity.app/Contents/MacOS/Unity
+cd <unity project>
+"$UNITY" -batchmode -projectPath "$PWD" -buildTarget Android \
+    -executeMethod <Class.Method> -logFile Logs/build.log
+grep -E "error CS|<your marker>" Logs/build.log
+```
+
+The spike's build method prints `ONLOOKER_BUILD result=Succeeded` at the end;
+do the same, so success can be read from the log. A build takes several
+minutes. `spikes/05-hardware-encode/quest/Assets/Editor/SpikeSetup.cs` shows
+project settings, scene set-up and the build in one file.
+
+Install, start, stop, read the log:
+
+```sh
+adb -s <headset serial> install -r Builds/<name>.apk
+adb -s <headset serial> shell am start -n <package>/com.unity3d.player.UnityPlayerGameActivity
+adb -s <headset serial> shell am force-stop <package>
+adb -s <headset serial> logcat -v time | grep <your tag>
+```
+
+Start options go on the `am start` line as intent extras, for example
+`--es debug <address> --ez bench true --ei fps 24`. The spike reads `debug`
+in `PhonePoseSpike.cs` (`DebugHost`) and the rest in `VideoPicture.cs`
+(`Option`).
+
+The system's own once-a-second line, tag `VrApi`, gives frames shown, late
+frames (`Stale`), GPU and CPU use. `spikes/05-hardware-encode/bench.py` reads
+it.
+
+Files the app writes are under
+`/sdcard/Android/data/<package>/files/`; fetch them with `adb pull`.
+
+### Running with nobody wearing it
+
+The headset sleeps when it is not worn. For a test on the desk, switch the
+wear sensor off, and back on afterwards. The spikes used Meta's command line
+tool:
+
+```sh
+metavr device proximity disable     # stays awake whether worn or not
+metavr device proximity enable      # back to normal
+metavr device proximity status
+```
+
+Meta's page on
+[scriptable testing](https://developers.meta.com/vr/documentation/native/android/ts-scriptable-testing)
+gives adb broadcasts for the same purpose (`com.oculus.vrpowermanager.prox_close`
+and `prox_far`) and warns about screen burn-in and battery drain if the sensor
+is left off. Always restore it: the user will put the headset on next.
+
+If an app does not start and its log is silent, a system dialog is in the way.
+Find and remove its task:
+
+```sh
+adb -s <headset serial> shell dumpsys activity activities | grep -o "GrantPermissionsActivity t[0-9]*"
+adb -s <headset serial> shell am stack remove <task number>
+```
+
+Do not answer permission prompts for the user through adb. Granting access to
+their room is their decision. A test run that does not need the room should
+not ask for it: the spike skips the request when started with `--es debug`.
+
+## Phone
+
+```sh
+cd <ios project>
+xcodegen generate
+xcodebuild -project <Name>.xcodeproj -scheme <Name> -configuration Debug \
+    -destination "id=<phone identifier>" -derivedDataPath build \
+    DEVELOPMENT_TEAM=<team> -allowProvisioningUpdates build
+xcrun devicectl device install app --device <phone identifier> \
+    build/Build/Products/Debug-iphoneos/<Name>.app
+xcrun devicectl device process launch --console --terminate-existing \
+    --device <phone identifier> <bundle id>
+```
+
+`--console` shows the app's `print` output. The phone must be unlocked.
+
+Files the app writes to its Documents folder:
+
+```sh
+xcrun devicectl device copy from --device <phone identifier> \
+    --domain-type appDataContainer --domain-identifier <bundle id> \
+    --source Documents --destination <folder>
+```
+
+The Xcode project is generated from `project.yml` and is not committed.
+
+## Testing without the other device
+
+Most work can be checked with one device, or none.
+
+| To test | Use | Needs |
+|---|---|---|
+| Clock, pose history, alignment, protocol | Unit tests and log replay on the Mac (DESIGN.md, "Testing it without devices") | Nothing |
+| The decoder | `spikes/05-hardware-encode/Captures/headset-stream.olv` on the Mac | Nothing |
+| The headset side | A stand-in phone on the Mac | Headset on the desk |
+| The phone side | A stand-in headset on the Mac | Phone |
+| Cost on the headset | The bench | Headset on the desk |
+| The picture | A real take | Both devices and the user |
+
+The spike's stand-ins, in `spikes/05-hardware-encode/`:
+
+```sh
+# Phone stand-in: answers hello and pings, sends a fixed pose, saves the video.
+python3 fake_phone.py <out folder> [seconds]
+# then start the headset app with:  --es debug <this computer's address>
+
+# Headset stand-in: sends a test video stamped with the phone's key pose times.
+python3 make_test_stream.py test.olv hevc 2 1440 1080
+python3 fake_headset.py <phone address> test.olv [seconds]
+
+# One bench run and its table (about 3.5 minutes).
+./run_bench.sh <headset serial> <this computer's address> <out folder> 200
+python3 bench.py <out folder>/logcat.txt
+```
+
+Started with `--es debug`, the spike headset app connects straight to the
+stand-in with a made-up alignment, so no QR and no wearer are needed. Build
+the same door into the package, for development builds only.
+
+Only one stand-in can hold the ports. If a run produces nothing, look for a
+stand-in left over from the run before.
+
+## A real take
+
+Needs the user: someone has to wear the headset. Ask for one take and say
+exactly what to do in it. What has worked:
+
+1. Headset on, start the app. Answer the spatial data prompt if it appears.
+2. Start the phone app.
+3. Hold the phone still with its screen towards the headset until both say
+   paired. About 5 s.
+4. Film for a minute or two. Move a hand and the head quickly at some point.
+5. For a measurement of the alignment: at the end, somewhere else in the
+   room, turn the screen back to the headset for a few seconds.
+
+Then pull the headset's log and the phone's recording and look at both. Take
+frames out of the recording and look at them: fast movement (does content lag
+the camera image?), the last position (is content still on its spots?).
+
+Batch the questions. Each take costs the user a few minutes; a run on the desk
+costs nothing.
+
+## Captures
+
+Logs, stills and contact sheets from a run go in the spike's or the
+component's `Captures/` folder and are committed. Videos are not (they are
+large, and ignored by git). Stills from takes show the user and their room.
+Whether those stay is the user's decision, to be made before the repository
+is first pushed anywhere public.

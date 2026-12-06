@@ -35,9 +35,24 @@ throwaway spikes.
   small piece, not the design.
 - The C++ core starts only after the gate at the end of the spikes is passed.
 
+The gate was passed on 2026-12-06 (below). The product is now being built. The
+same rule still holds for anything not yet proven: depth and the moving mode
+each get a spike before they get a design.
+
+## Where things are written down
+
+| Page | Holds |
+|---|---|
+| This page | The goal, what is decided, the steps and their checks |
+| [DESIGN.md](DESIGN.md) | What to build, with every number the spikes measured |
+| [PROTOCOL.md](PROTOCOL.md) | What the two devices say to each other |
+| [DEVELOPING.md](DEVELOPING.md) | Building, running and testing, with and without the devices |
+| [ALIGNMENT.md](ALIGNMENT.md) | The options considered for alignment and why this one |
+| [`spikes/FINDINGS.md`](../spikes/FINDINGS.md) | Results of each spike |
+
 ## First target
 
-- Headset: Meta Quest 3, Unity 6 (6000.0 LTS).
+- Headset: Meta Quest 3, Unity 6 (6000.5, the newest), URP.
 - Camera: iPhone 15 Pro (ARKit world tracking, LiDAR depth, person segmentation).
 - Network: both on the same Wi-Fi.
 
@@ -49,7 +64,7 @@ iPhone                                   Quest 3 (inside the developer's app)
 shows QR (address + session key)  --->   plugin reads QR: connects, then matches
                                          a few QR positions to align the two
 camera pose, 60 Hz, timestamped   --->   extra camera placed at that pose
-                                         renders colour + alpha + depth
+                                         renders colour + alpha (depth later)
 composited with the camera frame  <---   hardware-encoded video, each frame
 that has the same timestamp              tagged with the pose timestamp
         |
@@ -98,7 +113,8 @@ The options considered, and the plan for proving this one, are in
 
 Pairing each virtual frame with the camera frame of the same timestamp is what
 keeps a moving, handheld camera registered. The preview runs slightly behind
-real life (expected 100 to 200 ms), which viewers do not notice.
+real life, which viewers do not notice. Spike 5 measured about 60 ms from the
+pose to the frame arriving, before decoding and drawing.
 
 ## Components
 
@@ -108,7 +124,8 @@ real life (expected 100 to 200 ms), which viewers do not notice.
 - Clock sync between the two devices.
 - Alignment maths: phone tracking space to headset tracking space, with
   sample averaging and re-alignment.
-- Frame packing: colour, alpha and depth in one video frame.
+- The layout of the packed frame: colour and alpha, later depth, in one video
+  frame. The shader that fills it belongs to each engine plugin.
 - Video encode and decode behind one interface, with a backend per OS
   (MediaCodec on Android, VideoToolbox on Apple).
 - Transport over the local network.
@@ -124,7 +141,8 @@ Bindings: C# (Unity), Swift (iPhone app). Later: Unreal, Kotlin.
 - A build step adds the Android permissions it needs.
 - Creates the extra camera, copies the main camera's settings, renders with a
   transparent background, hands the texture to the core.
-- One settings page: on/off, resolution, frame rate, include in release builds.
+- One settings page: on/off, resolution, frame rate, codec, bit rate, include
+  in release builds.
 - Headset-specific code (QR reading on Quest) is isolated in a small adapter so
   Pico and Android XR can be added without touching the rest.
 
@@ -158,18 +176,66 @@ Done in this order. Each one is a day-sized piece or smaller.
 | 5 | Hardware encode | Quest | What does real video encoding of the extra view cost? | 1080p, 30 fps encoded on the headset while the app holds its frame rate |
 
 **Gate.** Spikes 1 to 5 pass, or a fallback is chosen and proven, before the
-core is started. Fallbacks for alignment, in order: a printed marker both devices
-can see, then touching a controller to the phone.
+core is started.
+
+**Decision, 2026-12-06: go.** The spikes did not all pass as first written,
+and the design changed where they did not:
+
+| Spike | Outcome | What changed |
+|---|---|---|
+| 1 Extra camera | Pass | Nothing |
+| 2 QR pose | Fail: one reading is too noisy | Pairing uses several readings with the phone held still. Good to about 1 degree, in 5 to 7.5 s |
+| 3 Phone pose stream | Partial: aligned to 1 to 2 cm, but a carried phone drifts 5 to 14 cm in five minutes | Two modes. The first release is the still mode; the moving mode comes later |
+| 4 First picture | Partial: registered and steady, on a tripod and handheld for three minutes | The five minute handheld walk was not run. It stays open as a measurement, not a blocker |
+| 5 Hardware encode | Pass | Nothing |
+
+Controllers and printed markers, once listed as fallbacks, are out: no extra
+hardware.
 
 ### 1. First release: Quest 3 + Unity + iPhone
 
-Core library, Unity package, iPhone app. Live preview, recording, content always
-drawn in front of the camera image.
+In: the still mode. Pair once with the phone held still near the wearer, film
+from a tripod or by hand around that spot, scan again to re-sync. Live
+preview and recording on the phone. Content always drawn in front of the
+camera image.
+
+Not in: depth, the moving mode, encoding without a copy, output to a screen,
+other engines, headsets or phones.
+
+The steps. Each ends with a check that can be shown, and the next one starts
+when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
+
+| # | Step | Check | Needs |
+|---|---|---|---|
+| 1 | **Core, the portable part.** CMake project, C API, unit tests. Clock, pose history, alignment, control messages, video packets | Tests pass on the Mac. Replaying `spikes/05-hardware-encode/Captures/take1.jsonl` through the new solver gives the logged results: first heading -35.83 degrees, re-scan error 47.1 mm at 2.05 m, second heading -36.78 degrees. `replay.py` in that spike already does this in Python to 0.0002 degrees and 0.01 mm; the C++ must agree within 0.01 degrees and 0.1 mm | Nothing |
+| 2 | **Core, video.** The decoder for Apple, the encoder for Android, behind one interface each | On the Mac, all 90 frames of `spikes/05-hardware-encode/Captures/headset-stream.olv` decode. The Android library builds for arm64 | Nothing |
+| 3 | **Core, the link, and stand-ins built on it.** A stand-in phone and a stand-in headset as command line tools, replacing the Python ones | The two talk to each other on the Mac. Each also talks to the spike 5 app on the real other device | Each device on the desk |
+| 4 | **Unity package.** First the unknowns listed in DESIGN.md, then the package | A new, empty project with the package added and no scene changes builds an app that pairs with the spike 5 phone app and sends the picture. The bench is no worse than spike 5's table | Headset; the user for one pairing |
+| 5 | **iPhone app** | It pairs with the spike 5 headset app, shows 30 pictures a second and its recording plays | Phone; the user for one pairing |
+| 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame. Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm | The user |
+| 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A second phone on the network cannot join | Both devices |
+| 8 | **Installed, not coded.** | The package added by Git URL to a project that is not ours (one of Meta's samples) works with no edits. The README's three steps are true | The user |
+
+Steps 4 and 5 do not depend on each other. Their parts that need no core
+(the extra camera, packing and readback on one side; capture, the QR,
+compositing and recording on the other) can be built while steps 1 to 3 are
+under way, and bound to the core when its C API exists. The contract between
+them is PROTOCOL.md, version 0, unchanged until step 7: that is what lets
+each new part be tested against the spike 5 app on the other device.
 
 ### 2. Quality
 
-Depth occlusion (person and room), drift correction, saved layers for
-post-production, zero-copy encoding on the headset, output to a screen.
+In this order:
+
+1. Depth: the wearer and the room in front of content that is behind them.
+   Today content is always in front, and that is the flaw a viewer sees first.
+2. The moving mode: correcting the phone's pose while it is carried.
+3. Encoding on the headset without the copy through memory.
+4. Saved layers for post-production, output to a screen.
+
+Open measurement, to run at some point: one pairing, five minutes of walking
+the phone round the whole room, the QR shown again at the end. It says how
+much the moving mode is needed.
 
 ### 3. Head-locked devices
 
@@ -184,9 +250,15 @@ Spectator Mode is not good enough), Android phone app, desktop receiver.
 
 ## Risks
 
-- **Alignment accuracy and drift.** Biggest unknown; first spike.
-- **Headset performance.** An extra camera roughly adds a third eye. Mitigated by
-  resolution and frame-rate settings, and by running only while a camera is paired.
+- **Somebody else's app.** Everything so far ran in projects built for the
+  spikes. Starting without a scene object, living next to the app's own Meta
+  SDK set-up and its render settings are untested. Step 4 starts with these.
+- **Alignment accuracy and drift.** Measured: about 1 degree after the quick
+  pairing, which is 1.7 cm for each metre between the content and the pairing
+  spot; a still phone holds to millimetres; a carried one drifts.
+- **Headset performance.** Measured: the app holds 72 fps with the extra view
+  encoded at 30 fps; in a scene near its budget, late frames go from about 1
+  to about 2.5 a second. Not measured at 90 or 120 Hz.
 - **Alpha across render pipelines.** Post-processing can discard alpha.
 - **Passthrough-specific shaders.** Materials that punch holes for passthrough
   need checking in the extra view.

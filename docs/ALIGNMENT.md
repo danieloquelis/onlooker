@@ -1,6 +1,11 @@
 # Aligning the phone and the headset
 
-Research and plan, written before spike 3. Nothing here is built yet.
+Research and plan, written before spike 3 and added to as spikes 3 and 4
+reported. It is the record of the options and why this one was chosen. What
+was settled in the end, with the rules and numbers to build from, is in
+[DESIGN.md](DESIGN.md) under "Alignment". Where the two differ, DESIGN.md is
+right: for example, a QR seen after pairing is now only scored, and no longer
+joins the fit.
 
 ## The problem
 
