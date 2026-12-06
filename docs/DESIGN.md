@@ -410,9 +410,39 @@ The core owns the packet format and the two backends.
 - A frame costs 3.2 ms to copy in and 7 to 11 ms to encode.
 - If no input buffer is free, drop the frame and count it. Never wait.
 
-**Proposed**: use the NDK's `AMediaCodec` from C++, so the plugin ships one
-native library and no Java. Nobody has tried it here. If it costs more than a
-day, keep the Java class behind the same interface and move on.
+**Built, and passes its check on the Quest 3** (step 2, 2026-12-06): the
+NDK's `AMediaCodec` from C++, so the plugin ships one native library and no
+Java (`core/src/video/android/mediacodec_encoder.cpp`). It compiles for arm64
+with Unity's NDK.
+
+- The NDK has no `getInputImage`, so the encoder's layout cannot be read
+  plane by plane as the Java class did. Instead the encoder is asked for
+  semi-planar input (NV12), or planar if it refuses. After configuring, it
+  reports its row stride and slice height in the input format, and the frame
+  is copied to match (`core/src/video/packed.*`). **Proven on the Quest 3**:
+  it takes NV12 (format 21) with the full settings and reports rows of
+  1536 bytes and 2176 luma rows for a frame 1440×2160. The padding is real:
+  a copy that assumed 2160 rows would put the colour 16 rows off.
+- The encoder is found by type (HEVC or H.264), not by name, and reports the
+  name it got. The spike's Quest gave `c2.qti.*`, and another headset will
+  give another name.
+- Extra settings (constant bit rate, real-time priority, no B-frames,
+  parameter sets before key frames, BT.709 video range) are tried first. If
+  refused, the encoder runs on the plain ones and says so.
+- The check on the device: `onlooker_encode_check` (DEVELOPING.md, "Core")
+  encodes 90 synthetic packed frames on the headset, and
+  `onlooker_video_check --pattern` decodes them on the Mac and compares each
+  with its source. Pass mark, written before the run: all 90 decode, none
+  dropped, and brightness at least 30 dB against the source in the worst
+  frame. Result on the Quest 3 (HEVC, 1440×1080 per half, 30 fps, 12 Mbit/s
+  asked): `c2.qti.hevc.encoder`; 90 submitted, 90 encoded, 0 dropped, 3 key
+  frames; all 90 decode on the Mac with timestamps unchanged; brightness
+  worst 51.9 dB (median 68.2), colour difference worst 51.8 dB (median
+  69.4).
+- Times on the Quest 3, from that run: copying a frame in, median 1.69 ms
+  (the Java class took 3.2); submit to packet, median 7.9 ms.
+- The run averaged 7.0 Mbit/s of the 12 asked. The synthetic picture is easy
+  to compress, so this says nothing about the real stream's rate.
 
 **Decoder, Apple. Proven** with VideoToolbox, on iPhone and on a Mac:
 
@@ -429,6 +459,22 @@ Because VideoToolbox also runs on a Mac, the decoder is tested on the host:
 the real headset's stream (91 packets, 90 frames, three key frames, HEVC,
 1440 by 2160). All 90 must decode. `spikes/05-hardware-encode/mac_check/`
 does this with the spike's decoder.
+
+**Built** (step 2), `core/src/video/apple/videotoolbox_decoder.cpp`.
+**Measured** on the Mac against the stream:
+
+- all 90 frames decode, none fail, one decoder session; each frame is 1440 by
+  2160 and keeps its packet's timestamp exactly;
+- started at the second key frame, the 60 frames from there decode;
+- the frames are packed frames: the alpha half's colour difference is within
+  0.001 of neutral on average, and wherever alpha is clear the colour is
+  dark, as premultiplied colour must be;
+- 1.1 ms a packet (median); the first, with the decoder starting, 72 ms.
+
+Decoded frames wait in a queue of 4 (`tuning::kDecodedKept`). When it is
+full the oldest is dropped and counted: drawing may fall behind, decoding may
+not. The frame handed out is the platform's own image (a `CVPixelBufferRef`
+on Apple), so the app draws it without a copy. Not run on the phone yet.
 
 ### C API
 
@@ -447,8 +493,17 @@ the control messages, the video packet header, the head motion tracker and
 the aligner (pairing, alignment, checks, pairing again). The aligner has an
 `update` for the headset's frame loop, and its two halves, `match` and
 `solve`, for a caller that sets the fit's rhythm itself (the log replay).
-What the wrappers will need beyond this is not known until they are written;
-the link, the session state and the video backends come in steps 2 and 3.
+
+**Built** (step 2): the packed frame's layout, the encoder and the decoder.
+Each backend sits behind a C++ interface (`core/src/video/encoder.hpp`,
+`decoder.hpp`), with one implementation per OS. Where there is none, create
+returns `ONLOOKER_ERROR_UNSUPPORTED`: the encoder exists on Android only, the
+decoder on Apple only. Both are polled, like the aligner. The encoder's
+`submit` never waits, and `next_packet` gives a packet with its header,
+ready to send.
+
+What the wrappers will need beyond this is not known until they are written.
+The link and the session state come in step 3.
 
 Ground rules for the build. **Built** (step 1) unless marked:
 

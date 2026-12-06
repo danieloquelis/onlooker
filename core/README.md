@@ -32,7 +32,8 @@ What to build is in [the design](../docs/DESIGN.md), the steps in
 
 ## State
 
-Step 1 of the first release is done: the portable part.
+Steps 1 and 2 of the first release are done: the portable part, and video.
+The decoder passes its check on the Mac, the encoder on the Quest 3.
 
 | Part | File | State |
 |---|---|---|
@@ -44,10 +45,12 @@ Step 1 of the first release is done: the portable part.
 | Pairing URL, control messages, video header | `src/protocol.cpp` | Built, unit tested; the header read on the real headset's stream |
 | The limits that depend on the headset's QR tracker | `src/profile.hpp` | Quest 3 measured; no other |
 | Every other measured threshold, with its source | `src/tuning.hpp` | |
-| Video encoder and decoder | | Step 2 |
+| Packed frame layout, stream units | `src/video/packed.*`, `src/video/annexb.*` | Built, unit tested |
+| Video decoder, Apple (VideoToolbox) | `src/video/apple/` | Built; decodes all 90 frames of the real headset's stream on the Mac |
+| Video encoder, Android (AMediaCodec) | `src/video/android/` | Built; on the Quest 3, 90 synthetic frames encode and decode on the Mac at 51.9 dB or better |
 | The link (UDP, TCP), session state | | Step 3 |
 
-Nothing has run on a headset or a phone yet. The library cross-builds for
+The encoder has run on the headset; nothing has run on a phone yet. The library cross-builds for
 Android arm64 (Unity's NDK r27c) and iOS 17.
 
 ## Building and testing
@@ -57,6 +60,7 @@ cmake -S core -B core/build
 cmake --build core/build -j 8
 ctest --test-dir core/build
 core/build/onlooker_replay spikes/05-hardware-encode/Captures/take1.jsonl
+core/build/onlooker_video_check spikes/05-hardware-encode/Captures/headset-stream.olv
 ```
 
 More, including the cross-builds, in
@@ -67,8 +71,12 @@ More, including the cross-builds, in
 ```
 include/onlooker/onlooker.h   the C API: the only public header
 src/                          the library
-tests/                        unit tests, a small test runner, the log replay
+src/video/                    packed frame, stream units, the encoder and decoder interfaces
+src/video/apple/, android/    one backend each, compiled only for its OS
+tests/                        unit tests, a small test runner, the log replay, a synthetic video pattern
 tools/replay_main.cpp         onlooker_replay: a log through the aligner, compared with the live run
+tools/video_check.cpp         onlooker_video_check: a file of video packets through the decoder
+tools/encode_check.cpp        onlooker_encode_check: on an Android device, synthetic frames through the encoder
 ```
 
 No third-party code, in the library or the tests.

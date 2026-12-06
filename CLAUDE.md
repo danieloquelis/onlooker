@@ -7,7 +7,9 @@ digital content in the shot, from the phone's point of view, live. Open source
 **State, 2026-12-06:** the five spikes are done and the gate is passed. The
 product is being built. Step 1 of the first release is done: `core/` has the
 portable part (clock, pose history, alignment, control messages, video
-packets) behind its C API, tested on the Mac. `plugins/unity/` and
+packets) behind its C API, tested on the Mac. Step 2 (video) is done: the
+VideoToolbox decoder passes its check on the Mac, and the AMediaCodec encoder
+passes its check on the Quest 3. `plugins/unity/` and
 `apps/ios/` are empty. Nothing in `spikes/` is product code.
 
 ## Read before working

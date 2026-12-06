@@ -93,4 +93,14 @@ constexpr double kMissLimit = 0.025;           // metres
 constexpr int kMissStreak = 4;
 constexpr int kChecksKept = 5;
 
+// ---- Video (DESIGN.md "Video", PROTOCOL.md "Video channel")
+
+// A key frame every this many seconds, so a decoder can start within a
+// second. Protocol.
+constexpr int kKeyFrameInterval = 1;           // seconds
+// Decoded frames waiting to be taken. When full, the oldest is dropped: the
+// phone draws the newest, and drawing may fall behind where decoding may
+// not. Chosen, not measured: 4 frames is 0.13 s at 30 a second.
+constexpr int kDecodedKept = 4;
+
 }  // namespace onlooker::tuning

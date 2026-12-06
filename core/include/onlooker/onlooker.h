@@ -44,7 +44,8 @@ typedef enum onlooker_status {
     ONLOOKER_ERROR_ARGUMENT = -1,    /* a null pointer or a value out of range */
     ONLOOKER_ERROR_FORMAT = -2,      /* the input is malformed */
     ONLOOKER_ERROR_BUFFER = -3,      /* the output buffer is too small; the size needed is given */
-    ONLOOKER_ERROR_INTERNAL = -4     /* out of memory, or a bug */
+    ONLOOKER_ERROR_INTERNAL = -4,    /* out of memory, a broken encoder or decoder, or a bug */
+    ONLOOKER_ERROR_UNSUPPORTED = -5  /* not available on this platform */
 } onlooker_status;
 
 /* The protocol version this library speaks. */
@@ -161,6 +162,134 @@ onlooker_status onlooker_video_header_write(const onlooker_video_header* header,
  * ONLOOKER_VIDEO_MAX_PAYLOAD: the reader then closes the connection. */
 onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE],
                                            onlooker_video_header* out);
+
+/* ------------------------------------------------------- the packed frame */
+
+/* What the encoder takes: the extra view twice, colour on top and alpha below
+ * (PROTOCOL.md, "The frame"), in the 4:2:0 layout of a frame `width` by
+ * `2 * height`. One byte a sample, rows of `width` bytes, no padding:
+ *
+ *   rows 0 to h-1        brightness of the colour half (BT.709, video range)
+ *   rows h to 2h-1       alpha, as brightness (video range)
+ *   rows 2h to 2.5h-1    colour difference of the colour half at half size,
+ *                        blue and red taking turns along a row
+ *   rows 2.5h to 3h-1    colour difference of the alpha half: 128
+ *
+ * `width` and `height` are the picture's (one half), both even. An engine's
+ * shader writes this into a one-byte target `width` by `3 * height`.
+ * Returns its size in bytes, `width * 3 * height`, or 0 for a size that is
+ * not valid. */
+size_t onlooker_packed_frame_size(int width, int height);
+
+/* ------------------------------------------------------------ the encoder */
+
+/* Hardware video encoder, fed packed frames, giving packets ready to send on
+ * the video channel. Android only (AMediaCodec); elsewhere create gives
+ * ONLOOKER_ERROR_UNSUPPORTED. One thread at a time, which may both submit
+ * and take packets. */
+typedef struct onlooker_encoder onlooker_encoder;
+
+typedef struct onlooker_encoder_settings {
+    int codec;      /* onlooker_video_codec */
+    int width;      /* of the picture; the encoded frame is width by 2 * height */
+    int height;
+    int fps;        /* frames a second the caller means to submit */
+    int bitrate;    /* bits a second */
+} onlooker_encoder_settings;
+
+typedef struct onlooker_encoder_info {
+    char name[128];         /* the encoder the OS gave */
+    int full_settings;      /* 0 if it refused the extra settings and runs on the plain ones */
+    int color_format;       /* the OS's code for the input layout it took */
+    int luma_stride;        /* bytes from one row to the next in its input */
+    int luma_rows;          /* rows of its luma plane: its slice height */
+    uint64_t submitted;     /* frames taken in */
+    uint64_t dropped;       /* frames refused: no free input buffer */
+    uint64_t encoded;       /* frames out, stream settings not counted */
+    uint64_t key_frames;
+    uint64_t bytes;         /* payload bytes out */
+} onlooker_encoder_info;
+
+/* `message` (optional) gets why, if it fails: ONLOOKER_ERROR_UNSUPPORTED if
+ * this platform or OS has no encoder for the settings, ONLOOKER_ERROR_ARGUMENT
+ * if they are out of range. */
+onlooker_status onlooker_encoder_create(const onlooker_encoder_settings* settings, onlooker_encoder** out,
+                                        char* message, size_t capacity);
+void onlooker_encoder_destroy(onlooker_encoder* encoder);
+
+/* One packed frame of the settings' size (`size` must equal
+ * onlooker_packed_frame_size), with the phone time of the key pose it was
+ * rendered from. Never waits: ONLOOKER_NO_RESULT if the encoder has no room,
+ * and the frame is left out and counted. ONLOOKER_ERROR_INTERNAL if the
+ * encoder broke: destroy it and make a new one. */
+onlooker_status onlooker_encoder_submit(onlooker_encoder* encoder, const uint8_t* frame, size_t size,
+                                        double timestamp);
+
+/* The next packet, its 24-byte header included, waiting up to `wait`
+ * seconds for one (0: not at all). `packet` stays valid until the next call
+ * on this encoder. ONLOOKER_NO_RESULT if there is none yet. */
+onlooker_status onlooker_encoder_next_packet(onlooker_encoder* encoder, double wait, const uint8_t** packet,
+                                             size_t* size);
+
+onlooker_status onlooker_encoder_get_info(const onlooker_encoder* encoder, onlooker_encoder_info* out);
+
+/* ------------------------------------------------------------ the decoder */
+
+/* Hardware video decoder, fed the video channel's packets. Apple only
+ * (VideoToolbox, iOS and macOS); elsewhere create gives
+ * ONLOOKER_ERROR_UNSUPPORTED. One thread at a time. */
+typedef struct onlooker_decoder onlooker_decoder;
+
+/* A decoded frame. `width` by `height` is the whole frame: twice the
+ * picture's height, colour on top, alpha below. `native` is the platform's
+ * image, with one reference that belongs to whoever has the frame; give it
+ * up once, with onlooker_video_frame_release or by taking it over (Apple: a
+ * CVPixelBufferRef, 420YpCbCr8BiPlanarVideoRange, released with CFRelease). */
+typedef struct onlooker_video_frame {
+    double timestamp;       /* as the packet header gave it */
+    int width;
+    int height;
+    void* native;
+} onlooker_video_frame;
+
+typedef struct onlooker_decoder_stats {
+    uint64_t packets;       /* handed in */
+    uint64_t decoded;       /* frames out */
+    uint64_t failed;        /* pictures that did not decode */
+    uint64_t dropped;       /* decoded frames not taken before newer ones pushed them out */
+    uint64_t sessions;      /* decoder sessions started: one per change of stream settings */
+} onlooker_decoder_stats;
+
+/* The bytes of a decoded frame, between map and unmap. */
+typedef struct onlooker_video_planes {
+    const uint8_t* luma;
+    size_t luma_stride;
+    const uint8_t* chroma;  /* blue and red taking turns; half width, half height */
+    size_t chroma_stride;
+    int width;
+    int height;
+} onlooker_video_planes;
+
+onlooker_status onlooker_decoder_create(onlooker_decoder** out);
+void onlooker_decoder_destroy(onlooker_decoder* decoder);
+
+/* One packet: its header, as onlooker_video_header_read gave it, and its
+ * payload. Decodes before returning. Every packet must go in, in order: each
+ * frame builds on the one before. ONLOOKER_OK if it gave a frame,
+ * ONLOOKER_NO_RESULT if not (stream settings alone, waiting for a key frame,
+ * or a picture that did not decode: see the stats). */
+onlooker_status onlooker_decoder_decode(onlooker_decoder* decoder, const onlooker_video_header* header,
+                                        const uint8_t* payload);
+
+/* The oldest decoded frame not yet taken, or ONLOOKER_NO_RESULT. */
+onlooker_status onlooker_decoder_next_frame(onlooker_decoder* decoder, onlooker_video_frame* out);
+
+onlooker_status onlooker_decoder_get_stats(const onlooker_decoder* decoder, onlooker_decoder_stats* out);
+
+/* Gives up the frame's reference; `native` becomes null. Null is allowed. */
+void onlooker_video_frame_release(onlooker_video_frame* frame);
+onlooker_status onlooker_video_frame_map(const onlooker_video_frame* frame, onlooker_video_planes* out);
+onlooker_status onlooker_video_frame_unmap(const onlooker_video_frame* frame);
 
 /* --------------------------------------------------------- head motion */
 

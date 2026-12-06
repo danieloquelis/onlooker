@@ -45,6 +45,32 @@ core/build/onlooker_replay <session.jsonl> [--logged] [--period <seconds>]
 fit, lock and check next to the live one. The tests find the spike captures
 through `ONLOOKER_SPIKES`, which defaults to `spikes/`.
 
+`onlooker_video_check` decodes a file of video packets on the Mac and says
+how many frames decoded and how fast:
+
+```sh
+core/build/onlooker_video_check spikes/05-hardware-encode/Captures/headset-stream.olv
+```
+
+The encoder runs only on Android. To check it on the headset (nobody needs
+to wear it), build the device tool, run it from the shell, and decode its
+output on the Mac. `a` is the adb helper from `CLAUDE.local.md`:
+
+```sh
+cmake -S core -B core/build-android -DONLOOKER_TESTS=OFF -DONLOOKER_TOOLS=ON \
+    -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-32
+cmake --build core/build-android
+a push core/build-android/onlooker_encode_check /data/local/tmp/
+a shell /data/local/tmp/onlooker_encode_check /data/local/tmp/check.olv   # HEVC 1440x1080, 30 fps, 90 frames
+a pull /data/local/tmp/check.olv /tmp/check.olv
+a shell rm /data/local/tmp/onlooker_encode_check /data/local/tmp/check.olv   # leave the headset as found
+core/build/onlooker_video_check /tmp/check.olv --pattern
+```
+
+The pass mark is in DESIGN.md, "Video". `--codec h264`, `--width`,
+`--height`, `--fps`, `--mbps` and `--frames` change what is encoded.
+
 Cross-builds, to check the library compiles for the devices:
 
 ```sh

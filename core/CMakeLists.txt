@@ -16,6 +16,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(ONLOOKER_TESTS "Build the tests and the replay tool" ${PROJECT_IS_TOP_LEVEL})
+option(ONLOOKER_TOOLS "Build the device tools (the encoder check on Android)" OFF)
 
 add_library(onlooker STATIC
     src/aligner.cpp
@@ -26,7 +27,24 @@ add_library(onlooker STATIC
     src/json.cpp
     src/pose_history.cpp
     src/protocol.cpp
+    src/video/annexb.cpp
+    src/video/packed.cpp
+    src/video/settings.cpp
+    src/video_api.cpp
 )
+
+# The video backends: one per OS, each behind its interface in src/video.
+if(APPLE)
+    target_sources(onlooker PRIVATE src/video/apple/videotoolbox_decoder.cpp src/video/no_encoder.cpp)
+    target_link_libraries(onlooker PUBLIC
+        "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework CoreFoundation")
+elseif(ANDROID)
+    target_sources(onlooker PRIVATE src/video/android/mediacodec_encoder.cpp src/video/no_decoder.cpp)
+    target_link_libraries(onlooker PUBLIC mediandk)
+else()
+    target_sources(onlooker PRIVATE src/video/no_decoder.cpp src/video/no_encoder.cpp)
+endif()
+
 target_include_directories(onlooker
     PUBLIC include
     PRIVATE src
@@ -51,6 +69,11 @@ if(ONLOOKER_TESTS)
     add_executable(onlooker_replay tools/replay_main.cpp)
     target_link_libraries(onlooker_replay PRIVATE onlooker_replay_lib)
 
+    # A file of video packets through the decoder.
+    add_executable(onlooker_video_check tools/video_check.cpp tests/video_pattern.cpp)
+    target_include_directories(onlooker_video_check PRIVATE tests)
+    target_link_libraries(onlooker_video_check PRIVATE onlooker)
+
     add_executable(onlooker_tests
         tests/main.cpp
         tests/test_aligner.cpp
@@ -62,14 +85,24 @@ if(ONLOOKER_TESTS)
         tests/test_pose_history.cpp
         tests/test_protocol.cpp
         tests/test_replay.cpp
+        tests/test_decoder.cpp
         tests/test_video.cpp
+        tests/video_pattern.cpp
     )
     target_include_directories(onlooker_tests PRIVATE src tests)
     target_link_libraries(onlooker_tests PRIVATE onlooker_replay_lib)
     target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_SPIKES="${ONLOOKER_SPIKES}")
 
     # One CTest entry per group, so a failure names its part.
-    foreach(group maths json clock pose_history alignment aligner protocol video c_api replay)
+    foreach(group maths json clock pose_history alignment aligner protocol video decoder c_api replay)
         add_test(NAME ${group} COMMAND onlooker_tests ${group})
     endforeach()
+endif()
+
+# Runs on the device itself: synthetic packed frames through the encoder,
+# the packets into a file, to be decoded on a Mac with onlooker_video_check.
+if(ONLOOKER_TOOLS AND ANDROID)
+    add_executable(onlooker_encode_check tools/encode_check.cpp tests/video_pattern.cpp)
+    target_include_directories(onlooker_encode_check PRIVATE tests)
+    target_link_libraries(onlooker_encode_check PRIVATE onlooker)
 endif()
