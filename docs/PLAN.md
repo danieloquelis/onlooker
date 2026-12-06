@@ -46,8 +46,8 @@ throwaway spikes.
 ```
 iPhone                                   Quest 3 (inside the developer's app)
 ------                                   -----------------------------------
-shows QR (address + session key)  --->   plugin reads QR: pairs and gets the
-                                         phone's position from the same scan
+shows QR (address + session key)  --->   plugin reads QR: connects, then matches
+                                         a few QR positions to align the two
 camera pose, 60 Hz, timestamped   --->   extra camera placed at that pose
                                          renders colour + alpha + depth
 composited with the camera frame  <---   hardware-encoded video, each frame
@@ -55,6 +55,46 @@ that has the same timestamp              tagged with the pose timestamp
         |
         +--> preview, recording, AirPlay / HDMI to a screen
 ```
+
+The QR does two jobs at pairing, and neither is tracking.
+
+1. **Connection.** The headset decodes the address and session key and opens a
+   connection to the phone. From then on the two exchange timestamped poses.
+2. **Alignment.** The headset is the source of truth: all content lives in its
+   coordinate system, and the phone's poses are converted into it. Both devices
+   already agree on which way is down, so the conversion has four unknowns: the
+   heading (a rotation about the vertical) and a 3D offset. Each time the
+   headset sees the QR it gets one matched point: where the QR is in headset
+   coordinates, and where the phone says its screen is at that same moment. One
+   point fixes the offset but leaves the heading free. The heading comes from
+   the QR's orientation compared with the phone's own, taken as the middle
+   value of several readings while the phone is held still for a few seconds.
+   If the phone happens to move sideways enough, the heading from the points
+   is better and is used instead.
+
+A single reading of the QR's orientation is too noisy (spike 2). The middle
+value of six or more readings, without the ones that are visibly tilted, was
+0.1 to 1.7 degrees from the heading by points (spike 4). A reading is accepted
+only if its reported size matches the size the phone states in the payload.
+The leftover error of the fit is shown, so a bad pairing is visible.
+
+After pairing there are two modes, decided on 2026-12-05 from spike 3.
+
+- **Still.** The phone stands on a tripod or is held in one place. The pairing
+  is used as it is. Spike 3 showed a phone that stays put holds to a few
+  millimetres, and a carried phone loses about 2 cm per metre, so pairing is
+  done close to where the phone will film. To re-sync, the QR is scanned again.
+  This is the first release.
+- **Moving.** Someone walks around with the phone. The phone's own tracking
+  drifts too much for this (5 to 14 cm in five minutes), so its pose is
+  corrected continuously from its depth sensor, its camera and the headset's
+  data. How is not settled; it gets its own spike after the first picture.
+
+In both modes the video comes from the phone's back camera only, and the phone
+app shows that camera view with the 3D content drawn into it.
+
+The options considered, and the plan for proving this one, are in
+[ALIGNMENT.md](ALIGNMENT.md).
 
 Pairing each virtual frame with the camera frame of the same timestamp is what
 keeps a moving, handheld camera registered. The preview runs slightly behind
@@ -73,7 +113,7 @@ real life (expected 100 to 200 ms), which viewers do not notice.
   (MediaCodec on Android, VideoToolbox on Apple).
 - Transport over the local network.
 - Later: marker detection from raw camera frames, for headsets with no built-in
-  QR tracking.
+  QR reading.
 
 Bindings: C# (Unity), Swift (iPhone app). Later: Unreal, Kotlin.
 
@@ -85,7 +125,7 @@ Bindings: C# (Unity), Swift (iPhone app). Later: Unreal, Kotlin.
 - Creates the extra camera, copies the main camera's settings, renders with a
   transparent background, hands the texture to the core.
 - One settings page: on/off, resolution, frame rate, include in release builds.
-- Headset-specific code (QR tracking on Quest) is isolated in a small adapter so
+- Headset-specific code (QR reading on Quest) is isolated in a small adapter so
   Pico and Android XR can be added without touching the rest.
 
 ### `apps/ios/` (Swift)
@@ -112,8 +152,8 @@ Done in this order. Each one is a day-sized piece or smaller.
 | # | Spike | Needs | Question | Pass mark |
 |---|---|---|---|---|
 | 1 | Extra camera | Quest | Can a second camera render the scene from an arbitrary pose with a correct transparent background, and what does it cost? | Clean alpha for opaque objects, particles and UI in URP; app holds its normal frame rate at 1080p, 30 fps |
-| 2 | QR pose | Quest, iPhone showing a static QR image | How accurately does the headset locate a QR on a phone screen? | A virtual outline drawn on the phone stays within about 1 cm at arm's length |
-| 3 | Phone pose stream | Quest, bare ARKit app | Once aligned, does a virtual object stay glued to the moving phone? | Within about 1 cm at 2 m, over a 2 minute handheld take |
+| 2 | QR pose | Quest, iPhone showing a static QR image | How accurate is one reading of a QR on a phone screen that is held still? | Position within about 1 cm and tilt within about 1 degree at arm's length |
+| 3 | Phone pose stream | Quest, bare ARKit app | Aligned from gravity plus a few QR positions, does a virtual object stay glued to the moving phone? | Fit error under 1 cm; object within about 1 cm at 2 m, over a 2 minute handheld take |
 | 4 | First picture | Spikes 1 to 3 | Does pairing frames by timestamp give a registered composite? | Low-rate uncompressed frames overlaid on the phone's camera; static content does not swim when the phone moves |
 | 5 | Hardware encode | Quest | What does real video encoding of the extra view cost? | 1080p, 30 fps encoded on the headset while the app holds its frame rate |
 
@@ -150,7 +190,7 @@ Spectator Mode is not good enough), Android phone app, desktop receiver.
 - **Alpha across render pipelines.** Post-processing can discard alpha.
 - **Passthrough-specific shaders.** Materials that punch holes for passthrough
   need checking in the extra view.
-- **Meta API churn.** QR tracking is Meta-specific; kept behind the adapter.
+- **Meta API churn.** QR reading is Meta-specific; kept behind the adapter.
 
 ## Research note: zero-install path
 
