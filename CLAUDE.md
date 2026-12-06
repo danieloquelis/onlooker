@@ -1,8 +1,76 @@
 # Onlooker
 
-Read [docs/PLAN.md](docs/PLAN.md) before starting work. The project is in its
-spike phase: throwaway experiments in `spikes/`, no product code until the gate
-in the plan is passed.
+A phone films someone wearing an XR headset, and the video shows the headset's
+digital content in the shot, from the phone's point of view, live. Open source
+(MIT). First target: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
+
+**State, 2026-12-06:** the five spikes are done and the gate is passed. The
+product is being built: `core/`, `plugins/unity/`, `apps/ios/` are empty and
+starting. Nothing in `spikes/` is product code.
+
+## Read before working
+
+1. [docs/PLAN.md](docs/PLAN.md): the goal, what is decided, the steps of the
+   first release and the check that ends each one.
+2. [docs/DESIGN.md](docs/DESIGN.md): what to build, with the numbers the spikes
+   measured and the traps they found. Marks what is proven and what is only
+   proposed.
+3. [docs/PROTOCOL.md](docs/PROTOCOL.md): what the two devices say to each other.
+4. [docs/DEVELOPING.md](docs/DEVELOPING.md): building, running and testing, with
+   and without the devices.
+5. `CLAUDE.local.md`, if it exists: this machine's device identifiers and
+   addresses. Not committed.
+
+`spikes/FINDINGS.md` has every result. `spikes/05-hardware-encode/` is the
+working reference for both devices.
+
+## Decided. Do not reopen or propose again
+
+- The QR code is read at pairing only. It is never used to track the phone
+  during a take.
+- Two modes. Still (pair once, film from one area, scan again to re-sync) is
+  the first release. Moving (continuous correction) comes later.
+- The video comes from the phone's back camera only. Never the front one.
+- No extra hardware: no controller held to the phone, no printed markers.
+- Installing the plugin is the whole integration. The developer edits no scene
+  and writes no code.
+- The portable logic is one C++17 library with a C API. Wrappers stay thin.
+- Spike code is reference, never promoted. Rewrite it.
+- Use the newest Unity (6000.5).
+
+## How to work here
+
+- **Prove, then build.** Anything not yet measured gets the smallest experiment
+  that gives a number, before anything is built on it. DESIGN.md lists the
+  known unknowns.
+- **No hard-coded numbers** where the value can be asked for: the lens comes
+  from the phone, row strides from the encoder, sizes from settings. Thresholds
+  that were measured are named constants, in one place, with where they came
+  from.
+- **Check on the real thing** before calling something working, and say plainly
+  what was not tested. A pass is a number against a pass mark written down
+  beforehand.
+- **Test without the user first.** Log replay, the stand-ins and the bench need
+  nobody in the headset. A real take costs the user minutes: batch the
+  questions, and say exactly what to do in the take.
+- **Meta's APIs change.** Check the current documentation (the `metavr` tools)
+  before using or recommending one. Do not go by memory.
+- **The headset's permission prompts belong to the wearer.** Never grant them
+  through adb.
+- **Leave the devices as found.** Restore the headset's wear sensor after a
+  desk test, stop test apps, kill leftover stand-ins.
+- **A blocked or refused command is an answer.** Do not find another way to do
+  the same thing; say what happened.
+- **Private:** the user's name, email, device identifiers and network
+  addresses, and the stills from takes (they show the user and their room).
+  None of it goes to outside services or into committed files other than the
+  existing captures.
+
+## Writing
+
+Docs and comments in this repository use plain words and short sentences.
+State numbers with where they came from. Mark what is proven and what is
+proposed. When a decision changes, change the page that states it.
 
 ## Commits
 
@@ -13,3 +81,4 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md):
   when needed.
 - No `Co-Authored-By` lines for AI assistants and no "generated with" footers,
   in commits or pull requests.
+- Commit or push only when the user asks.

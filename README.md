@@ -9,9 +9,9 @@ objects around them.
 
 ## Status
 
-Pre-alpha. Nothing usable yet. The project is in its spike phase: small
-throwaway experiments that prove the risky parts before the real code starts.
-See [docs/PLAN.md](docs/PLAN.md).
+Pre-alpha. Nothing usable yet. The risky parts have been proven with small
+throwaway experiments, and the real code is starting. See
+[docs/PLAN.md](docs/PLAN.md).
 
 First target: Meta Quest 3 with Unity, filmed by an iPhone.
 
@@ -26,11 +26,11 @@ First target: Meta Quest 3 with Unity, filmed by an iPhone.
 
 | Path | What | State |
 |---|---|---|
-| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Starts after the spikes |
-| `plugins/unity/` | Unity package | Starts after the spikes |
-| `apps/ios/` | iPhone capture and compositing app | Starts after the spikes |
-| `spikes/` | Throwaway experiments and their findings | Active |
-| `docs/` | Plan and, later, the protocol specification | Active |
+| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Starting |
+| `plugins/unity/` | Unity package | Starting |
+| `apps/ios/` | iPhone capture and compositing app | Starting |
+| `spikes/` | Throwaway experiments and their findings | Done for the first release |
+| `docs/` | Plan, design, protocol, developer guide | Active |
 
 Planned later, added when work on them begins: `plugins/unreal/`,
 `apps/android/`, `apps/desktop/`.
