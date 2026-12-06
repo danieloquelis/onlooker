@@ -116,19 +116,30 @@ phone's tracking correcting its map can.
 
 `p` and `q` are in the phone's own tracking space as ARKit reports it with
 gravity alignment: right-handed, y up, metres. The camera's frame is the
-sensor's: x along the long side of the phone, the lens looking along -z. The
-image is landscape, also when the phone is held upright.
+sensor's: x along the long side of the phone towards its bottom edge, y to
+the right of the screen as its user sees it, z out of the screen, so the lens
+looks along -z. The image is landscape, also when the phone is held upright.
 
-Unity is left-handed. The headset converts on arrival:
+This is the wire's convention whatever the devices are. It is OpenXR's as
+well, and the one the core library works in, so the core takes `p`, `q` and
+`lever` as they arrive (`lever` divided by 1000, to metres). A phone whose
+tracking reports something else converts before sending.
+
+An engine with another convention converts in its own plugin, where it hands
+values to the core and takes them back. Unity is left-handed:
 
 ```
-position = ( p.x,  p.y, -p.z)
-rotation = (-q.x, -q.y,  q.z,  q.w)
-lever    = ( l.x,  l.y, -l.z) / 1000
+position (x, y, z)     <->  (x, y, -z)
+rotation (x, y, z, w)  <->  (-x, -y, z, w)
 ```
 
-After that the camera looks along +z, and the rendered image has the same
-landscape orientation as the phone's camera image.
+After that a Unity camera given the pose looks along +z, and the rendered
+image has the same landscape orientation as the phone's camera image.
+
+The code on the screen is drawn upright at the centre of the screen, with the
+phone held upright. In the camera's frame its right is +y and its top is -x.
+The headset relies on this when it takes the heading from the code's
+rotation. Version 0 has no field for it (see the end of this page).
 
 ### Clocks
 
@@ -228,6 +239,7 @@ Needed before a release. Each is a change to this page first, then code.
 | Losing the link | Neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan |
 | Ending | No goodbye. Add a `bye`, and close video cleanly |
 | Picture settings | The headset picks size, rate and codec on its own. Let the phone state what it wants in `info` and the headset confirm in the stream settings |
+| Where the code sits | `info` carries `lever`, the code's position in the camera's frame, but not its rotation; the headset assumes the upright code described under "Coordinates". Add the rotation to `info` as a quaternion next to `lever`, so a phone with another camera frame or another drawing can say so. Absent means the upright code. The core already takes it (`onlooker_aligner_set_qr_in_camera`) |
 | Depth | A third part of the frame for depth, so the phone can draw the wearer in front of content. Layout not designed yet |
 | Privacy | Everything is in the clear on the local network. Decide whether that is acceptable for a first release |
 | IPv6 | Only IPv4 addresses are handled |

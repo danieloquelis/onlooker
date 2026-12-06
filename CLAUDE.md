@@ -37,6 +37,10 @@ working reference for both devices.
 - Installing the plugin is the whole integration. The developer edits no scene
   and writes no code.
 - The portable logic is one C++17 library with a C API. Wrappers stay thin.
+- The core knows no engine and no device. One convention inside and at its
+  C API (right-handed, y up: OpenXR's); a left-handed engine converts in its
+  wrapper. What depends on a headset's tracker is a profile or an adapter,
+  never a constant in the core. DESIGN.md, "Conventions".
 - Spike code is reference, never promoted. Rewrite it.
 - Use the newest Unity (6000.5).
 

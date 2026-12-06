@@ -120,6 +120,10 @@ pose to the frame arriving, before decoding and drawing.
 
 ### `core/` (C++17, C API)
 
+The core is what every port shares. It knows no engine and no device: one
+coordinate convention (OpenXR's), and whatever depends on a headset's tracker
+comes in from the adapter (DESIGN.md, "Conventions").
+
 - Session: pairing, handshake, protocol versioning.
 - Clock sync between the two devices.
 - Alignment maths: phone tracking space to headset tracking space, with

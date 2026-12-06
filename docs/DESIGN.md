@@ -118,23 +118,41 @@ where `turn` is a rotation about the vertical.
 
 Conventions, so that every formula on this page has one meaning:
 
-- All alignment maths is in the headset's convention, which is Unity's:
-  left-handed, y up, metres. Positions and rotations on the headset side are
-  relative to the room anchor.
-- The phone's values arrive right-handed. They are flipped on arrival
-  (PROTOCOL.md, "Coordinates"), before anything else touches them.
-  **Built** (step 1): the core does the flip when it decodes a message
-  (`onlooker_message_decode`), so no wrapper can forget it.
+- **Decided, 2026-12-06: the core knows no engine and no device.** It has one
+  convention for every position and rotation, on the phone's side and the
+  headset's, inside and at its C API: right-handed, y up, metres, a camera
+  looking along -z with x to its right. That is OpenXR's and ARKit's, and
+  what the wire carries (PROTOCOL.md, "Coordinates"), so phone values go in
+  as they arrive.
+- An engine with another convention converts in its own wrapper, at the C
+  API, on the way in and on the way out. Unity and Unreal are left-handed.
+  For Unity (y up, z forward):
+
+  ```
+  position (x, y, z)     <->  (x, y, -z)
+  rotation (x, y, z, w)  <->  (-x, -y, z, w)
+  ```
+
+  This replaces what step 1 first built, where the core worked in Unity's
+  convention and flipped the phone's values when decoding them.
+- Positions and rotations on the headset side are relative to the room
+  anchor.
+- A positive heading turns anticlockwise seen from above. **The spikes worked
+  in Unity's convention, where it is the other way round: a heading in their
+  logs and in `spikes/FINDINGS.md` has the opposite sign.** The -35.83
+  degrees of `take1.jsonl` is +35.83 in the core. The replay tool converts,
+  and prints headings as the logs have them.
 - Rotations are normalised when they enter the core. The phone sends them
   rounded to six decimals and the logs keep five, so they are not quite of
-  unit length, and Unity's rotation formula skews slightly on such a
+  unit length, and the rotation formula skews slightly on such a
   quaternion. **Measured** in step 1: without this, the replay of
   `take1.jsonl` was up to 0.0004 degrees and 0.019 mm from the live values;
   with it, 0.00024 degrees and 0.013 mm, the same as the Python oracle.
 - `turn(h)` takes `(x, y, z)` to `(x cos h + z sin h, y, -x sin h + z cos h)`.
   As a quaternion `(x, y, z, w)` it is `(0, sin(h/2), 0, cos(h/2))`.
 - Quaternions multiply the usual way: `a * b` applies `b` first.
-  `replay.py` has the few lines of quaternion code spelled out.
+  `replay.py` has the few lines of quaternion code spelled out. It works in
+  the spikes' convention, as the logs do; the formulas are the same in both.
 
 In the formula above, `scale` is 1 unless sightings
 more than 1 m apart say otherwise (the two devices measured distance 1.2%
@@ -148,24 +166,53 @@ does not. **Proven** in spike 3, run 7.
 
 One matched reading per sighting of the QR:
 
-- from the headset adapter: the centre of the QR, its rotation and its width,
-  with the headset's time of the reading;
+- from the headset adapter: the centre of the QR and its measured width, with
+  the headset's time the reading reached the app. Two more things if the
+  headset's tracker gives them, each with a flag saying whether it is there:
+  the code's rotation, and the time the code was captured;
 - from the pose history: where the phone's screen centre was at that moment,
   `pose.position + pose.rotation * lever`, and the phone's rotation.
 
-A reading is dropped when:
+A code's rotation has one meaning in the core, whatever tracker read it: x
+to the code's right, y to its top, z out of its face towards the reader. Each
+headset adapter turns its tracker's axes into these.
+
+Without a rotation the heading can only come from positions, so the phone
+must be moved sideways while pairing. Without a capture time the fit searches
+for how late the readings are (below). The Quest 3 gives a rotation and no
+capture time.
+
+**The tracker's profile.** Some limits depend on the device that reads the
+code, not on the method: how exact its readings are, how late they arrive,
+how much head movement spoils them. They are a profile, handed to the aligner
+when it is made (`onlooker_tracker_profile`, `core/src/profile.hpp`). The
+Quest 3's is the only one measured. Another headset gets its own, measured
+the way spikes 2 to 4 measured this one. Everything else on this page is the
+method and holds for any device (`core/src/tuning.hpp`).
+
+| In the profile | Quest 3 | Why |
+|---|---|---|
+| Width may differ from the stated size by | 3% | Readings further off are at the wrong distance (spike 2) |
+| Head turning, at most | 15 degrees a second in the last 0.5 s | A reading is up to 0.3 s old |
+| Head moving, at most | 0.05 m/s in the last 0.5 s | Same |
+| Delays to try | 0 to 0.4 s in steps of 0.04 s, starting at 0.16 s | Spike 3 measured 100 to 260 ms |
+| A code may lean against gravity by | 2 degrees | Spike 4 |
+| Headings from rotation must agree within | 2 degrees | Spike 4 |
+| Doubt of a heading from rotation | 1.2 degrees | 0.1 to 1.7 against positions (spike 4) |
+
+A reading is dropped when it breaks the profile's width or head limits, and
+for any device when:
 
 | Rule | Value | Why |
 |---|---|---|
-| Width differs from the stated size | more than 3% | Those readings are at the wrong distance (spike 2) |
-| Head turning | over 15 degrees a second in the last 0.5 s | The reading is up to 0.3 s old |
-| Head moving | over 0.05 m/s in the last 0.5 s | Same |
 | Phone moving | over 0.08 m/s | The moment of the reading is only roughly known |
 | Different epoch, or older than 20 s | | Not the same coordinate system; stale |
 
-The headset's QR readings carry no timestamp and arrive about twice a second.
-How late they are is estimated: the fit from positions is run for delays from
-0 to 0.4 s in steps of 0.04 s, and the delay with the smallest error wins.
+The Quest's QR readings carry no timestamp and arrive about twice a second.
+How late they are is estimated: the fit from positions is run for each delay
+of the profile (for the Quest 3, 0 to 0.4 s in steps of 0.04 s), and the
+delay with the smallest error wins. A reading that carries a capture time is
+matched at that time and takes no part in this.
 Nothing changes unless all of this holds: at least 12 readings that have a
 phone pose at every one of the eleven delays, the fit succeeds at every delay
 (so at least 12 cm of sideways spread), and the best and worst errors differ
@@ -192,38 +239,51 @@ or fewer than 6 points would be left. Its doubt in degrees is
 spread to say anything. Height differences and movement towards the headset do
 not help.
 
-**From the QR's orientation.** For each reading,
+**From the QR's orientation.** For each reading that has a rotation,
 
 ```
-m = qr rotation * QrToCamera * inverse(phone rotation)
+m = qr rotation * inverse(code in camera) * inverse(phone rotation)
 ```
 
-should be a pure turn about the vertical. `QrToCamera` is the fixed rotation
-between the QR's axes and the camera's, `(-0.7071, 0.7071, 0, 0)` as a Unity
-quaternion: the code is upright on a portrait screen and the camera's image is
-landscape. It belongs to the axes MR Utility Kit gives a QR code; another
-source of readings needs its own.
+should be a pure turn about the vertical, because
+`turn(heading) * phone rotation * code in camera` is where the code should
+be. Two facts are kept apart here that the spikes had in one constant
+(`QrToCamera`):
 
-- If `m` turns the up direction more than 2 degrees away from up, the reading
-  is dropped.
+- `qr rotation` is in the core's axes for a code. Turning the tracker's axes
+  into those is the headset adapter's job ("The Quest adapter" below).
+- `code in camera` is the code's rotation in the phone camera's frame. It is
+  the phone's to state, as it states `lever`: together they say where the
+  code is on the phone. Protocol version 0 does not carry it, so the core
+  has the value for a code drawn upright on a screen held upright:
+  `(0, 0, 0.7071, 0.7071)`, a quarter turn about the camera's z, because the
+  camera's frame is landscape. `onlooker_aligner_set_qr_in_camera` overrides
+  it. **Proven** for the iPhone within 0.3 degrees (spike 4, run 2).
+
+Then:
+
+- If `m` turns the up direction more than the profile's tilt limit away from
+  up (2 degrees), the reading is dropped.
 - The reading's heading is `atan2(-v.z, v.x)` with `v = m * (1, 0, 0)`.
 - The heading is the middle one of these. Exactly: take each angle's
-  difference from the first reading's, wrapped to -180..180; sort; take
-  element `n / 2` (whole-number division, so the upper of two middle values,
-  never their mean); add the first reading's angle back.
-- They must agree within 2 degrees: sorted element `9n / 10` minus sorted
-  element `n / 10`.
+  difference from the first reading's, wrapped to -180..180; sort them
+  largest first; take element `n / 2` (whole-number division, so the lower of
+  two middle values, never their mean); add the first reading's angle back.
+- They must agree within the profile's scatter (2 degrees): sorted element
+  `n / 10` minus sorted element `9n / 10`.
 - The offset: compute `q - turn * (scale * p)` for every point and take the
   mean. Each point's miss is its distance from that mean. Drop the points
   whose miss is over the larger of 8 mm and three times the sorted miss at
   index `n / 4`. The offset is the mean of the rest.
-- The doubt of a heading found this way is taken as 1.2 degrees.
+- The doubt of a heading found this way is the profile's (1.2 degrees).
 
 The indexes matter. With 6 or 12 readings a textbook median gives a different
-answer, and the replay check below will fail.
+answer, and the replay check below will fail. The spikes sorted smallest
+first with headings of the opposite sign; largest first picks the same
+readings.
 
-The positions win when their doubt is 1.2 degrees or less, or when there are
-no usable orientations.
+The positions win when their doubt is no more than that of a heading from
+rotation (1.2 degrees), or when there are no usable orientations.
 
 #### When pairing ends
 
@@ -310,6 +370,15 @@ degrees and 0.013 mm (pass mark 0.01 degrees and 0.1 mm), lock at the same
 moments, and give the same offset-only refit. The once-a-second result is the
 same for any rhythm from 0.98 to 1.014 s. Using a textbook median instead of
 element `n / 2` makes `take1.jsonl` fail by 0.06 degrees, as predicted above.
+
+The logs are in the spikes' convention (Unity's, with MR Utility Kit's axes
+for a code) and the core is not. The replay converts each reading on the way
+in, exactly as a Unity wrapper must, and converts what the aligner gives
+back, so the numbers it prints are the ones in the logs. The agreement above
+was measured again after the core changed to its own convention and took the
+Quest's limits as a profile: unchanged, 0.00024 degrees and 0.013 mm on
+`take1.jsonl`, 0.00005 degrees and 0.012 mm on `run3.jsonl`. So the replay is
+also the proof that the conversions below are right.
 The fit from positions and the choice of delay are tested on made-up sessions
 with a known answer (`core/tests/test_aligner.cpp`); no log exercises them.
 
@@ -366,7 +435,10 @@ does this with the spike's decoder.
 Plain C, opaque handles, no callbacks into managed code from foreign threads:
 the wrapper polls. Functions return a status; nothing throws across the
 boundary. Times are doubles in seconds, positions three floats, rotations
-four floats `x, y, z, w` in the caller's convention, stated per function.
+four floats `x, y, z, w`, all in the core's one convention ("Conventions"
+above). The API names what a value means, never where it came from: a QR
+reading is a centre, a width and optionally a rotation and a capture time,
+not "what MR Utility Kit gives".
 Design it from the two wrappers' needs, not in the abstract; what each
 wrapper does is in the next two sections.
 
@@ -451,11 +523,35 @@ The package is not allowed to do worse than this. `bench.py` and
 ### The Quest adapter
 
 Everything Meta-specific, behind one interface, so another headset can be
-added.
+added. The core has none of it. What an adapter for any headset owes the
+core:
+
+- QR readings in the core's convention and the core's axes for a code, with
+  a flag for each thing its tracker cannot give (rotation, capture time);
+- the tracker's profile, measured;
+- the room anchor, and every pose relative to it.
+
+For the Quest 3:
 
 - QR readings: MR Utility Kit trackables, with
   `TrackerConfiguration.QRCodeTrackingEnabled`. Position, rotation, width and
-  payload per reading. About two readings a second.
+  payload per reading. About two readings a second. No capture time.
+- The conversion of a reading, in this order. **Proven** by the replay of the
+  two spike logs, which makes exactly these steps:
+
+  ```
+  centre    (x, y, z)     ->  (x, y, -z)             Unity to the core
+  rotation  (x, y, z, w)  ->  (-x, -y, z, w)         Unity to the core
+  rotation  q             ->  q * (0, 1, 0, 0)       MR Utility Kit's axes to the core's
+  ```
+
+  MR Utility Kit gives a code x to the left as its reader sees it, y to its
+  top, z out of its face; the last step is the half turn about the code's top
+  that makes x point right. **Checked** on the 60 readings of the two logs,
+  each of which has the head's position: after the three steps the code's top
+  points up (dot product with up 0.97 and 1.00, the middle value of each log)
+  and its face points at the head (1.00 and 0.98).
+- The profile: `onlooker_tracker_profile_quest3`.
 - The room anchor: an `OVRSpatialAnchor` created at pairing, on the floor
   under the head.
 - Permissions: `com.oculus.permission.USE_ANCHOR_API` and
@@ -478,8 +574,9 @@ on top:
    Try that first: it would remove the dependency on MR Utility Kit. It must
    give position, rotation, width and payload. Its axes may differ from MR
    Utility Kit's, and the spike reads the centre and width from the
-   trackable's `PlaneRect`; `QrToCamera` and the centre must be checked again
-   against a pairing that is known to be right.
+   trackable's `PlaneRect`; the adapter's conversion to the core's axes and
+   the centre must be checked again against a pairing that is known to be
+   right.
 3. **The permission.** Settled by the same page: the Spatial Data permission
    (`com.oculus.permission.USE_SCENE`) is required for all tracking, QR codes
    included. The package must request it and must work out what to show when
