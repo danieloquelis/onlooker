@@ -1,0 +1,247 @@
+// The pairing rules on made-up sessions with a known answer.
+
+#include <functional>
+
+#include "aligner.hpp"
+#include "test.hpp"
+
+using namespace onlooker;
+
+namespace {
+
+// A phone and a headset that agree on gravity, with a known alignment
+// between them, a known clock offset and a known delay of QR readings.
+struct Session {
+    Aligner aligner;
+    Alignment truth;
+    Vec3 lever{0.047, -0.021, -0.008};
+    Quat rotation = normalised({0.11, -0.07, 0.70, 0.70});   // the phone, upright, screen to the headset
+    double clock_offset = 225000;                            // phone time minus headset time
+    double delay = 0.16;                                     // how late QR readings are
+    std::function<Vec3(double)> path = [](double) { return Vec3{0, 1.2, 0.5}; };   // phone time to lens position
+    Vec3 jump;                                               // added to every reported phone position
+    double now = 0;
+    double next_pose = 0, next_qr = 0;
+    bool show_qr = false;
+    std::vector<AlignerEvent> events;
+
+    Session() {
+        truth.heading = -35.8 * kRadians;
+        truth.offset = {-0.2, 0.95, 0.35};
+        aligner.set_lever(lever);
+        aligner.add_pong(0, clock_offset + 0.0025, 0.005);
+    }
+
+    Vec3 screen(double phone_time) const { return path(phone_time) + rotation * lever; }
+
+    // Runs the headset at 72 frames a second for `seconds`.
+    void run(double seconds) {
+        double end = now + seconds;
+        while (now < end) {
+            now += 1.0 / 72;
+            while (next_pose <= now) {   // 60 poses a second, sent at once
+                PhonePose p;
+                p.time = next_pose + clock_offset;
+                p.position = path(p.time) + jump;
+                p.rotation = rotation;
+                p.tracking = true;
+                p.epoch = 7;
+                p.key = static_cast<int>(next_pose * 60 + 0.5) % 2 == 0;
+                aligner.add_pose(p);
+                next_pose += 1.0 / 60;
+            }
+            if (show_qr && now >= next_qr) {   // two readings a second
+                next_qr = now + 0.5;
+                QrReading r;
+                r.time = now;
+                double seen = now + clock_offset - delay;
+                r.centre = truth.apply(screen(seen));
+                r.rotation = truth.apply(rotation) * inverse(kQrToCamera);
+                r.width = 0.0499;
+                aligner.add_qr(r);
+            }
+            aligner.update(now);
+            AlignerEvent e;
+            while (aligner.next_event(e)) events.push_back(e);
+        }
+    }
+
+    // Shows the QR until pairing ends, then hides it. False if it never ends.
+    bool pair(double limit = 15) {
+        show_qr = true;
+        double end = now + limit;
+        int locks = count(AlignerEvent::Kind::Lock);
+        while (now < end && count(AlignerEvent::Kind::Lock) == locks) run(1.0 / 72);
+        show_qr = false;
+        return count(AlignerEvent::Kind::Lock) > locks;
+    }
+
+    const AlignerEvent* last(AlignerEvent::Kind kind) const {
+        for (size_t i = events.size(); i-- > 0;)
+            if (events[i].kind == kind) return &events[i];
+        return nullptr;
+    }
+    int count(AlignerEvent::Kind kind) const {
+        int n = 0;
+        for (const auto& e : events) n += e.kind == kind;
+        return n;
+    }
+};
+
+}  // namespace
+
+TEST(aligner, pairs_with_the_phone_held_still) {
+    Session s;
+    s.run(1);
+    double first = s.now;
+    CHECK(s.pair());
+    s.run(5);
+    const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+    CHECK(lock != nullptr);
+    if (!lock) return;
+    CHECK(s.count(AlignerEvent::Kind::Lock) == 1);
+    CHECK(lock->from == HeadingFrom::Orientation);
+    CHECK_NEAR(lock->alignment.heading * kDegrees, -35.8, 1e-6);
+    CHECK_NEAR(length(lock->alignment.offset - s.truth.offset), 0, 1e-6);
+    CHECK(lock->used >= tuning::kQuickPoints);
+    // DESIGN.md: 5 to 7.5 s from the first sight to locked, on the real
+    // devices. Here: 6 readings over 2 s, waited 0.15 s, on the next fit.
+    CHECK(lock->time - first >= 2.5 && lock->time - first <= 4.5);
+    CHECK(s.aligner.state().locked);
+    CHECK(s.aligner.state().pairings == 1);
+}
+
+TEST(aligner, sliding_sideways_pairs_from_positions) {
+    Session s;
+    // 0.06 m/s to the side: under the 0.08 m/s limit, so every reading counts.
+    s.path = [](double t) { return Vec3{0.06 * (t - 225000), 1.2, 0.5}; };
+    CHECK(s.pair());
+    const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+    CHECK(lock != nullptr);
+    if (!lock) return;
+    CHECK(lock->from == HeadingFrom::Positions);
+    CHECK(lock->doubt <= tuning::kLockDoubt);   // locked while moving: sure enough
+    CHECK_NEAR(lock->alignment.heading * kDegrees, -35.8, 1e-6);
+    CHECK_NEAR(length(lock->alignment.offset - s.truth.offset), 0, 1e-6);
+}
+
+TEST(aligner, finds_how_late_the_readings_are) {
+    // Back and forth along 20 cm: never sure enough to lock by positions,
+    // never still, so it keeps pairing and keeps choosing the delay.
+    Session s;
+    s.delay = 0.24;
+    s.path = [](double t) {
+        double u = std::fmod(0.06 * (t - 225000), 0.4);
+        return Vec3{u < 0.2 ? u : 0.4 - u, 1.2, 0.5};
+    };
+    s.show_qr = true;
+    s.run(16);
+    CHECK(s.last(AlignerEvent::Kind::Lock) == nullptr);
+    CHECK_NEAR(s.aligner.state().delay, 0.24, 1e-9);
+    const AlignerEvent* fit = s.last(AlignerEvent::Kind::Fit);
+    CHECK(fit && fit->from == HeadingFrom::Positions);
+    if (fit) CHECK_NEAR(fit->alignment.heading * kDegrees, -35.8, 1e-6);
+}
+
+TEST(aligner, drops_bad_readings) {
+    Aligner a;
+    QrReading r;
+    r.width = 0.05;
+    CHECK(a.add_qr(r) == QrOutcome::NoLever);
+    a.set_lever({0, 0, 0});
+    r.width = 0.0484;   // 3.2% small
+    CHECK(a.add_qr(r) == QrOutcome::WrongSize);
+    r.width = 0.0486;   // 2.8%
+    CHECK(a.add_qr(r) == QrOutcome::Queued);
+    r.head_turn = 15.5;
+    CHECK(a.add_qr(r) == QrOutcome::HeadMoving);
+    r.head_turn = 0;
+    r.head_travel = 0.06;
+    CHECK(a.add_qr(r) == QrOutcome::HeadMoving);
+    a.set_qr_size(40);
+    r.head_travel = 0;
+    r.width = 0.0401;
+    CHECK(a.add_qr(r) == QrOutcome::Queued);
+}
+
+TEST(aligner, checks_after_pairing_and_pairs_again_on_purpose) {
+    Session s;
+    CHECK(s.pair());
+    // The QR stays in view for a moment after locking: scored, not a new pairing.
+    s.show_qr = true;
+    s.run(2.5);
+    s.show_qr = false;
+    s.run(5);
+    CHECK(s.count(AlignerEvent::Kind::Repair) == 0);
+    const AlignerEvent* check = s.last(AlignerEvent::Kind::Check);
+    CHECK(check != nullptr);
+    if (check) CHECK_NEAR(check->check_error, 0, 1e-6);
+
+    // Shown again later, for a few seconds: pair again, lock again.
+    s.show_qr = true;
+    s.run(8);
+    CHECK(s.count(AlignerEvent::Kind::Repair) == 1);
+    CHECK(s.count(AlignerEvent::Kind::Lock) == 2);
+    CHECK(s.aligner.state().pairings == 2);
+}
+
+TEST(aligner, a_jump_refits_the_offset_at_once) {
+    // The phone's map shifts by 10 cm without a new epoch. The next re-scan
+    // finds every reading off, refits the offset alone from four of them,
+    // then pairs again properly (take1.jsonl does the same).
+    Session s;
+    CHECK(s.pair());
+    s.run(6);
+    s.jump = {0.1, 0, 0};
+    s.run(1);   // readings look 0.16 s back: let poses from after the jump arrive first
+    s.show_qr = true;
+    s.run(10);
+    const AlignerEvent* first_check = nullptr;
+    for (const auto& e : s.events)
+        if (e.kind == AlignerEvent::Kind::Check && e.time > s.now - 10) {
+            first_check = &e;
+            break;
+        }
+    CHECK(first_check && first_check->arrival && first_check->check_error > 0.09);
+    bool offset_only = false;
+    for (const auto& e : s.events) offset_only = offset_only || (e.kind == AlignerEvent::Kind::Fit && e.offset_only);
+    CHECK(offset_only);
+    const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+    CHECK(s.count(AlignerEvent::Kind::Lock) == 2);
+    if (lock) {
+        // The phone reports positions 10 cm along its x; the new offset undoes that.
+        Vec3 expected = s.truth.offset - turn(s.truth.heading) * s.jump;
+        CHECK_NEAR(length(lock->alignment.offset - expected), 0, 1e-6);
+    }
+}
+
+TEST(aligner, key_pose_in_headset_coordinates) {
+    Session s;
+    s.run(1);
+    double t;
+    Vec3 p;
+    Quat q;
+    CHECK(!s.aligner.key_pose(0, t, p, q));   // no alignment yet
+    s.aligner.force(s.truth, s.now);
+    CHECK(s.aligner.key_pose(0, t, p, q));
+    CHECK_NEAR(length(p - s.truth.apply(s.path(t))), 0, 1e-9);
+    CHECK_NEAR(angle_between(q, s.truth.apply(s.rotation)), 0, 1e-4);
+    CHECK(!s.aligner.key_pose(t, t, p, q));   // nothing newer
+}
+
+TEST(aligner, readings_before_the_clock_is_known_find_no_pose) {
+    Aligner a;
+    a.set_lever({0, 0, 0});
+    PhonePose p;
+    p.time = 1000;
+    p.tracking = true;
+    a.add_pose(p);
+    p.time = 1000.02;
+    a.add_pose(p);
+    QrReading r;
+    r.time = 10;
+    r.width = 0.05;
+    a.add_qr(r);
+    a.update(11);
+    CHECK(a.state().points == 0);
+}

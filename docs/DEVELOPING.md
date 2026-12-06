@@ -29,6 +29,44 @@ Use the newest Unity, 6000.5. Meta's project setup tool paired it with package
 versions meant for Unity 6.0, which did not compile; the versions above are
 the ones that do. They are set in `Packages/manifest.json`.
 
+## Core
+
+The portable library builds and tests on the Mac with nothing attached:
+
+```sh
+cmake -S core -B core/build
+cmake --build core/build -j 8
+ctest --test-dir core/build             # one entry per part; or:
+core/build/onlooker_tests [group]       # every test, or one group, with names
+core/build/onlooker_replay <session.jsonl> [--logged] [--period <seconds>]
+```
+
+`onlooker_replay` replays a session log through the aligner and prints each
+fit, lock and check next to the live one. The tests find the spike captures
+through `ONLOOKER_SPIKES`, which defaults to `spikes/`.
+
+Cross-builds, to check the library compiles for the devices:
+
+```sh
+NDK=/Applications/Unity/Hub/Editor/6000.5.2f1/PlaybackEngines/AndroidPlayer/NDK
+cmake -S core -B core/build-android -DONLOOKER_TESTS=OFF \
+    -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-32
+cmake --build core/build-android
+
+cmake -S core -B core/build-ios -G Xcode -DONLOOKER_TESTS=OFF \
+    -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build core/build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+```
+
+A run under the address and undefined-behaviour sanitizers:
+
+```sh
+cmake -S core -B core/build-asan -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+cmake --build core/build-asan -j 8 && core/build-asan/onlooker_tests
+```
+
 ## Headset
 
 A Unity project is built from the command line, with the editor closed:
@@ -129,7 +167,7 @@ Most work can be checked with one device, or none.
 
 | To test | Use | Needs |
 |---|---|---|
-| Clock, pose history, alignment, protocol | Unit tests and log replay on the Mac (DESIGN.md, "Testing it without devices") | Nothing |
+| Clock, pose history, alignment, protocol | `ctest` and `onlooker_replay` on the Mac ("Core" above) | Nothing |
 | The decoder | `spikes/05-hardware-encode/Captures/headset-stream.olv` on the Mac | Nothing |
 | The headset side | A stand-in phone on the Mac | Headset on the desk |
 | The phone side | A stand-in headset on the Mac | Phone |

@@ -123,8 +123,14 @@ Conventions, so that every formula on this page has one meaning:
   relative to the room anchor.
 - The phone's values arrive right-handed. They are flipped on arrival
   (PROTOCOL.md, "Coordinates"), before anything else touches them.
-  **Proposed**: the core does the flip when it decodes a message, so no
-  wrapper can forget it.
+  **Built** (step 1): the core does the flip when it decodes a message
+  (`onlooker_message_decode`), so no wrapper can forget it.
+- Rotations are normalised when they enter the core. The phone sends them
+  rounded to six decimals and the logs keep five, so they are not quite of
+  unit length, and Unity's rotation formula skews slightly on such a
+  quaternion. **Measured** in step 1: without this, the replay of
+  `take1.jsonl` was up to 0.0004 degrees and 0.019 mm from the live values;
+  with it, 0.00024 degrees and 0.013 mm, the same as the Python oracle.
 - `turn(h)` takes `(x, y, z)` to `(x cos h + z sin h, y, -x sin h + z cos h)`.
   As a quaternion `(x, y, z, w)` it is `(0, sin(h/2), 0, cos(h/2))`.
 - Quaternions multiply the usual way: `a * b` applies `b` first.
@@ -295,6 +301,18 @@ Two details the replay had to get right, both about time: a reading counts
 for a fit only once it has waited its 0.15 s, and the clock offset used for a
 reading is the one known at that moment, not a later, better one.
 
+**Built** (step 1): the C++ replay, `core/tests/replay.cpp`, feeds a log
+through the C API and compares every `fit`, `lock`, `check` and `repair` with
+the logged one. It runs both parts above: the fit at the logged moments, and
+the fit once a second on its own, in the phase of the logged runs. On
+`take1.jsonl` and `run3.jsonl` both agree with the live values to 0.00024
+degrees and 0.013 mm (pass mark 0.01 degrees and 0.1 mm), lock at the same
+moments, and give the same offset-only refit. The once-a-second result is the
+same for any rhythm from 0.98 to 1.014 s. Using a textbook median instead of
+element `n / 2` makes `take1.jsonl` fail by 0.06 degrees, as predicted above.
+The fit from positions and the choice of delay are tested on made-up sessions
+with a known answer (`core/tests/test_aligner.cpp`); no log exercises them.
+
 ### Session
 
 **Proposed.** One state machine, the same on both devices, so both can show
@@ -345,23 +363,36 @@ does this with the spike's decoder.
 
 ### C API
 
-**Proposed.** Plain C, opaque handles, no callbacks into managed code from
-foreign threads: the wrapper polls. Functions return a status; nothing throws
-across the boundary. Times are doubles in seconds, positions three floats,
-rotations four floats `x, y, z, w` in the caller's convention, stated per
-function. Design it from the two wrappers' needs, not in the abstract; what
-each wrapper does is in the next two sections.
+Plain C, opaque handles, no callbacks into managed code from foreign threads:
+the wrapper polls. Functions return a status; nothing throws across the
+boundary. Times are doubles in seconds, positions three floats, rotations
+four floats `x, y, z, w` in the caller's convention, stated per function.
+Design it from the two wrappers' needs, not in the abstract; what each
+wrapper does is in the next two sections.
 
-**Proposed** ground rules for the build, none of them tried:
+**Built** (step 1), in `core/include/onlooker/onlooker.h`: the pairing URL,
+the control messages, the video packet header, the head motion tracker and
+the aligner (pairing, alignment, checks, pairing again). The aligner has an
+`update` for the headset's frame loop, and its two halves, `match` and
+`solve`, for a caller that sets the fit's rhythm itself (the log replay).
+What the wrappers will need beyond this is not known until they are written;
+the link, the session state and the video backends come in steps 2 and 3.
 
-- No third-party code in what ships, except a small JSON reader copied into
-  the tree if writing one is not worth it. A test framework fetched by CMake
-  is fine; it does not ship.
-- Android: `arm64-v8a` only. The spike's project has minimum API level 32.
-  Unity's NDK (r27c) is at
+Ground rules for the build. **Built** (step 1) unless marked:
+
+- No third-party code, not even in the tests. The JSON reader and the test
+  runner are a few hundred lines in the tree; nothing is fetched.
+- Numbers are read with `strtod_l` in the C locale and written with
+  `std::to_chars`, so a decimal comma never reaches the wire. Floating-point
+  `std::from_chars` is missing from both C++ libraries in use (Apple's before
+  macOS 26, the NDK's r27c).
+- Android: `arm64-v8a` only, minimum API level 32 (the spike's). Unity's NDK
+  (r27c) is at
   `/Applications/Unity/Hub/Editor/6000.5.2f1/PlaybackEngines/AndroidPlayer/NDK`.
+  The library builds with it; nothing has run on the headset yet.
 - Apple: a static library for iOS 17.0 and later (the spike's minimum) and
-  for the Mac, where the tests run.
+  for the Mac, where the tests run. The iOS build compiles; nothing has run
+  on the phone yet.
 
 ## Unity package
 

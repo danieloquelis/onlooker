@@ -5,8 +5,10 @@ digital content in the shot, from the phone's point of view, live. Open source
 (MIT). First target: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
 
 **State, 2026-12-06:** the five spikes are done and the gate is passed. The
-product is being built: `core/`, `plugins/unity/`, `apps/ios/` are empty and
-starting. Nothing in `spikes/` is product code.
+product is being built. Step 1 of the first release is done: `core/` has the
+portable part (clock, pose history, alignment, control messages, video
+packets) behind its C API, tested on the Mac. `plugins/unity/` and
+`apps/ios/` are empty. Nothing in `spikes/` is product code.
 
 ## Read before working
 

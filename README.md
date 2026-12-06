@@ -26,7 +26,7 @@ First target: Meta Quest 3 with Unity, filmed by an iPhone.
 
 | Path | What | State |
 |---|---|---|
-| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Starting |
+| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Pairing and alignment built and tested; video and transport next |
 | `plugins/unity/` | Unity package | Starting |
 | `apps/ios/` | iPhone capture and compositing app | Starting |
 | `spikes/` | Throwaway experiments and their findings | Done for the first release |

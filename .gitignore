@@ -40,6 +40,7 @@ DerivedData/
 
 # C++ / CMake / Android native
 build/
+build-*/
 cmake-build-*/
 out/
 CMakeFiles/

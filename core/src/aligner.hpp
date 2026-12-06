@@ -1,0 +1,164 @@
+// Pairing and alignment on the headset: QR readings matched to the phone's
+// poses, the fit run once a second, the lock, checks after it, pairing again.
+//
+// All positions and rotations on the headset side are relative to the room
+// anchor and in the headset's convention (Unity's). Phone poses must already
+// be converted to that convention (the control decoder does it).
+//
+// Not thread-safe: call it from one thread.
+#pragma once
+
+#include <deque>
+#include <vector>
+
+#include "alignment.hpp"
+#include "clock.hpp"
+#include "pose_history.hpp"
+#include "tuning.hpp"
+
+namespace onlooker {
+
+enum class HeadingFrom { None = 0, Positions = 1, Orientation = 2 };
+
+enum class QrOutcome { Queued = 0, WrongSize = 1, HeadMoving = 2, NoLever = 3 };
+
+struct QrReading {
+    double time = 0;          // headset clock, when the reading was seen
+    Vec3 centre;              // centre of the code
+    Quat rotation;            // the code's rotation
+    double width = 0;         // metres
+    double head_turn = 0;     // degrees a second, see HeadMotion
+    double head_travel = 0;   // metres a second
+};
+
+struct AlignerEvent {
+    enum class Kind { Fit = 0, Lock = 1, Check = 2, Repair = 3 };
+    Kind kind = Kind::Fit;
+    double time = 0;          // headset clock. For a check, the reading's time
+
+    // Fit and Lock.
+    int points = 0;           // readings the fit had
+    int used = 0;             // of those, kept
+    Alignment alignment;
+    double error = 0;         // root mean square miss, metres
+    double span = 0;          // sideways spread, metres
+    double doubt = 0;         // degrees
+    HeadingFrom from = HeadingFrom::None;
+    double delay = 0;         // seconds
+    int epoch = 0;
+    bool offset_only = false; // refitted the offset alone, heading kept
+    bool have_positions = false;
+    double position_heading = 0, position_doubt = 0;   // degrees
+    int orientation_count = 0;                          // readings with a heading
+    double orientation_heading = 0, orientation_scatter = 0;   // degrees, when the count is at least kQuickPoints
+    Vec3 centre;              // Lock: the mean of the headset points
+
+    // Check.
+    double check_error = 0;   // metres from where the alignment puts the screen
+    double distance = 0;      // metres from the pairing centre
+    bool arrival = false;     // first reading after a while without the QR
+    Vec3 seen, predicted;
+};
+
+struct AlignerState {
+    bool aligned = false;     // an alignment exists (maybe still pairing)
+    bool locked = false;      // pairing is over
+    bool provisional = false; // offset refitted after a jump, heading carried over
+    int pairings = 0;
+    Alignment alignment;
+    double error = 0, span = 0, doubt = 99;
+    int used = 0;
+    HeadingFrom from = HeadingFrom::None;
+    double delay = tuning::kDelays[tuning::kStartDelayIndex];
+    // Pairing progress, as of the last fit.
+    int points = 0;
+    double points_seconds = 0;   // from the first to the last reading
+    double recent_speed = 0;     // fastest phone speed in the last kStillTime
+    double last_head_reject = -10, last_speed_reject = -10, last_qr = -10;   // headset clock
+    // Checks after pairing.
+    int check_count = 0;
+    double last_check_error = 0, arrival_error = 0, check_distance = 0;
+    Vec3 pairing_centre;
+};
+
+class Aligner {
+public:
+    // From the pairing QR (PROTOCOL.md `s`).
+    void set_qr_size(double millimetres) { qr_mm_ = millimetres; }
+    // From the phone's info: lens to QR centre, metres, headset convention.
+    void set_lever(Vec3 lever);
+    bool has_lever() const { return have_lever_; }
+
+    void add_pose(const PhonePose& pose) { poses_.add(pose); }
+    void add_pong(double ping_time, double phone_time, double arrival) { clock_.add_pong(ping_time, phone_time, arrival); }
+    QrOutcome add_qr(const QrReading& reading);
+
+    // Matches readings that have waited kMatchWait, and runs the fit once
+    // every kSolveInterval. Call once a frame.
+    void update(double now);
+    // The two halves of update, for a caller that sets the fit's rhythm itself
+    // (the log replay).
+    void match(double now);
+    void solve(double now);
+
+    // A made-up alignment, locked at once. For tests without a QR.
+    void force(const Alignment& alignment, double now);
+
+    bool next_event(AlignerEvent& event);
+    const AlignerState& state() const { return state_; }
+    const ClockSync& clock() const { return clock_; }
+    const PoseHistory& poses() const { return poses_; }
+
+    // The newest key pose later than phone time `after`, in headset
+    // coordinates. False until aligned.
+    bool key_pose(double after, double& time, Vec3& position, Quat& rotation) const;
+
+private:
+    struct Reading {
+        double time = 0;
+        int epoch = 0;
+        Vec3 headset;
+        Quat qr;
+        Vec3 phone[tuning::kDelayCount];
+        Quat rotation[tuning::kDelayCount];
+        double speed[tuning::kDelayCount] = {};
+        bool ok[tuning::kDelayCount] = {};
+        bool everywhere() const;
+    };
+
+    void check(Vec3 phone, Vec3 headset, double time);
+    void check_point(const Point& point, double time, double now);
+    void unlock(double now);
+    void lock(double now);
+    void choose_delay(double now);
+    void build_points(double now);
+    void offset_only(double now);
+
+    PoseHistory poses_;
+    ClockSync clock_;
+    double qr_mm_ = 50;
+    Vec3 lever_;
+    bool have_lever_ = false;
+
+    std::deque<QrReading> pending_;
+    std::vector<Reading> readings_;
+    std::vector<Point> points_;
+    std::vector<double> turns_;
+    double first_point_ = 0, last_point_ = 0;
+    int delay_index_ = tuning::kStartDelayIndex;
+
+    double last_solve_ = 0;
+    double lock_time_ = 0;
+    bool pair_again_ = false;
+    int repair_count_ = 0;
+    double last_repair_reading_ = 0;
+    double last_check_ = -1e9;
+    std::deque<double> checks_;
+    int miss_streak_ = 0;
+    double miss_since_ = 0;
+
+    AlignerState state_;
+    std::deque<AlignerEvent> events_;
+};
+
+}  // namespace onlooker

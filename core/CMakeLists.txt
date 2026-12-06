@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.20)
+
+# On a Mac host build, the floating-point std::to_chars the core uses needs
+# macOS 13.3. Builds for iOS or Android set their own targets.
+if(NOT CMAKE_SYSTEM_NAME AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
+endif()
+
+project(onlooker VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(ONLOOKER_TESTS "Build the tests and the replay tool" ${PROJECT_IS_TOP_LEVEL})
+
+add_library(onlooker STATIC
+    src/aligner.cpp
+    src/alignment.cpp
+    src/c_api.cpp
+    src/clock.cpp
+    src/head_motion.cpp
+    src/json.cpp
+    src/pose_history.cpp
+    src/protocol.cpp
+)
+target_include_directories(onlooker
+    PUBLIC include
+    PRIVATE src
+)
+target_compile_options(onlooker PRIVATE
+    $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion>
+)
+set_target_properties(onlooker PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(ONLOOKER_TESTS)
+    enable_testing()
+
+    # The logs and the stream the spikes recorded on the real devices.
+    set(ONLOOKER_SPIKES "${CMAKE_CURRENT_SOURCE_DIR}/../spikes" CACHE PATH "The spikes folder, for its captures")
+
+    # The log replay, shared by the tool and the tests. It uses the internal
+    # JSON reader and, for everything else, only the C API.
+    add_library(onlooker_replay_lib STATIC tests/replay.cpp)
+    target_include_directories(onlooker_replay_lib PUBLIC tests PRIVATE src)
+    target_link_libraries(onlooker_replay_lib PUBLIC onlooker)
+
+    add_executable(onlooker_replay tools/replay_main.cpp)
+    target_link_libraries(onlooker_replay PRIVATE onlooker_replay_lib)
+
+    add_executable(onlooker_tests
+        tests/main.cpp
+        tests/test_aligner.cpp
+        tests/test_alignment.cpp
+        tests/test_c_api.cpp
+        tests/test_clock.cpp
+        tests/test_json.cpp
+        tests/test_maths.cpp
+        tests/test_pose_history.cpp
+        tests/test_protocol.cpp
+        tests/test_replay.cpp
+        tests/test_video.cpp
+    )
+    target_include_directories(onlooker_tests PRIVATE src tests)
+    target_link_libraries(onlooker_tests PRIVATE onlooker_replay_lib)
+    target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_SPIKES="${ONLOOKER_SPIKES}")
+
+    # One CTest entry per group, so a failure names its part.
+    foreach(group maths json clock pose_history alignment aligner protocol video c_api replay)
+        add_test(NAME ${group} COMMAND onlooker_tests ${group})
+    endforeach()
+endif()

@@ -1,0 +1,345 @@
+#include "aligner.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace onlooker {
+
+using namespace tuning;
+
+bool Aligner::Reading::everywhere() const {
+    for (bool b : ok)
+        if (!b) return false;
+    return true;
+}
+
+void Aligner::set_lever(Vec3 lever) {
+    lever_ = lever;
+    have_lever_ = true;
+}
+
+QrOutcome Aligner::add_qr(const QrReading& r) {
+    state_.last_qr = r.time;
+    if (std::fabs(r.width * 1000 - qr_mm_) / qr_mm_ > kMaxWidthError) return QrOutcome::WrongSize;
+    if (r.head_turn > kMaxHeadTurn || r.head_travel > kMaxHeadTravel) {
+        state_.last_head_reject = r.time;
+        return QrOutcome::HeadMoving;
+    }
+    if (!have_lever_) return QrOutcome::NoLever;
+    QrReading q = r;
+    // A logged or transmitted rotation is rounded and not quite of unit length;
+    // rotating by it would skew the result slightly.
+    q.rotation = normalised(q.rotation);
+    pending_.push_back(q);
+    return QrOutcome::Queued;
+}
+
+void Aligner::update(double now) {
+    match(now);
+    if (now - last_solve_ >= kSolveInterval) {
+        last_solve_ = now;
+        solve(now);
+    }
+}
+
+void Aligner::match(double now) {
+    while (!pending_.empty() && now - pending_.front().time >= kMatchWait) {
+        QrReading q = pending_.front();
+        pending_.pop_front();
+
+        Reading reading;
+        reading.time = q.time;
+        reading.headset = q.centre;
+        reading.qr = q.rotation;
+        for (int i = 0; i < kDelayCount; i++) {
+            // The clock offset known now, not a later, better one.
+            double seen = q.time - kDelays[i] + clock_.offset();
+            Vec3 position;
+            Quat rotation;
+            if (!poses_.at(seen, position, rotation)) continue;
+            reading.ok[i] = true;
+            reading.phone[i] = position + rotation * lever_;
+            reading.rotation[i] = rotation;
+            double speed;
+            reading.speed[i] = poses_.speed(seen, speed) ? speed : HUGE_VAL;
+        }
+        int d = delay_index_;
+        bool usable = reading.ok[d] && reading.speed[d] <= kMaxPhoneSpeed;
+        if (reading.ok[d] && !usable) state_.last_speed_reject = now;
+        reading.epoch = poses_.epoch();
+
+        if (state_.locked) {
+            if (usable) check(reading.phone[d], reading.headset, reading.time);
+            continue;
+        }
+        if (static_cast<int>(readings_.size()) >= kReadingsKept) readings_.erase(readings_.begin());
+        readings_.push_back(reading);
+        if (usable) check_point({reading.phone[d], reading.headset}, reading.time, now);
+    }
+}
+
+// A reading after pairing: how far is it from where the alignment says the
+// phone's screen is? The first after a while without the QR is the honest
+// measure of the alignment.
+void Aligner::check(Vec3 phone, Vec3 headset, double time) {
+    Vec3 predicted = state_.alignment.apply(phone);
+    double error = length(predicted - headset);
+    state_.check_distance = length(headset - state_.pairing_centre);
+    state_.check_count++;
+    state_.last_check_error = error;
+    bool arrival = time - last_check_ > kArrivalGap;
+    last_check_ = time;
+    if (arrival) {
+        state_.arrival_error = error;
+        checks_.clear();
+    }
+    checks_.push_back(error);
+    while (static_cast<int>(checks_.size()) > kChecksKept) checks_.pop_front();
+
+    // Right after pairing the QR is still on the phone for a moment. Later,
+    // several readings in a row mean it is being shown on purpose.
+    if (time - lock_time_ > kRepairQuiet) {
+        if (time - last_repair_reading_ > kArrivalGap) repair_count_ = 0;
+        last_repair_reading_ = time;
+        if (++repair_count_ >= kRepairReadings) pair_again_ = true;
+    }
+
+    AlignerEvent e;
+    e.kind = AlignerEvent::Kind::Check;
+    e.time = time;
+    e.check_error = error;
+    e.distance = state_.check_distance;
+    e.arrival = arrival;
+    e.seen = headset;
+    e.predicted = predicted;
+    events_.push_back(e);
+}
+
+// While pairing (again): several readings in a row that disagree with the
+// alignment mean the phone's coordinates moved. Start again from those
+// readings and refit the offset alone, keeping the heading.
+void Aligner::check_point(const Point& point, double time, double now) {
+    if (!state_.aligned) return;
+    double miss = length(state_.alignment.apply(point.phone) - point.headset);
+    if (miss <= kMissLimit) {
+        miss_streak_ = 0;
+        return;
+    }
+    if (miss_streak_++ == 0) miss_since_ = time;
+    if (miss_streak_ < kMissStreak) return;
+
+    double since = miss_since_;
+    readings_.erase(std::remove_if(readings_.begin(), readings_.end(),
+                                   [since](const Reading& r) { return r.time < since; }),
+                    readings_.end());
+    build_points(now);
+    miss_streak_ = 0;
+    state_.provisional = true;
+    offset_only(now);
+}
+
+void Aligner::offset_only(double now) {
+    if (points_.empty()) return;
+    state_.alignment.offset = mean_offset(points_, state_.alignment.heading, state_.alignment.scale);
+    state_.used = static_cast<int>(points_.size());
+    AlignerEvent e;
+    e.kind = AlignerEvent::Kind::Fit;
+    e.time = now;
+    e.points = e.used = state_.used;
+    e.alignment = state_.alignment;
+    e.offset_only = true;
+    e.delay = kDelays[delay_index_];
+    e.epoch = poses_.epoch();
+    events_.push_back(e);
+}
+
+void Aligner::unlock(double now) {
+    pair_again_ = false;
+    state_.locked = false;
+    repair_count_ = 0;
+    readings_.clear();
+    points_.clear();
+    turns_.clear();
+    state_.doubt = 99;
+    state_.used = 0;
+    state_.span = 0;
+    miss_streak_ = 0;
+    AlignerEvent e;
+    e.kind = AlignerEvent::Kind::Repair;
+    e.time = now;
+    events_.push_back(e);
+}
+
+void Aligner::lock(double now) {
+    state_.locked = true;
+    lock_time_ = now;
+    state_.pairings++;
+    Vec3 centre;
+    for (const Point& p : points_) centre += p.headset;
+    state_.pairing_centre = centre / static_cast<double>(std::max<size_t>(1, points_.size()));
+
+    AlignerEvent e;
+    e.kind = AlignerEvent::Kind::Lock;
+    e.time = now;
+    e.points = static_cast<int>(points_.size());
+    e.used = state_.used;
+    e.alignment = state_.alignment;
+    e.error = state_.error;
+    e.span = state_.span;
+    e.doubt = state_.doubt;
+    e.from = state_.from;
+    e.delay = kDelays[delay_index_];
+    e.epoch = poses_.epoch();
+    e.centre = state_.pairing_centre;
+    events_.push_back(e);
+}
+
+void Aligner::force(const Alignment& alignment, double now) {
+    state_.alignment = alignment;
+    state_.aligned = true;
+    state_.locked = true;
+    state_.provisional = false;
+    state_.pairings = std::max(state_.pairings, 1);
+    lock_time_ = now;
+}
+
+// Only readings taken while the phone moved can tell delays apart, so nothing
+// changes until they do.
+void Aligner::choose_delay(double now) {
+    double best = HUGE_VAL, worst = 0;
+    int best_index = delay_index_;
+    std::vector<Point> all;
+    for (int i = 0; i < kDelayCount; i++) {
+        all.clear();
+        for (const Reading& r : readings_)
+            if (r.everywhere() && r.epoch == poses_.epoch() && now - r.time <= kPairWindow)
+                all.push_back({r.phone[i], r.headset});
+        PositionFit fit;
+        if (static_cast<int>(all.size()) < kDelayMinReadings || !fit_once(all, state_.alignment.scale, fit)) return;
+        if (fit.error < best) {
+            best = fit.error;
+            best_index = i;
+        }
+        worst = std::max(worst, fit.error);
+    }
+    if (worst - best > kDelayMinGain) {
+        delay_index_ = best_index;
+        state_.delay = kDelays[delay_index_];
+    }
+}
+
+void Aligner::build_points(double now) {
+    points_.clear();
+    turns_.clear();
+    first_point_ = HUGE_VAL;
+    last_point_ = 0;
+    double recent_speed = 0;
+    int d = delay_index_;
+    for (const Reading& r : readings_) {
+        if (r.epoch != poses_.epoch() || now - r.time > kPairWindow || !r.ok[d] || r.speed[d] > kMaxPhoneSpeed)
+            continue;
+        points_.push_back({r.phone[d], r.headset});
+        first_point_ = std::min(first_point_, r.time);
+        last_point_ = std::max(last_point_, r.time);
+        if (now - r.time <= kStillTime) recent_speed = std::max(recent_speed, r.speed[d]);
+        double h;
+        if (reading_heading(r.qr, r.rotation[d], h)) turns_.push_back(h);
+    }
+    state_.points = static_cast<int>(points_.size());
+    state_.points_seconds = points_.empty() ? 0 : last_point_ - first_point_;
+    state_.recent_speed = recent_speed;
+}
+
+void Aligner::solve(double now) {
+    if (pair_again_) unlock(now);
+    if (state_.locked) return;
+    choose_delay(now);
+    build_points(now);
+    if (static_cast<int>(points_.size()) < kQuickPoints) {
+        state_.span = 0;
+        state_.doubt = 99;
+        return;
+    }
+
+    AlignerEvent e;   // the details of this fit
+    e.points = static_cast<int>(points_.size());
+
+    PositionFit fit;
+    int used = 0;
+    e.have_positions = fit_positions(points_, state_.alignment.scale, fit, used);
+    e.position_heading = fit.alignment.heading * kDegrees;
+    e.position_doubt = e.have_positions ? std::max(fit.error, kErrorFloor) / fit.span * kDegrees : 99;
+
+    e.orientation_count = static_cast<int>(turns_.size());
+    bool have_turns = e.orientation_count >= kQuickPoints;
+    if (have_turns) {
+        middle_angle(turns_, e.orientation_heading, e.orientation_scatter);
+        have_turns = e.orientation_scatter <= kMaxScatter;
+    }
+
+    Alignment a = fit.alignment;
+    double error = fit.error, doubt;
+    HeadingFrom from;
+    if (e.have_positions && (e.position_doubt <= kTurnDoubt || !have_turns)) {
+        from = HeadingFrom::Positions;
+        doubt = e.position_doubt;
+    } else if (have_turns) {
+        from = HeadingFrom::Orientation;
+        a.heading = e.orientation_heading * kRadians;
+        a.scale = state_.alignment.scale;
+        doubt = kTurnDoubt;
+        offset_for(points_, a.heading, a.scale, a.offset, error, used);
+    } else {
+        state_.span = fit.span;
+        state_.doubt = 99;
+        if (state_.provisional) offset_only(now);
+        return;
+    }
+
+    state_.alignment = a;
+    state_.error = error;
+    state_.span = fit.span;
+    state_.used = used;
+    state_.doubt = doubt;
+    state_.from = from;
+    state_.aligned = true;
+    state_.provisional = false;
+
+    e.kind = AlignerEvent::Kind::Fit;
+    e.time = now;
+    e.used = used;
+    e.alignment = a;
+    e.error = error;
+    e.span = fit.span;
+    e.doubt = doubt;
+    e.from = from;
+    e.delay = kDelays[delay_index_];
+    e.epoch = poses_.epoch();
+    events_.push_back(e);
+
+    // A sure heading ends pairing at once. Otherwise it ends when the phone
+    // is held still.
+    bool enough = used >= kQuickPoints && last_point_ - first_point_ >= kQuickSeconds;
+    bool still = state_.recent_speed <= kStillSpeed && now - state_.last_speed_reject > kStillTime &&
+                 now - last_point_ < kStillTime;
+    if (enough && (doubt <= kLockDoubt || still)) lock(now);
+}
+
+bool Aligner::next_event(AlignerEvent& event) {
+    if (events_.empty()) return false;
+    event = events_.front();
+    events_.pop_front();
+    return true;
+}
+
+bool Aligner::key_pose(double after, double& time, Vec3& position, Quat& rotation) const {
+    if (!state_.aligned) return false;
+    PhonePose p;
+    if (!poses_.newest_key(after, p)) return false;
+    time = p.time;
+    position = state_.alignment.apply(p.position);
+    rotation = state_.alignment.apply(p.rotation);
+    return true;
+}
+
+}  // namespace onlooker
