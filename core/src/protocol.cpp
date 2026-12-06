@@ -190,14 +190,9 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             if (!get_int(m, "s", out->state, false) || !get_int(m, "e", out->epoch, false) ||
                 !get_int(m, "k", out->key, false))
                 return ONLOOKER_ERROR_FORMAT;
-            // ARKit is right-handed; flipping z gives the headset's convention.
-            out->position[0] = pv[0];
-            out->position[1] = pv[1];
-            out->position[2] = -pv[2];
-            out->rotation[0] = -qv[0];
-            out->rotation[1] = -qv[1];
-            out->rotation[2] = qv[2];
-            out->rotation[3] = qv[3];
+            // As sent: the wire's convention is the core's.
+            for (int i = 0; i < 3; i++) out->position[i] = pv[i];
+            for (int i = 0; i < 4; i++) out->rotation[i] = qv[i];
             return ONLOOKER_OK;
         }
         if (type == "info") {
@@ -214,10 +209,8 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             if (const Value* lever = m.find("lever")) {
                 float l[3];
                 if (!get_floats(*lever, l, 3)) return ONLOOKER_ERROR_FORMAT;
-                // Millimetres in the phone camera's frame, right-handed.
-                out->lever[0] = l[0] / 1000;
-                out->lever[1] = l[1] / 1000;
-                out->lever[2] = -l[2] / 1000;
+                // Sent in millimetres, in the phone camera's frame.
+                for (int i = 0; i < 3; i++) out->lever[i] = l[i] / 1000;
                 out->has_lever = 1;
             }
             if (const Value* intr = m.find("intr")) {

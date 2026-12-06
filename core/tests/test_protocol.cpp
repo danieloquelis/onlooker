@@ -14,7 +14,7 @@ onlooker_status decode(const std::string& text, onlooker_message& m) {
 
 }  // namespace
 
-TEST(protocol, pose_is_flipped_to_the_headset_convention) {
+TEST(protocol, pose_is_decoded_as_sent) {
     // A real line from take1.jsonl, with the headset's arrival time on it.
     onlooker_message m;
     CHECK(decode(R"({"t":"pose","pt":225208.84620,"p":[-0.00646,0.01526,-0.04130],)"
@@ -22,18 +22,18 @@ TEST(protocol, pose_is_flipped_to_the_headset_convention) {
                  m) == ONLOOKER_OK);
     CHECK(m.type == ONLOOKER_MESSAGE_POSE);
     CHECK_NEAR(m.pt, 225208.84620, 1e-9);
-    // PROTOCOL.md: position (x, y, -z), rotation (-x, -y, z, w).
+    // PROTOCOL.md, "Coordinates": the wire's convention is the core's.
     CHECK_NEAR(m.position[0], -0.00646, 1e-7);
     CHECK_NEAR(m.position[1], 0.01526, 1e-7);
-    CHECK_NEAR(m.position[2], 0.04130, 1e-7);
-    CHECK_NEAR(m.rotation[0], 0.113457, 1e-7);
-    CHECK_NEAR(m.rotation[1], 0.068528, 1e-7);
+    CHECK_NEAR(m.position[2], -0.04130, 1e-7);
+    CHECK_NEAR(m.rotation[0], -0.113457, 1e-7);
+    CHECK_NEAR(m.rotation[1], -0.068528, 1e-7);
     CHECK_NEAR(m.rotation[2], -0.699324, 1e-7);
     CHECK_NEAR(m.rotation[3], 0.702408, 1e-7);
     CHECK(m.state == 2 && m.epoch == 12 && m.key == 0);
 }
 
-TEST(protocol, info_lever_in_metres_flipped) {
+TEST(protocol, info_lever_in_metres) {
     onlooker_message m;
     CHECK(decode(R"({"t":"info","model":"iPhone16,1","qrMM":50.0,"lever":[47.0, -21.0, 8.0],)"
                  R"("intr":[1331.4783, 1331.4783, 956.9569, 720.78467, 1920.0, 1440.0],"pt":225208.88293812503})",
@@ -44,7 +44,7 @@ TEST(protocol, info_lever_in_metres_flipped) {
     CHECK(m.has_lever && m.has_intr);
     CHECK_NEAR(m.lever[0], 0.047, 1e-7);
     CHECK_NEAR(m.lever[1], -0.021, 1e-7);
-    CHECK_NEAR(m.lever[2], -0.008, 1e-7);
+    CHECK_NEAR(m.lever[2], 0.008, 1e-7);
     CHECK_NEAR(m.intr[4], 1920, 0);
     CHECK_NEAR(m.pt, 225208.88293812503, 1e-9);
 
@@ -90,14 +90,14 @@ TEST(protocol, encoders_round_trip) {
     CHECK(onlooker_encode_ping(3, 13.4364, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) == R"({"t":"ping","id":3,"ts":13.43640})");
 
-    // The phone writes in its own convention; the headset reads in its own.
+    // What the phone writes is what the headset reads.
     float p[3] = {-0.00646f, 0.01526f, -0.0413f}, q[4] = {-0.113457f, -0.068528f, -0.699324f, 0.702408f};
     CHECK(onlooker_encode_pose(225208.8462, p, q, 2, 12, 1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) ==
           R"({"t":"pose","pt":225208.84620,"p":[-0.00646,0.01526,-0.04130],"q":[-0.113457,-0.068528,-0.699324,0.702408],"s":2,"e":12,"k":1})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK);
-    CHECK_NEAR(m.position[2], 0.0413, 1e-7);
-    CHECK_NEAR(m.rotation[0], 0.113457, 1e-7);
+    CHECK_NEAR(m.position[2], -0.0413, 1e-7);
+    CHECK_NEAR(m.rotation[0], -0.113457, 1e-7);
     CHECK(m.key == 1);
 
     float lever[3] = {47, -21, 8}, intr[6] = {1331.4783f, 1331.4783f, 956.9569f, 720.78467f, 1920, 1440};

@@ -36,6 +36,41 @@ void floats(const Value& v, const char* key, float* out, size_t n) {
         out[i] = x && x->is_array() && i < x->array.size() ? static_cast<float>(x->array[i].number) : 0.0f;
 }
 
+// The spike logs were written by a Unity app with MR Utility Kit, so they are
+// not in the core's convention. These are the conversions a Unity wrapper
+// makes at the C API (onlooker.h); the replay makes them on the way in, and
+// the other way round on what the aligner produces, so the numbers printed
+// are the ones the log and spikes/FINDINGS.md show.
+
+// Unity is left-handed: z changes sign.
+void position_from_unity(float v[3]) { v[2] = -v[2]; }
+void rotation_from_unity(float q[4]) {
+    q[0] = -q[0];
+    q[1] = -q[1];
+}
+
+// MR Utility Kit gives a QR code x to the left as its reader sees it, y to
+// its top, z out of its face (spike 4, run 2). After the flip, the core's
+// axes for a code are those turned half a turn about the code's top:
+// q * (0, 1, 0, 0).
+void qr_axes_from_mruk(float q[4]) {
+    float x = q[0], y = q[1], z = q[2], w = q[3];
+    q[0] = -z;
+    q[1] = w;
+    q[2] = x;
+    q[3] = -y;
+}
+
+// An event from the aligner, written the way the spike wrote its log: a
+// heading has the opposite sign in a left-handed convention.
+void to_log_convention(onlooker_event& e) {
+    e.heading_degrees = -e.heading_degrees;
+    position_from_unity(e.offset);
+    position_from_unity(e.centre);
+    position_from_unity(e.seen);
+    position_from_unity(e.predicted);
+}
+
 // A logged fit, lock, check or repair, in the C API's event layout.
 onlooker_event logged_event(const Value& v, const std::string& t) {
     onlooker_event e{};
@@ -130,7 +165,12 @@ Result run(const std::string& path, const Options& options) {
             Input in{Input::Kind::Qr, number(v, "ht"), order, {}};
             in.qr.time = in.time;
             floats(v, "c", in.qr.centre, 3);
+            position_from_unity(in.qr.centre);
             floats(v, "r", in.qr.rotation, 4);
+            rotation_from_unity(in.qr.rotation);
+            qr_axes_from_mruk(in.qr.rotation);
+            in.qr.has_rotation = 1;
+            in.qr.has_capture_time = 0;   // the Quest gave none
             in.qr.width = static_cast<float>(number(v, "w"));
             in.qr.head_turn = static_cast<float>(number(v, "hw"));
             in.qr.head_travel = static_cast<float>(number(v, "hv"));
@@ -180,7 +220,9 @@ Result run(const std::string& path, const Options& options) {
     std::unique_ptr<onlooker_aligner, void (*)(onlooker_aligner*)> aligner(nullptr, onlooker_aligner_destroy);
     {
         onlooker_aligner* a = nullptr;
-        if (onlooker_aligner_create(&a) != ONLOOKER_OK) {
+        onlooker_tracker_profile profile;
+        onlooker_tracker_profile_quest3(&profile);   // both logs are from a Quest 3
+        if (onlooker_aligner_create(&profile, &a) != ONLOOKER_OK) {
             result.error = "cannot create the aligner";
             return result;
         }
@@ -204,7 +246,10 @@ Result run(const std::string& path, const Options& options) {
             case Input::Kind::Tick: onlooker_aligner_solve(a, in.time); break;
         }
         onlooker_event e;
-        while (onlooker_aligner_next_event(a, &e) == ONLOOKER_OK) result.produced.push_back(e);
+        while (onlooker_aligner_next_event(a, &e) == ONLOOKER_OK) {
+            to_log_convention(e);
+            result.produced.push_back(e);
+        }
     }
     return result;
 }

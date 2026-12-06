@@ -2,7 +2,9 @@
 //
 // A phone position p becomes a headset position
 //     turn(heading) * (scale * p) + offset
-// DESIGN.md, "Alignment", states every rule used here.
+// Both sides are right-handed with y up (maths.hpp), so a positive heading
+// turns anticlockwise seen from above. DESIGN.md, "Alignment", states every
+// rule used here.
 #pragma once
 
 #include <vector>
@@ -44,14 +46,20 @@ bool fit_once(const std::vector<Point>& points, double scale, PositionFit& fit);
 // `fit.span` is that of the failed pass.
 bool fit_positions(const std::vector<Point>& points, double scale, PositionFit& fit, int& used);
 
-// The heading one QR reading gives, in degrees: the turn that carries the
-// phone's rotation onto the QR's. False when that turn leans more than
-// kMaxTilt off the vertical, which marks a bad reading.
-bool reading_heading(Quat qr, Quat phone, double& degrees);
+// The heading one QR reading gives, in degrees.
+//   qr              the code's rotation as the headset saw it, in the core's
+//                   axes for a code (below)
+//   phone           the phone camera's rotation in the phone's coordinates
+//   code_in_camera  the code's rotation in the phone camera's frame
+// turn(heading) * phone * code_in_camera should equal qr. False when the turn
+// that makes them equal leans more than max_tilt degrees off the vertical,
+// which marks a bad reading.
+bool reading_heading(Quat qr, Quat phone, Quat code_in_camera, double max_tilt, double& degrees);
 
 // The middle of a set of angles in degrees, and the spread between the 10th
 // and 90th percentile. Exactly as DESIGN.md states: differences from the
-// first angle, sorted, element n / 2 (the upper of two middle values).
+// first angle, sorted largest first, element n / 2 (the lower of two middle
+// values).
 void middle_angle(const std::vector<double>& degrees, double& middle, double& scatter);
 
 // The offset for a known heading and scale, leaving out points that do not
@@ -63,10 +71,18 @@ void offset_for(const std::vector<Point>& points, double heading, double scale,
 // dropped. Used to refit quickly when the phone's coordinates jumped.
 Vec3 mean_offset(const std::vector<Point>& points, double heading, double scale);
 
-// The fixed rotation between the axes MR Utility Kit gives a QR code and the
-// phone camera's axes: the code is upright on a portrait screen, the camera's
-// image is landscape. Measured within 0.3 degrees in spike 4, run 2. Another
-// source of QR readings needs its own.
-constexpr Quat kQrToCamera = {-0.70710678, 0.70710678, 0, 0};
+// The axes of a QR code, for a rotation given to the core: x to the code's
+// right, y to its top, z out of its face towards whoever reads it. Each
+// headset adapter turns its tracker's axes into these.
+//
+// Where the code sits on the phone is the phone's to state: `lever` is its
+// position in the camera's frame, and this is its rotation. Protocol version
+// 0 does not carry the rotation, so this value stands in: a code drawn
+// upright on a screen held upright, with the camera's frame as the protocol
+// states it (x along the long side of the phone, towards its bottom edge; z
+// out of the screen). The code's right is the camera's y, its top the
+// camera's -x: a quarter turn about z. Measured within 0.3 degrees in spike
+// 4, run 2.
+constexpr Quat kUprightCodeInCamera = {0, 0, 0.7071067811865476, 0.7071067811865476};
 
 }  // namespace onlooker

@@ -14,8 +14,8 @@ namespace {
 struct Session {
     Aligner aligner;
     Alignment truth;
-    Vec3 lever{0.047, -0.021, -0.008};
-    Quat rotation = normalised({0.11, -0.07, 0.70, 0.70});   // the phone, upright, screen to the headset
+    Vec3 lever{0.047, -0.021, 0.008};
+    Quat rotation = normalised({-0.11, 0.07, 0.70, 0.70});   // the phone, upright, screen to the headset
     double clock_offset = 225000;                            // phone time minus headset time
     double delay = 0.16;                                     // how late QR readings are
     std::function<Vec3(double)> path = [](double) { return Vec3{0, 1.2, 0.5}; };   // phone time to lens position
@@ -23,9 +23,11 @@ struct Session {
     double now = 0;
     double next_pose = 0, next_qr = 0;
     bool show_qr = false;
+    bool with_rotation = true;       // the tracker gives the code's rotation
+    bool with_capture_time = false;  // the tracker says when it saw the code
     std::vector<AlignerEvent> events;
 
-    Session() {
+    explicit Session(const TrackerProfile& profile = quest3_profile()) : aligner(profile) {
         truth.heading = -35.8 * kRadians;
         truth.offset = {-0.2, 0.95, 0.35};
         aligner.set_lever(lever);
@@ -56,7 +58,10 @@ struct Session {
                 r.time = now;
                 double seen = now + clock_offset - delay;
                 r.centre = truth.apply(screen(seen));
-                r.rotation = truth.apply(rotation) * inverse(kQrToCamera);
+                r.has_rotation = with_rotation;
+                if (with_rotation) r.rotation = truth.apply(rotation) * kUprightCodeInCamera;
+                r.has_capture_time = with_capture_time;
+                if (with_capture_time) r.capture_time = now - delay;
                 r.width = 0.0499;
                 aligner.add_qr(r);
             }
@@ -143,8 +148,91 @@ TEST(aligner, finds_how_late_the_readings_are) {
     if (fit) CHECK_NEAR(fit->alignment.heading * kDegrees, -35.8, 1e-6);
 }
 
+TEST(aligner, a_tracker_without_rotation_pairs_from_positions_only) {
+    // Held still: positions say nothing about the heading, and there is
+    // nothing else to go by.
+    Session still;
+    still.with_rotation = false;
+    CHECK(!still.pair(8));
+    CHECK(!still.aligner.state().aligned);
+    // Slid sideways: enough.
+    Session s;
+    s.with_rotation = false;
+    s.path = [](double t) { return Vec3{0.06 * (t - 225000), 1.2, 0.5}; };
+    CHECK(s.pair());
+    const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+    CHECK(lock != nullptr);
+    if (!lock) return;
+    CHECK(lock->from == HeadingFrom::Positions && lock->orientation_count == 0);
+    CHECK_NEAR(lock->alignment.heading * kDegrees, -35.8, 1e-6);
+    CHECK_NEAR(length(lock->alignment.offset - s.truth.offset), 0, 1e-6);
+}
+
+TEST(aligner, a_capture_time_replaces_the_delay_search) {
+    // Readings 0.3 s late, sliding in a straight line. No delay can be told
+    // from another on a straight line, so without capture times the offset is
+    // off by the slide in 0.3 - 0.16 s: 8.4 mm.
+    auto slide = [](double t) { return Vec3{0.06 * (t - 225000), 1.2, 0.5}; };
+    Session blind;
+    blind.delay = 0.3;
+    blind.path = slide;
+    CHECK(blind.pair());
+    const AlignerEvent* lock = blind.last(AlignerEvent::Kind::Lock);
+    CHECK(lock != nullptr);
+    if (lock) CHECK_NEAR(length(lock->alignment.offset - blind.truth.offset), 0.0084, 1e-4);
+
+    Session stamped;
+    stamped.delay = 0.3;
+    stamped.path = slide;
+    stamped.with_capture_time = true;
+    CHECK(stamped.pair());
+    lock = stamped.last(AlignerEvent::Kind::Lock);
+    CHECK(lock != nullptr);
+    if (lock) CHECK_NEAR(length(lock->alignment.offset - stamped.truth.offset), 0, 1e-6);
+    CHECK_NEAR(stamped.aligner.state().delay, 0.16, 1e-9);   // never searched
+}
+
+TEST(aligner, the_code_can_sit_another_way_round_on_the_phone) {
+    Session s;
+    Quat other = normalised({0.5, 0.5, 0.5, 0.5});
+    s.aligner.set_code_in_camera(other);
+    s.show_qr = true;
+    // The readings still say "upright": every one leans far off the
+    // vertical for this phone, so none gives a heading.
+    s.run(6);
+    CHECK(!s.aligner.state().aligned);
+}
+
+TEST(aligner, the_profile_sets_the_limits) {
+    TrackerProfile loose = quest3_profile();
+    loose.max_width_error = 0.05;
+    loose.max_head_turn = 30;
+    Aligner a{loose};
+    a.set_lever({0, 0, 0});
+    QrReading r;
+    r.width = 0.0484;   // 3.2% small: refused on a Quest 3, fine here
+    CHECK(a.add_qr(r) == QrOutcome::Queued);
+    r.head_turn = 20;
+    CHECK(a.add_qr(r) == QrOutcome::Queued);
+    r.head_turn = 31;
+    CHECK(a.add_qr(r) == QrOutcome::HeadMoving);
+
+    // Another delay grid: 0.05 s steps from 0.1, starting at 0.2.
+    TrackerProfile late = quest3_profile();
+    late.delay_first = 0.1;
+    late.delay_step = 0.05;
+    late.delay_count = 5;
+    late.delay_start = 2;
+    Session s{late};
+    s.delay = 0.2;
+    CHECK_NEAR(s.aligner.state().delay, 0.2, 1e-12);
+    CHECK(s.pair());
+    const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+    if (lock) CHECK_NEAR(length(lock->alignment.offset - s.truth.offset), 0, 1e-6);
+}
+
 TEST(aligner, drops_bad_readings) {
-    Aligner a;
+    Aligner a{quest3_profile()};
     QrReading r;
     r.width = 0.05;
     CHECK(a.add_qr(r) == QrOutcome::NoLever);
@@ -230,7 +318,7 @@ TEST(aligner, key_pose_in_headset_coordinates) {
 }
 
 TEST(aligner, readings_before_the_clock_is_known_find_no_pose) {
-    Aligner a;
+    Aligner a{quest3_profile()};
     a.set_lever({0, 0, 0});
     PhonePose p;
     p.time = 1000;

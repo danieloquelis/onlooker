@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 
 #include "alignment.hpp"
@@ -87,36 +88,76 @@ TEST(alignment, positions_drop_outliers) {
 TEST(alignment, reading_heading_from_the_qr_orientation) {
     double h = -35.8;
     Quat phone = normalised({0.11, -0.07, 0.70, 0.70});
-    Quat qr = turn(h * kRadians) * phone * inverse(kQrToCamera);
+    Quat qr = turn(h * kRadians) * phone * kUprightCodeInCamera;
     double got = 0;
-    CHECK(reading_heading(qr, phone, got));
+    CHECK(reading_heading(qr, phone, kUprightCodeInCamera, 2.0, got));
     CHECK_NEAR(got, h, 1e-6);
 
-    // Leaning 3 degrees off the vertical: a bad reading.
+    // Leaning 3 degrees off the vertical: a bad reading, at a limit of 2.
     Quat lean{std::sin(1.5 * kRadians), 0, 0, std::cos(1.5 * kRadians)};
-    CHECK(!reading_heading(lean * qr, phone, got));
+    CHECK(!reading_heading(lean * qr, phone, kUprightCodeInCamera, 2.0, got));
+    CHECK(reading_heading(lean * qr, phone, kUprightCodeInCamera, 4.0, got));
     Quat slight{std::sin(0.5 * kRadians), 0, 0, std::cos(0.5 * kRadians)};
-    CHECK(reading_heading(slight * qr, phone, got));
+    CHECK(reading_heading(slight * qr, phone, kUprightCodeInCamera, 2.0, got));
+
+    // A phone that draws its code another way round says so.
+    Quat other = normalised({0.5, 0.5, 0.5, 0.5});
+    qr = turn(h * kRadians) * phone * other;
+    CHECK(reading_heading(qr, phone, other, 2.0, got));
+    CHECK_NEAR(got, h, 1e-6);
+    CHECK(!reading_heading(qr, phone, kUprightCodeInCamera, 2.0, got));
 }
 
-TEST(alignment, middle_angle_takes_the_upper_middle) {
-    // DESIGN.md: element n / 2 of the sorted differences, never the mean of
-    // two middle values. With six readings a textbook median differs.
+TEST(alignment, the_upright_code_in_the_camera_frame) {
+    // PROTOCOL.md: the camera's x runs down the long side of the phone, y to
+    // the right of the screen, z out of it. An upright code's right is the
+    // camera's y, its top the camera's -x, its face the camera's z.
+    Vec3 right = kUprightCodeInCamera * Vec3{1, 0, 0};
+    Vec3 top = kUprightCodeInCamera * Vec3{0, 1, 0};
+    Vec3 face = kUprightCodeInCamera * Vec3{0, 0, 1};
+    CHECK_NEAR(length(right - Vec3{0, 1, 0}), 0, 1e-12);
+    CHECK_NEAR(length(top - Vec3{-1, 0, 0}), 0, 1e-12);
+    CHECK_NEAR(length(face - Vec3{0, 0, 1}), 0, 1e-12);
+}
+
+TEST(alignment, middle_angle_takes_the_lower_middle) {
+    // DESIGN.md: the differences sorted largest first, element n / 2, never
+    // the mean of two middle values. With six readings a textbook median
+    // differs.
     double middle = 0, scatter = 0;
     middle_angle({10, 11, 12, 13, 14, 15}, middle, scatter);
-    CHECK_NEAR(middle, 13, 1e-12);
-    CHECK_NEAR(scatter, 15 - 10, 1e-12);   // elements 9n/10 = 5 and n/10 = 0
+    CHECK_NEAR(middle, 12, 1e-12);
+    CHECK_NEAR(scatter, 15 - 10, 1e-12);   // elements n/10 = 0 and 9n/10 = 5
 
     middle_angle({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, middle, scatter);
-    CHECK_NEAR(middle, 7, 1e-12);
-    CHECK_NEAR(scatter, 11 - 2, 1e-12);    // elements 10 and 1
+    CHECK_NEAR(middle, 6, 1e-12);
+    CHECK_NEAR(scatter, 11 - 2, 1e-12);    // elements 1 and 10
+}
+
+TEST(alignment, middle_angle_picks_what_the_spikes_picked) {
+    // The spikes had headings of the opposite sign and sorted smallest
+    // first, taking element n / 2. The same readings with the sign changed
+    // must give the same middle with the sign changed, or the replay of
+    // their logs could not agree.
+    std::vector<double> spike = {-35.1, -36.4, -35.8, -35.9, -36.0, -35.2, -36.6, -35.5, -35.7, -36.1};
+    std::vector<double> sorted = spike;
+    std::sort(sorted.begin(), sorted.end());
+    double spike_middle = sorted[sorted.size() / 2];
+    double spike_scatter = sorted[sorted.size() * 9 / 10] - sorted[sorted.size() / 10];
+
+    std::vector<double> core;
+    for (double a : spike) core.push_back(-a);
+    double middle = 0, scatter = 0;
+    middle_angle(core, middle, scatter);
+    CHECK_NEAR(middle, -spike_middle, 1e-9);
+    CHECK_NEAR(scatter, spike_scatter, 1e-9);
 }
 
 TEST(alignment, middle_angle_across_the_wrap) {
     double middle = 0, scatter = 0;
     middle_angle({179, -179, 178, -178, 180, 177}, middle, scatter);
-    // Differences from 179: 0, 2, -1, 3, 1, -2 -> sorted -2 -1 0 1 2 3 -> element 3 is 1.
-    CHECK_NEAR(delta_angle(180, middle), 0, 1e-9);
+    // Differences from 179: 0, 2, -1, 3, 1, -2 -> sorted 3 2 1 0 -1 -2 -> element 3 is 0.
+    CHECK_NEAR(delta_angle(179, middle), 0, 1e-9);
     CHECK_NEAR(scatter, 5, 1e-9);
 }
 

@@ -7,9 +7,13 @@ namespace onlooker {
 
 using namespace tuning;
 
-bool Aligner::Reading::everywhere() const {
-    for (bool b : ok)
-        if (!b) return false;
+Aligner::Aligner(const TrackerProfile& profile) : profile_(profile), delay_index_(profile.delay_start) {
+    state_.delay = profile_.delay(delay_index_);
+}
+
+bool Aligner::everywhere(const Reading& reading) const {
+    for (int i = 0; i < profile_.delay_count; i++)
+        if (!reading.ok[i]) return false;
     return true;
 }
 
@@ -20,8 +24,8 @@ void Aligner::set_lever(Vec3 lever) {
 
 QrOutcome Aligner::add_qr(const QrReading& r) {
     state_.last_qr = r.time;
-    if (std::fabs(r.width * 1000 - qr_mm_) / qr_mm_ > kMaxWidthError) return QrOutcome::WrongSize;
-    if (r.head_turn > kMaxHeadTurn || r.head_travel > kMaxHeadTravel) {
+    if (std::fabs(r.width * 1000 - qr_mm_) / qr_mm_ > profile_.max_width_error) return QrOutcome::WrongSize;
+    if (r.head_turn > profile_.max_head_turn || r.head_travel > profile_.max_head_travel) {
         state_.last_head_reject = r.time;
         return QrOutcome::HeadMoving;
     }
@@ -50,10 +54,12 @@ void Aligner::match(double now) {
         Reading reading;
         reading.time = q.time;
         reading.headset = q.centre;
+        reading.has_qr = q.has_rotation;
         reading.qr = q.rotation;
-        for (int i = 0; i < kDelayCount; i++) {
+        for (int i = 0; i < profile_.delay_count; i++) {
             // The clock offset known now, not a later, better one.
-            double seen = q.time - kDelays[i] + clock_.offset();
+            double headset_time = q.has_capture_time ? q.capture_time : q.time - profile_.delay(i);
+            double seen = headset_time + clock_.offset();
             Vec3 position;
             Quat rotation;
             if (!poses_.at(seen, position, rotation)) continue;
@@ -148,7 +154,7 @@ void Aligner::offset_only(double now) {
     e.points = e.used = state_.used;
     e.alignment = state_.alignment;
     e.offset_only = true;
-    e.delay = kDelays[delay_index_];
+    e.delay = profile_.delay(delay_index_);
     e.epoch = poses_.epoch();
     events_.push_back(e);
 }
@@ -188,7 +194,7 @@ void Aligner::lock(double now) {
     e.span = state_.span;
     e.doubt = state_.doubt;
     e.from = state_.from;
-    e.delay = kDelays[delay_index_];
+    e.delay = profile_.delay(delay_index_);
     e.epoch = poses_.epoch();
     e.centre = state_.pairing_centre;
     events_.push_back(e);
@@ -204,15 +210,16 @@ void Aligner::force(const Alignment& alignment, double now) {
 }
 
 // Only readings taken while the phone moved can tell delays apart, so nothing
-// changes until they do.
+// changes until they do. Readings with a capture time are the same at every
+// delay and change nothing either.
 void Aligner::choose_delay(double now) {
     double best = HUGE_VAL, worst = 0;
     int best_index = delay_index_;
     std::vector<Point> all;
-    for (int i = 0; i < kDelayCount; i++) {
+    for (int i = 0; i < profile_.delay_count; i++) {
         all.clear();
         for (const Reading& r : readings_)
-            if (r.everywhere() && r.epoch == poses_.epoch() && now - r.time <= kPairWindow)
+            if (everywhere(r) && r.epoch == poses_.epoch() && now - r.time <= kPairWindow)
                 all.push_back({r.phone[i], r.headset});
         PositionFit fit;
         if (static_cast<int>(all.size()) < kDelayMinReadings || !fit_once(all, state_.alignment.scale, fit)) return;
@@ -224,7 +231,7 @@ void Aligner::choose_delay(double now) {
     }
     if (worst - best > kDelayMinGain) {
         delay_index_ = best_index;
-        state_.delay = kDelays[delay_index_];
+        state_.delay = profile_.delay(delay_index_);
     }
 }
 
@@ -243,7 +250,8 @@ void Aligner::build_points(double now) {
         last_point_ = std::max(last_point_, r.time);
         if (now - r.time <= kStillTime) recent_speed = std::max(recent_speed, r.speed[d]);
         double h;
-        if (reading_heading(r.qr, r.rotation[d], h)) turns_.push_back(h);
+        if (r.has_qr && reading_heading(r.qr, r.rotation[d], code_in_camera_, profile_.max_tilt, h))
+            turns_.push_back(h);
     }
     state_.points = static_cast<int>(points_.size());
     state_.points_seconds = points_.empty() ? 0 : last_point_ - first_point_;
@@ -274,20 +282,20 @@ void Aligner::solve(double now) {
     bool have_turns = e.orientation_count >= kQuickPoints;
     if (have_turns) {
         middle_angle(turns_, e.orientation_heading, e.orientation_scatter);
-        have_turns = e.orientation_scatter <= kMaxScatter;
+        have_turns = e.orientation_scatter <= profile_.max_scatter;
     }
 
     Alignment a = fit.alignment;
     double error = fit.error, doubt;
     HeadingFrom from;
-    if (e.have_positions && (e.position_doubt <= kTurnDoubt || !have_turns)) {
+    if (e.have_positions && (e.position_doubt <= profile_.orientation_doubt || !have_turns)) {
         from = HeadingFrom::Positions;
         doubt = e.position_doubt;
     } else if (have_turns) {
         from = HeadingFrom::Orientation;
         a.heading = e.orientation_heading * kRadians;
         a.scale = state_.alignment.scale;
-        doubt = kTurnDoubt;
+        doubt = profile_.orientation_doubt;
         offset_for(points_, a.heading, a.scale, a.offset, error, used);
     } else {
         state_.span = fit.span;
@@ -313,7 +321,7 @@ void Aligner::solve(double now) {
     e.span = fit.span;
     e.doubt = doubt;
     e.from = from;
-    e.delay = kDelays[delay_index_];
+    e.delay = profile_.delay(delay_index_);
     e.epoch = poses_.epoch();
     events_.push_back(e);
 

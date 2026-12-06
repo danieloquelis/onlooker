@@ -12,8 +12,11 @@ struct onlooker_head_motion {
 };
 
 struct onlooker_aligner {
+    explicit onlooker_aligner(const onlooker::TrackerProfile& profile) : aligner(profile) {}
     onlooker::Aligner aligner;
 };
+
+static_assert(ONLOOKER_MAX_DELAYS == onlooker::tuning::kMaxDelays, "the header and tuning.hpp must agree");
 
 namespace {
 
@@ -84,9 +87,39 @@ onlooker_status onlooker_head_motion_update(onlooker_head_motion* m, double time
 
 /* ------------------------------------------------- pairing and alignment */
 
-onlooker_status onlooker_aligner_create(onlooker_aligner** out) {
+onlooker_status onlooker_tracker_profile_quest3(onlooker_tracker_profile* out) {
     if (!out) return ONLOOKER_ERROR_ARGUMENT;
-    *out = new (std::nothrow) onlooker_aligner();
+    const onlooker::TrackerProfile p = onlooker::quest3_profile();
+    *out = onlooker_tracker_profile{};
+    out->max_width_error = p.max_width_error;
+    out->max_head_turn = p.max_head_turn;
+    out->max_head_travel = p.max_head_travel;
+    out->delay_first = p.delay_first;
+    out->delay_step = p.delay_step;
+    out->delay_count = p.delay_count;
+    out->delay_start = p.delay_start;
+    out->max_tilt = p.max_tilt;
+    out->max_scatter = p.max_scatter;
+    out->orientation_doubt = p.orientation_doubt;
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_aligner_create(const onlooker_tracker_profile* profile, onlooker_aligner** out) {
+    if (!profile || !out) return ONLOOKER_ERROR_ARGUMENT;
+    *out = nullptr;
+    onlooker::TrackerProfile p;
+    p.max_width_error = profile->max_width_error;
+    p.max_head_turn = profile->max_head_turn;
+    p.max_head_travel = profile->max_head_travel;
+    p.delay_first = profile->delay_first;
+    p.delay_step = profile->delay_step;
+    p.delay_count = profile->delay_count;
+    p.delay_start = profile->delay_start;
+    p.max_tilt = profile->max_tilt;
+    p.max_scatter = profile->max_scatter;
+    p.orientation_doubt = profile->orientation_doubt;
+    if (!p.valid()) return ONLOOKER_ERROR_ARGUMENT;   // a NaN fails every comparison in valid()
+    *out = new (std::nothrow) onlooker_aligner(p);
     return *out ? ONLOOKER_OK : ONLOOKER_ERROR_INTERNAL;
 }
 
@@ -95,6 +128,12 @@ void onlooker_aligner_destroy(onlooker_aligner* a) { delete a; }
 onlooker_status onlooker_aligner_set_qr_size(onlooker_aligner* a, float size_mm) {
     if (!a || !(size_mm > 0)) return ONLOOKER_ERROR_ARGUMENT;
     a->aligner.set_qr_size(size_mm);
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_aligner_set_qr_in_camera(onlooker_aligner* a, const float rotation[4]) {
+    if (!a || !rotation || !usable(rotation)) return ONLOOKER_ERROR_ARGUMENT;
+    a->aligner.set_code_in_camera(quat(rotation));
     return ONLOOKER_OK;
 }
 
@@ -134,12 +173,16 @@ onlooker_status onlooker_aligner_add_qr(onlooker_aligner* a, const onlooker_qr_r
         onlooker::QrReading q;
         q.time = r->time;
         q.centre = vec(r->centre);
-        q.rotation = quat(r->rotation);
         q.width = r->width;
         q.head_turn = r->head_turn;
         q.head_travel = r->head_travel;
-        // A reading with no usable numbers (MR Utility Kit gives NaN at times) is dropped.
-        if (!usable3(r->centre) || !usable(r->rotation) || !std::isfinite(r->width) || !std::isfinite(r->time))
+        q.has_rotation = r->has_rotation != 0;
+        if (q.has_rotation) q.rotation = quat(r->rotation);
+        q.has_capture_time = r->has_capture_time != 0;
+        if (q.has_capture_time) q.capture_time = r->capture_time;
+        // A reading with no usable numbers is refused (trackers give NaN at times).
+        if (!usable3(r->centre) || !std::isfinite(r->width) || !std::isfinite(r->time) ||
+            (q.has_rotation && !usable(r->rotation)) || (q.has_capture_time && !std::isfinite(r->capture_time)))
             return ONLOOKER_ERROR_ARGUMENT;
         auto result = a->aligner.add_qr(q);
         if (outcome) *outcome = static_cast<int>(result);

@@ -5,6 +5,10 @@
 // message with the headset time it arrived (`pose`, `pong`, `info`, with
 // `hr`), and what the live fit produced (`fit`, `lock`, `check`, `repair`).
 // DESIGN.md, "Testing it without devices".
+//
+// The logs are in Unity's left-handed convention, the core is not. The
+// replay converts the inputs as a Unity wrapper would, and converts what the
+// aligner produces back, so every number here reads as it does in the log.
 #pragma once
 
 #include <string>
@@ -33,7 +37,7 @@ struct Options {
 
 struct Result {
     std::string error;                    // empty when the log was read
-    std::vector<onlooker_event> produced; // from the aligner
+    std::vector<onlooker_event> produced; // from the aligner, in the log's convention
     std::vector<onlooker_event> logged;   // read from the log, same layout
     int ticks = 0;
 };

@@ -9,14 +9,20 @@
  * - No callbacks. The wrapper polls (onlooker_aligner_next_event).
  * - A handle is used from one thread at a time.
  * - Times are doubles in seconds. Positions are three floats in metres,
- *   rotations four floats (x, y, z, w). Each function says whose convention.
+ *   rotations four floats (x, y, z, w).
  *
- * The two conventions:
- * - Phone: ARKit's. Right-handed, y up, the camera looking along -z.
- * - Headset: Unity's. Left-handed, y up, the camera looking along +z.
- *   Headset positions are relative to the room anchor.
- * The control decoder converts phone values to the headset's convention, so
- * no wrapper can forget it (docs/PROTOCOL.md, "Coordinates").
+ * One convention for every position and rotation, in and out, on the phone's
+ * side and the headset's: right-handed, y up, a camera looking along -z with
+ * x to its right. It is OpenXR's and ARKit's, and what the wire carries
+ * (docs/PROTOCOL.md, "Coordinates"). The core knows no engine and no device.
+ * A wrapper whose engine differs converts at this boundary, both ways. For a
+ * left-handed engine with y up and z forward (Unity):
+ *
+ *     position (x, y, z)     <->  (x, y, -z)
+ *     rotation (x, y, z, w)  <->  (-x, -y, z, w)
+ *
+ * "Phone space" is the phone's own tracking space. "Headset space" is
+ * relative to the room anchor the wrapper keeps. Both have gravity along -y.
  *
  * The wire format is docs/PROTOCOL.md, version 0.
  */
@@ -79,7 +85,7 @@ typedef enum onlooker_message_type {
 } onlooker_message_type;
 
 /* One decoded control message. Only the fields of its type are set; the rest
- * are zero. Phone positions and rotations are in the HEADSET's convention. */
+ * are zero. Positions and rotations are as sent, in phone space. */
 typedef struct onlooker_message {
     int type;            /* onlooker_message_type */
     int reset;           /* hello */
@@ -94,7 +100,7 @@ typedef struct onlooker_message {
     char model[64];      /* info */
     float qr_mm;         /* info */
     int has_lever;       /* info */
-    float lever[3];      /* info: lens to QR centre, metres (sent in mm) */
+    float lever[3];      /* info: lens to QR centre in the camera's frame, metres (sent in mm) */
     int has_intr;        /* info */
     float intr[6];       /* info: fx, fy, cx, cy, width, height in pixels */
 } onlooker_message;
@@ -112,7 +118,7 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
 onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, size_t* written);
 onlooker_status onlooker_encode_ping(int id, double ts, char* buffer, size_t capacity, size_t* written);
 
-/* Phone to headset. Values in the PHONE's convention; `lever_mm` in
+/* Phone to headset. Positions and rotations in phone space; `lever_mm` in
  * millimetres; `intr` may be null before the first camera frame. */
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3],
                                      const float intr[6], double pt, char* buffer, size_t capacity,
@@ -164,9 +170,9 @@ typedef struct onlooker_head_motion onlooker_head_motion;
 
 onlooker_status onlooker_head_motion_create(onlooker_head_motion** out);
 void onlooker_head_motion_destroy(onlooker_head_motion* motion);
-/* Headset clock, headset convention. Gives the fastest turn (degrees a
- * second) and travel (metres a second) over the last half second. Either
- * output may be null. */
+/* Headset clock, the head's pose in headset space. Gives the fastest turn
+ * (degrees a second) and travel (metres a second) over the last half second.
+ * Either output may be null. */
 onlooker_status onlooker_head_motion_update(onlooker_head_motion* motion, double time,
                                             const float position[3], const float rotation[4],
                                             float* turn_speed, float* travel_speed);
@@ -178,11 +184,45 @@ onlooker_status onlooker_head_motion_update(onlooker_head_motion* motion, double
  * pairing again when the QR is shown on purpose. docs/DESIGN.md, "Alignment". */
 typedef struct onlooker_aligner onlooker_aligner;
 
-onlooker_status onlooker_aligner_create(onlooker_aligner** out);
+/* What depends on the headset's QR tracker: how exact its readings are, how
+ * late they arrive, how much head movement spoils them. Measured once for
+ * each kind of headset; the rules of the fit are the same for all. */
+typedef struct onlooker_tracker_profile {
+    double max_width_error;     /* a reading's width may differ from the stated size by this fraction */
+    double max_head_turn;       /* degrees a second: readings taken with the head faster are dropped */
+    double max_head_travel;     /* metres a second */
+    /* How late a reading without a capture time may be: the fit tries
+     * delay_first, delay_first + delay_step, ... (delay_count values, at most
+     * ONLOOKER_MAX_DELAYS) and starts at index delay_start. */
+    double delay_first;         /* seconds */
+    double delay_step;          /* seconds */
+    int delay_count;
+    int delay_start;
+    /* The heading from the code's rotation. */
+    double max_tilt;            /* degrees a code may lean against gravity */
+    double max_scatter;         /* degrees the readings must agree within */
+    double orientation_doubt;   /* degrees the result is taken as unsure by */
+} onlooker_tracker_profile;
+
+#define ONLOOKER_MAX_DELAYS 16
+
+/* Meta Quest 3, a 50 mm code on a phone screen (spikes 2 to 4). The only
+ * profile measured so far. */
+onlooker_status onlooker_tracker_profile_quest3(onlooker_tracker_profile* out);
+
+/* `profile` is copied. ONLOOKER_ERROR_ARGUMENT if a value in it is out of
+ * range. */
+onlooker_status onlooker_aligner_create(const onlooker_tracker_profile* profile, onlooker_aligner** out);
 void onlooker_aligner_destroy(onlooker_aligner* aligner);
 
 /* From the pairing QR: the code's printed width. */
 onlooker_status onlooker_aligner_set_qr_size(onlooker_aligner* aligner, float size_mm);
+
+/* The code's rotation in the phone camera's frame, in the axes of
+ * onlooker_qr_reading. The phone's to state, as it states `lever`. Protocol
+ * version 0 does not carry it; without this call the aligner takes a code
+ * drawn upright on a screen held upright, (0, 0, 0.7071, 0.7071). */
+onlooker_status onlooker_aligner_set_qr_in_camera(onlooker_aligner* aligner, const float rotation[4]);
 
 /* Feeds a decoded message from the phone: pose, pong (with the headset time
  * it arrived) and info (its lever, once it has both lever and intr). Other
@@ -192,21 +232,28 @@ onlooker_status onlooker_aligner_add_message(onlooker_aligner* aligner, const on
 
 typedef enum onlooker_qr_outcome {
     ONLOOKER_QR_QUEUED = 0,       /* will be matched */
-    ONLOOKER_QR_WRONG_SIZE = 1,   /* width off by more than 3%: at the wrong distance */
+    ONLOOKER_QR_WRONG_SIZE = 1,   /* width too far from the stated size: at the wrong distance */
     ONLOOKER_QR_HEAD_MOVING = 2,  /* the head turned or moved too fast */
     ONLOOKER_QR_NO_LEVER = 3      /* the phone has not sent its info yet */
 } onlooker_qr_outcome;
 
+/* One sighting of the pairing QR by the headset's tracker, whichever tracker
+ * that is. The wrapper converts to the core's convention and to these axes
+ * for a code: x to the code's right, y to its top, z out of its face towards
+ * the reader. */
 typedef struct onlooker_qr_reading {
-    double time;          /* headset clock, when the reading was seen */
-    float centre[3];      /* headset convention, relative to the room anchor */
-    float rotation[4];    /* as MR Utility Kit gives a QR code's axes */
-    float width;          /* metres */
-    float head_turn;      /* from onlooker_head_motion_update */
+    double time;              /* headset clock, when the reading reached the app */
+    float centre[3];          /* centre of the code, headset space */
+    float width;              /* metres, as the tracker measured it */
+    float head_turn;          /* from onlooker_head_motion_update */
     float head_travel;
+    int has_rotation;         /* 0: the tracker gives no rotation; the heading comes from positions alone */
+    float rotation[4];        /* the code's rotation, headset space */
+    int has_capture_time;     /* 0: the tracker does not say when; the fit searches for the delay */
+    double capture_time;      /* headset clock, when the code was at this pose */
 } onlooker_qr_reading;
 
-/* One sighting of the pairing QR. `outcome` (optional) says what became of it. */
+/* `outcome` (optional) says what became of the reading. */
 onlooker_status onlooker_aligner_add_qr(onlooker_aligner* aligner, const onlooker_qr_reading* reading,
                                         int* outcome);
 
@@ -219,7 +266,10 @@ onlooker_status onlooker_aligner_update(onlooker_aligner* aligner, double now);
 onlooker_status onlooker_aligner_match(onlooker_aligner* aligner, double now);
 onlooker_status onlooker_aligner_solve(onlooker_aligner* aligner, double now);
 
-/* For tests without a QR or a wearer: a made-up alignment, locked at once. */
+/* For tests without a QR or a wearer: a made-up alignment, locked at once.
+ * The alignment takes a phone-space position p to headset space as
+ * turn(heading) * (scale * p) + offset, a positive heading turning
+ * anticlockwise seen from above. */
 onlooker_status onlooker_aligner_force(onlooker_aligner* aligner, float heading_degrees, float scale,
                                        const float offset[3], double now);
 
@@ -242,14 +292,14 @@ typedef struct onlooker_event {
     /* fit, lock */
     int points;                 /* readings the fit had */
     int used;                   /* of those, kept */
-    float heading_degrees;
+    float heading_degrees;      /* anticlockwise seen from above */
     float scale;
-    float offset[3];
+    float offset[3];            /* headset space */
     float error;                /* root mean square miss, metres */
     float span;                 /* sideways spread, metres */
     float doubt;                /* degrees */
     int from;                   /* onlooker_heading_from */
-    float delay;                /* seconds the readings were taken as late */
+    float delay;                /* seconds readings without a capture time were taken as late */
     int epoch;
     int offset_only;
     float centre[3];            /* lock: the mean of the sightings */
@@ -295,9 +345,9 @@ typedef struct onlooker_aligner_state {
 
 onlooker_status onlooker_aligner_get_state(const onlooker_aligner* aligner, onlooker_aligner_state* out);
 
-/* The newest key pose later than phone time `after`, in headset coordinates:
- * where to put the extra camera. ONLOOKER_NO_RESULT if there is none or no
- * alignment yet. */
+/* The newest key pose later than phone time `after`, in headset space: where
+ * to put the extra camera. It looks along -z. ONLOOKER_NO_RESULT if there is
+ * none or no alignment yet. */
 onlooker_status onlooker_aligner_key_pose(const onlooker_aligner* aligner, double after, double* time,
                                           float position[3], float rotation[4]);
 

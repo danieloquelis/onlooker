@@ -4,6 +4,28 @@ The portable C++17 library behind every Onlooker plugin and app. Wrappers see
 only its plain C API, [`include/onlooker/onlooker.h`](include/onlooker/onlooker.h),
 so Unity, Unreal, Swift and Kotlin can all bind to it.
 
+## No engine, no device
+
+The core is the part every port shares, so it knows nothing about Unity,
+Meta or the iPhone:
+
+- **One convention**, inside and at the C API: right-handed, y up, metres, a
+  camera looking along -z. It is OpenXR's and ARKit's, and what the wire
+  carries. A left-handed engine (Unity, Unreal) converts in its wrapper.
+- **A QR reading is what it means**, not where it came from: a centre, a
+  width, and a rotation and a capture time if the headset's tracker gives
+  them. The code's axes are fixed by the core (x right, y top, z out of the
+  face); each headset adapter turns its tracker's axes into them.
+- **What depends on the headset's tracker is a profile** given when an
+  aligner is made, not a constant: how exact, how late, how spoiled by head
+  movement. The Quest 3's is the only one measured.
+- **Where the code sits on the phone is the phone's to state**: `lever` and,
+  from protocol version 1, a rotation.
+
+A port to another headset writes an adapter and measures a profile. It does
+not change this library. The design has the details, under "Alignment" and
+"The Quest adapter".
+
 What to build is in [the design](../docs/DESIGN.md), the steps in
 [the plan](../docs/PLAN.md), the wire format in
 [the protocol](../docs/PROTOCOL.md).
@@ -20,7 +42,8 @@ Step 1 of the first release is done: the portable part.
 | Pairing and alignment on the headset | `src/aligner.*` | Built; replays the spike logs to their live values |
 | Head motion | `src/head_motion.*` | Built, unit tested |
 | Pairing URL, control messages, video header | `src/protocol.cpp` | Built, unit tested; the header read on the real headset's stream |
-| Every measured threshold, with its source | `src/tuning.hpp` | |
+| The limits that depend on the headset's QR tracker | `src/profile.hpp` | Quest 3 measured; no other |
+| Every other measured threshold, with its source | `src/tuning.hpp` | |
 | Video encoder and decoder | | Step 2 |
 | The link (UDP, TCP), session state | | Step 3 |
 

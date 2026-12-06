@@ -1,9 +1,10 @@
 // Pairing and alignment on the headset: QR readings matched to the phone's
 // poses, the fit run once a second, the lock, checks after it, pairing again.
 //
-// All positions and rotations on the headset side are relative to the room
-// anchor and in the headset's convention (Unity's). Phone poses must already
-// be converted to that convention (the control decoder does it).
+// Everything is in the core's one convention (maths.hpp): right-handed, y
+// up, metres. Positions and rotations on the headset side are relative to
+// the room anchor. What depends on the headset's QR tracker comes in as a
+// TrackerProfile.
 //
 // Not thread-safe: call it from one thread.
 #pragma once
@@ -14,6 +15,7 @@
 #include "alignment.hpp"
 #include "clock.hpp"
 #include "pose_history.hpp"
+#include "profile.hpp"
 #include "tuning.hpp"
 
 namespace onlooker {
@@ -23,10 +25,19 @@ enum class HeadingFrom { None = 0, Positions = 1, Orientation = 2 };
 enum class QrOutcome { Queued = 0, WrongSize = 1, HeadMoving = 2, NoLever = 3 };
 
 struct QrReading {
-    double time = 0;          // headset clock, when the reading was seen
+    double time = 0;          // headset clock, when the reading reached the app
     Vec3 centre;              // centre of the code
-    Quat rotation;            // the code's rotation
-    double width = 0;         // metres
+    double width = 0;         // metres, as measured by the tracker
+    // The code's rotation, in the core's axes for a code (alignment.hpp). A
+    // tracker that gives none sets has_rotation false; the heading then comes
+    // from positions alone.
+    bool has_rotation = true;
+    Quat rotation;
+    // Headset clock, when the tracker says the code was at this pose. A
+    // tracker that does not say sets has_capture_time false; the fit then
+    // searches for how late the readings are.
+    bool has_capture_time = false;
+    double capture_time = 0;
     double head_turn = 0;     // degrees a second, see HeadMotion
     double head_travel = 0;   // metres a second
 };
@@ -69,7 +80,7 @@ struct AlignerState {
     double error = 0, span = 0, doubt = 99;
     int used = 0;
     HeadingFrom from = HeadingFrom::None;
-    double delay = tuning::kDelays[tuning::kStartDelayIndex];
+    double delay = 0;         // seconds readings without a capture time are taken as late
     // Pairing progress, as of the last fit.
     int points = 0;
     double points_seconds = 0;   // from the first to the last reading
@@ -83,11 +94,17 @@ struct AlignerState {
 
 class Aligner {
 public:
+    // The profile must be valid() (profile.hpp).
+    explicit Aligner(const TrackerProfile& profile);
+
     // From the pairing QR (PROTOCOL.md `s`).
     void set_qr_size(double millimetres) { qr_mm_ = millimetres; }
-    // From the phone's info: lens to QR centre, metres, headset convention.
+    // From the phone's info: lens to QR centre in the camera's frame, metres.
     void set_lever(Vec3 lever);
     bool has_lever() const { return have_lever_; }
+    // The code's rotation in the phone camera's frame. Until the phone states
+    // it, kUprightCodeInCamera.
+    void set_code_in_camera(Quat rotation) { code_in_camera_ = normalised(rotation); }
 
     void add_pose(const PhonePose& pose) { poses_.add(pose); }
     void add_pong(double ping_time, double phone_time, double arrival) { clock_.add_pong(ping_time, phone_time, arrival); }
@@ -118,13 +135,16 @@ private:
         double time = 0;
         int epoch = 0;
         Vec3 headset;
+        bool has_qr = false;   // the reading came with the code's rotation
         Quat qr;
-        Vec3 phone[tuning::kDelayCount];
-        Quat rotation[tuning::kDelayCount];
-        double speed[tuning::kDelayCount] = {};
-        bool ok[tuning::kDelayCount] = {};
-        bool everywhere() const;
+        // One entry per delay of the profile. A reading with a capture time
+        // has the same values in all of them.
+        Vec3 phone[tuning::kMaxDelays];
+        Quat rotation[tuning::kMaxDelays];
+        double speed[tuning::kMaxDelays] = {};
+        bool ok[tuning::kMaxDelays] = {};
     };
+    bool everywhere(const Reading& reading) const;
 
     void check(Vec3 phone, Vec3 headset, double time);
     void check_point(const Point& point, double time, double now);
@@ -134,18 +154,20 @@ private:
     void build_points(double now);
     void offset_only(double now);
 
+    TrackerProfile profile_;
     PoseHistory poses_;
     ClockSync clock_;
     double qr_mm_ = 50;
     Vec3 lever_;
     bool have_lever_ = false;
+    Quat code_in_camera_ = kUprightCodeInCamera;
 
     std::deque<QrReading> pending_;
     std::vector<Reading> readings_;
     std::vector<Point> points_;
     std::vector<double> turns_;
     double first_point_ = 0, last_point_ = 0;
-    int delay_index_ = tuning::kStartDelayIndex;
+    int delay_index_ = 0;
 
     double last_solve_ = 0;
     double lock_time_ = 0;

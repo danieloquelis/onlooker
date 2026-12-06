@@ -1,4 +1,4 @@
-// The phone's recent camera poses, already in the headset's convention.
+// The phone's recent camera poses, in the phone's own tracking space.
 #pragma once
 
 #include <vector>

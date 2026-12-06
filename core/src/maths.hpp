@@ -1,9 +1,14 @@
 // Vectors and quaternions for the alignment maths.
 //
-// Everything here is in the headset's convention, which is Unity's:
-// left-handed, y up, metres. Quaternions are (x, y, z, w) and multiply the
-// usual way: a * b applies b first. The formulas follow Unity's own, so the
-// results agree with the spike that produced the logs.
+// The core has one convention for everything, the phone's side and the
+// headset's: right-handed, y up, metres, a camera looking along -z. That is
+// OpenXR's and ARKit's. An engine with another convention (Unity and Unreal
+// are left-handed) converts in its own wrapper, on the way in and on the way
+// out.
+//
+// Quaternions are (x, y, z, w) and multiply the usual way: a * b applies b
+// first. Where a formula has a cut-off, it is the one the spikes ran with, so
+// the results agree with their logs.
 #pragma once
 
 #include <algorithm>
@@ -29,7 +34,7 @@ inline double squared_length(Vec3 a) { return dot(a, a); }
 inline double length(Vec3 a) { return std::sqrt(dot(a, a)); }
 inline Vec3 lerp(Vec3 a, Vec3 b, double f) { return a + f * (b - a); }
 
-// The angle between two directions, in degrees (Unity's Vector3.Angle).
+// The angle between two directions, in degrees.
 inline double angle_between(Vec3 a, Vec3 b) {
     double d = std::sqrt(squared_length(a) * squared_length(b));
     if (d < 1e-15) return 0;
@@ -50,7 +55,7 @@ inline Quat operator*(Quat a, Quat b) {
 // For a rotation (a unit quaternion) the inverse is the conjugate.
 inline Quat inverse(Quat q) { return {-q.x, -q.y, -q.z, q.w}; }
 
-// Rotates v by q (Unity's Quaternion * Vector3).
+// Rotates v by q.
 inline Vec3 operator*(Quat q, Vec3 v) {
     double x2 = q.x * 2, y2 = q.y * 2, z2 = q.z * 2;
     double xx = q.x * x2, yy = q.y * y2, zz = q.z * z2;
@@ -61,8 +66,8 @@ inline Vec3 operator*(Quat q, Vec3 v) {
             (xz - wy) * v.x + (yz + wx) * v.y + (1 - (xx + yy)) * v.z};
 }
 
-// A turn about the vertical by h radians. Takes (x, y, z) to
-// (x cos h + z sin h, y, -x sin h + z cos h).
+// A turn about the vertical by h radians, anticlockwise seen from above.
+// Takes (x, y, z) to (x cos h + z sin h, y, -x sin h + z cos h).
 inline Quat turn(double h) { return {0, std::sin(h / 2), 0, std::cos(h / 2)}; }
 
 inline Quat normalised(Quat q) {
@@ -86,14 +91,14 @@ inline Quat slerp(Quat a, Quat b, double f) {
                        ka * a.z + kb * b.z, ka * a.w + kb * b.w});
 }
 
-// The angle between two rotations, in degrees (Unity's Quaternion.Angle).
+// The angle between two rotations, in degrees. Under about 0.16 degrees it
+// gives 0, as the spikes' did.
 inline double angle_between(Quat a, Quat b) {
     double d = std::min(std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w), 1.0);
     return d > 0.999999 ? 0.0 : std::acos(d) * 2 * kDegrees;
 }
 
-// The signed difference target - current in degrees, wrapped to (-180, 180]
-// (Unity's Mathf.DeltaAngle).
+// The signed difference target - current in degrees, wrapped to (-180, 180].
 inline double delta_angle(double current, double target) {
     double t = target - current;
     double r = std::clamp(t - std::floor(t / 360.0) * 360.0, 0.0, 360.0);

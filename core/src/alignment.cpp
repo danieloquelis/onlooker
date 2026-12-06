@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <functional>
 
 #include "tuning.hpp"
 
@@ -86,10 +87,10 @@ bool fit_positions(const std::vector<Point>& points, double scale, PositionFit& 
     return true;
 }
 
-bool reading_heading(Quat qr, Quat phone, double& degrees) {
+bool reading_heading(Quat qr, Quat phone, Quat code_in_camera, double max_tilt, double& degrees) {
     // Should be a pure turn about the vertical.
-    Quat m = qr * kQrToCamera * inverse(phone);
-    if (angle_between(m * Vec3{0, 1, 0}, Vec3{0, 1, 0}) > kMaxTilt) return false;
+    Quat m = qr * inverse(code_in_camera) * inverse(phone);
+    if (angle_between(m * Vec3{0, 1, 0}, Vec3{0, 1, 0}) > max_tilt) return false;
     Vec3 v = m * Vec3{1, 0, 0};
     degrees = std::atan2(-v.z, v.x) * kDegrees;
     return true;
@@ -99,10 +100,12 @@ void middle_angle(const std::vector<double>& degrees, double& middle, double& sc
     std::vector<double> d;
     d.reserve(degrees.size());
     for (double a : degrees) d.push_back(delta_angle(degrees[0], a));
-    std::sort(d.begin(), d.end());
+    // Largest first. The spikes sorted smallest first, with headings of the
+    // opposite sign (they worked left-handed); this picks the same readings.
+    std::sort(d.begin(), d.end(), std::greater<double>());
     size_t n = d.size();
     middle = degrees[0] + d[n / 2];
-    scatter = d[n * 9 / 10] - d[n / 10];
+    scatter = d[n / 10] - d[n * 9 / 10];
 }
 
 void offset_for(const std::vector<Point>& points, double heading, double scale,

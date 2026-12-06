@@ -1,4 +1,7 @@
-// Every threshold the core uses, in one place, with where it came from.
+// Every threshold of the core that holds for any device, in one place, with
+// where it came from. The limits that depend on the headset's QR tracker are
+// not here: they are a TrackerProfile (profile.hpp), given when an aligner is
+// made.
 //
 // "Measured" values were found by a spike; do not change one without
 // measuring again. The findings are in spikes/FINDINGS.md, the rules in
@@ -27,13 +30,8 @@ constexpr int kPosesDropped = 300;
 
 // ---- QR readings (DESIGN.md "Inputs")
 
-// A reading whose width differs from the stated size by more than this is
-// dropped: those were at the wrong distance (spike 2, 41% of all readings).
-constexpr double kMaxWidthError = 0.03;        // fraction of the stated size
-// Head speed limits over the last half second. A reading is up to 0.3 s old.
-constexpr double kMaxHeadTurn = 15.0;          // degrees a second
-constexpr double kMaxHeadTravel = 0.05;        // metres a second
-constexpr double kHeadWindow = 0.5;            // seconds the head speeds look back
+// The head's speed limits (in the tracker's profile) look this far back.
+constexpr double kHeadWindow = 0.5;            // seconds
 // Readings taken while the phone moves faster than this are centimetres off,
 // because the moment of the reading is only roughly known (spike 3).
 constexpr double kMaxPhoneSpeed = 0.08;        // metres a second
@@ -45,13 +43,9 @@ constexpr int kReadingsKept = 240;
 // sides of it have arrived.
 constexpr double kMatchWait = 0.15;            // seconds
 
-// How late a QR reading may be. The fit tries each of these and keeps the one
-// that makes the points agree best. Spike 3 measured 100 to 260 ms, different
-// from run to run.
-constexpr int kDelayCount = 11;
-constexpr double kDelays[kDelayCount] = {0, 0.04, 0.08, 0.12, 0.16, 0.20,
-                                         0.24, 0.28, 0.32, 0.36, 0.40};
-constexpr int kStartDelayIndex = 4;            // 0.16 s
+// How late a QR reading is, is tried at several delays (the tracker's
+// profile says which). The most a profile may ask for:
+constexpr int kMaxDelays = 16;
 // A new delay is chosen only from at least this many readings, and only when
 // the best and worst delays differ by more than this.
 constexpr int kDelayMinReadings = 12;
@@ -73,14 +67,6 @@ constexpr int kOutlierPasses = 4;
 constexpr double kScaleSpan = 1.0;             // metres
 constexpr double kMinScale = 0.97;
 constexpr double kMaxScale = 1.03;
-
-// The heading from the QR's orientation. A reading whose QR leans more than
-// this against gravity is dropped; the readings must agree within the scatter
-// (10th to 90th percentile); the result is taken as unsure by kTurnDoubt
-// (spike 4: 0.1 to 1.7 degrees against the heading from positions).
-constexpr double kMaxTilt = 2.0;               // degrees
-constexpr double kMaxScatter = 2.0;            // degrees
-constexpr double kTurnDoubt = 1.2;             // degrees
 
 // ---- When pairing ends (DESIGN.md "When pairing ends")
 

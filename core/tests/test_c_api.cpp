@@ -11,7 +11,12 @@ constexpr double kPi = 3.14159265358979323846;
 }
 
 TEST(c_api, null_arguments_are_refused) {
-    CHECK(onlooker_aligner_create(nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    onlooker_tracker_profile profile;
+    CHECK(onlooker_tracker_profile_quest3(nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_tracker_profile_quest3(&profile) == ONLOOKER_OK);
+    onlooker_aligner* none = nullptr;
+    CHECK(onlooker_aligner_create(&profile, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_aligner_create(nullptr, &none) == ONLOOKER_ERROR_ARGUMENT);   // no default device
     CHECK(onlooker_aligner_update(nullptr, 0) == ONLOOKER_ERROR_ARGUMENT);
     CHECK(onlooker_aligner_get_state(nullptr, nullptr) == ONLOOKER_ERROR_ARGUMENT);
     CHECK(onlooker_head_motion_create(nullptr) == ONLOOKER_ERROR_ARGUMENT);
@@ -20,9 +25,40 @@ TEST(c_api, null_arguments_are_refused) {
     onlooker_head_motion_destroy(nullptr);  // allowed
 }
 
+TEST(c_api, a_profile_out_of_range_is_refused) {
+    onlooker_tracker_profile good;
+    onlooker_tracker_profile_quest3(&good);
+    CHECK(good.delay_count == 11 && good.delay_start == 4);
+    CHECK_NEAR(good.delay_first + good.delay_start * good.delay_step, 0.16, 1e-12);
+
+    onlooker_aligner* a = nullptr;
+    onlooker_tracker_profile p = good;
+    p.delay_count = ONLOOKER_MAX_DELAYS + 1;
+    CHECK(onlooker_aligner_create(&p, &a) == ONLOOKER_ERROR_ARGUMENT && !a);
+    p = good;
+    p.delay_start = p.delay_count;
+    CHECK(onlooker_aligner_create(&p, &a) == ONLOOKER_ERROR_ARGUMENT && !a);
+    p = good;
+    p.max_tilt = NAN;
+    CHECK(onlooker_aligner_create(&p, &a) == ONLOOKER_ERROR_ARGUMENT && !a);
+    p = good;
+    p.max_width_error = 0;
+    CHECK(onlooker_aligner_create(&p, &a) == ONLOOKER_ERROR_ARGUMENT && !a);
+
+    // A tracker that stamps its readings needs no delays to try.
+    p = good;
+    p.delay_count = 1;
+    p.delay_start = 0;
+    p.delay_step = 0;
+    CHECK(onlooker_aligner_create(&p, &a) == ONLOOKER_OK && a);
+    onlooker_aligner_destroy(a);
+}
+
 TEST(c_api, aligner_lifecycle) {
     onlooker_aligner* a = nullptr;
-    CHECK(onlooker_aligner_create(&a) == ONLOOKER_OK && a);
+    onlooker_tracker_profile profile;
+    onlooker_tracker_profile_quest3(&profile);
+    CHECK(onlooker_aligner_create(&profile, &a) == ONLOOKER_OK && a);
     onlooker_aligner_state s;
     CHECK(onlooker_aligner_get_state(a, &s) == ONLOOKER_OK);
     CHECK(!s.aligned && !s.locked && s.epoch == -1 && !s.has_lever && !s.clock_known);
@@ -30,8 +66,9 @@ TEST(c_api, aligner_lifecycle) {
     onlooker_event e;
     CHECK(onlooker_aligner_next_event(a, &e) == ONLOOKER_NO_RESULT);
 
-    // A reading with a NaN in it (MR Utility Kit gives them at times) is refused.
+    // A reading with a NaN in it (trackers give them at times) is refused.
     onlooker_qr_reading r{};
+    r.has_rotation = 1;
     r.rotation[3] = 1;
     r.width = 0.05f;
     r.centre[0] = NAN;
@@ -39,7 +76,18 @@ TEST(c_api, aligner_lifecycle) {
     r.centre[0] = 0;
     r.rotation[3] = 0;   // not a rotation
     CHECK(onlooker_aligner_add_qr(a, &r, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    r.has_rotation = 0;  // ...and not claimed to be one
+    CHECK(onlooker_aligner_add_qr(a, &r, nullptr) == ONLOOKER_OK);
+    r.has_capture_time = 1;
+    r.capture_time = NAN;
+    CHECK(onlooker_aligner_add_qr(a, &r, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    r.has_capture_time = 0;
+    r.has_rotation = 1;
     r.rotation[3] = 1;
+
+    float not_a_rotation[4] = {0, 0, 0, 0}, sideways[4] = {0, 0, 0, 1};
+    CHECK(onlooker_aligner_set_qr_in_camera(a, not_a_rotation) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_aligner_set_qr_in_camera(a, sideways) == ONLOOKER_OK);
     int outcome = -1;
     CHECK(onlooker_aligner_add_qr(a, &r, &outcome) == ONLOOKER_OK);
     CHECK(outcome == ONLOOKER_QR_NO_LEVER);
@@ -59,7 +107,8 @@ TEST(c_api, aligner_lifecycle) {
     double t = 0;
     float p[3], q[4];
     CHECK(onlooker_aligner_key_pose(a, 0, &t, p, q) == ONLOOKER_OK);
-    // turn(90 degrees) takes (1, 0, 0) to (0, 0, -1); plus the offset.
+    // A quarter turn anticlockwise seen from above takes (1, 0, 0) to
+    // (0, 0, -1); plus the offset.
     CHECK_NEAR(t, 5.0, 0);
     CHECK_NEAR(p[0], 1, 1e-6);
     CHECK_NEAR(p[1], 2, 1e-6);
