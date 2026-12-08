@@ -103,4 +103,31 @@ constexpr int kKeyFrameInterval = 1;           // seconds
 // not. Chosen, not measured: 4 frames is 0.13 s at 30 a second.
 constexpr int kDecodedKept = 4;
 
+// ---- The link (DESIGN.md "Link", PROTOCOL.md "Control channel")
+
+// Hello repeated until an info with lever and intr has arrived. Protocol.
+constexpr double kHelloInterval = 0.5;         // seconds
+// Pings: quickly at first, so the clock offset is known within 5 s, then
+// once a second. Protocol.
+constexpr double kPingFastInterval = 0.2;      // seconds
+constexpr int kPingFastCount = 25;
+constexpr double kPingInterval = 1.0;          // seconds
+// The headset gives up a video connection attempt after this long, and
+// tries again this long after a failure or a lost connection (spike 5:
+// OnlookerEncoder.java and VideoPicture.cs).
+constexpr double kVideoConnectTimeout = 2.0;   // seconds
+constexpr double kVideoRetry = 1.0;            // seconds
+// Messages from the phone waiting to be taken; when full, the oldest go.
+// Chosen, not measured: 10 s of poses at 60 a second.
+constexpr int kMessagesKept = 600;
+// Video packets waiting to be sent, or to be taken on the phone. When full,
+// frames are left out until the next key frame. Chosen, not measured: half a
+// second at 30 frames a second; older than that is no use live.
+constexpr int kVideoQueued = 15;
+// The largest control datagram read. Version 0's largest, an info, is
+// about 150 bytes.
+constexpr int kMaxDatagram = 4096;
+// The thread wakes at least this often, with nothing to do.
+constexpr double kLinkIdle = 0.1;              // seconds
+
 }  // namespace onlooker::tuning

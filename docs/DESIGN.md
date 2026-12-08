@@ -382,6 +382,69 @@ also the proof that the conversions below are right.
 The fit from positions and the choice of delay are tested on made-up sessions
 with a known answer (`core/tests/test_aligner.cpp`); no log exercises them.
 
+### Link
+
+**Built** (step 3): `core/src/link/`, over POSIX sockets (Android, iOS,
+macOS, Linux; not Windows). One handle per side, each with one thread of
+its own:
+
+- The headset's: a hello with `reset` at once, hellos every 0.5 s until an
+  `info` with `lever` and `intr` arrives, pings on the protocol's rhythm, and
+  the video connection, tried with a 2 s timeout and retried every second
+  (spike 5's values). It notes each message's arrival time as it lands, as
+  spike 5's receive thread did, so the clock offset is not spoiled by the
+  frame loop's rhythm.
+- The phone's: listens on both ports, answers a hello with `info` and a ping
+  with `pong` from its own thread, at once, as spike 5's network queue did.
+  A pong's `pt` must be the phone's clock at the moment of answering.
+  Poses go out from the caller's thread the moment they exist.
+- Time: the link keeps the caller's clock. Each call that takes `now` sets
+  it; between calls the link counts on with the steady clock. The core
+  needs no knowledge of which clock a device uses.
+- Video: packets wait in a queue of 15 (half a second; chosen, not
+  measured). When it is full a frame is left out, and so is every frame
+  after it until the next key frame, since each builds on the one before.
+  The same rule holds on a new connection. The phone closes a connection
+  on a bad header (PROTOCOL.md), and a new connection replaces the old.
+- A link may be used from several threads at once, unlike the other
+  handles: the headset's frame loop takes messages while its encoder thread
+  sends video.
+
+Checks, with pass marks written beforehand:
+
+- Unit tests on loopback (`core/tests/test_link.cpp`): passed 20 runs in a
+  row, and under the address, undefined-behaviour and thread sanitizers.
+- **Proven on the Mac** (2026-12-07): the two stand-ins against each other
+  for 20 s, replaying `headset-stream.olv`. 600 poses at 30.0 a second, all
+  key; 600 packets handed over, written and received; 0 left out, 0 bad
+  headers; all 593 frames carry the time of a pose the phone sent, and all
+  593 decode (VideoToolbox, one session). Round trip 0.1 ms.
+- **Phone side proven** (2026-12-08): the stand-in headset against the
+  spike 5 phone app on the iPhone, 30 s, phone lying on the desk. One hello,
+  50 pings and 50 pongs; `info` arrived with the lever [47, -21, 8] mm and
+  the lens (1324.7, 1324.7, 957.1, 720.7 at 1920x1440); poses at 60.0 a
+  second, every second one key; clock offset found, round trip 4.1 to
+  4.7 ms; a frame for each of the 899 key poses, all written, 0 left out.
+  A second run of 20 s with the app's console attached: 597 of 597, and the
+  console shows the picture link, the hello and "video decoder started:
+  HEVC 1440x2160", with no error after. (The pass mark said 1440x1080; that
+  was wrong: the recorded stream is 1440x2160.) Not counted: the spike app
+  does not log how many frames it decoded, so the phone's side of "every
+  frame" rests on the stand-in having written them all and the decoder
+  logging no error.
+- **Headset side: every mark met but one** (2026-12-07): the stand-in phone
+  against the spike 5 headset app on the Quest 3, 45 s, wear sensor off.
+  Hello with `reset` first, 58 pings answered, 1137 poses sent; one video
+  connection, 921 frames, 0 bad headers, 0 left out; all 921 carry the time
+  of a pose the stand-in sent and all 921 decode; age on arrival 60 ms
+  median. **Missed:** the mark of 29 frames a second or more. It ran at
+  about 22 to 28, dipping to 13 to 16. That matches spike 5 against its
+  Python stand-in (16 to 26 a second, 62 ms median; FINDINGS.md): poses
+  arrive in bursts over Wi-Fi and the spike app renders only the newest. The
+  mark did not allow for that known finding. The spike app does not log the
+  frames it rendered, so a loss on the headset before sending is not ruled
+  out. 30 a second is checked in step 6, the take with the real phone.
+
 ### Session
 
 **Proposed.** One state machine, the same on both devices, so both can show
@@ -392,6 +455,9 @@ idle -> connecting -> pairing -> live -> (pairing again | lost) -> live
 ```
 
 Version 0 has no notion of a lost link. See PROTOCOL.md for what is missing.
+Until version 1 (step 7), the link reports what it knows: whether the
+phone's details have arrived, whether video is connected, and counts. The
+wrappers show those; `lost` needs the timeouts version 1 adds.
 
 ### Video
 
@@ -502,8 +568,16 @@ decoder on Apple only. Both are polled, like the aligner. The encoder's
 `submit` never waits, and `next_packet` gives a packet with its header,
 ready to send.
 
+**Built** (step 3): the link, one handle per side
+(`onlooker_headset_link_*`, `onlooker_phone_link_*`), polled like the rest.
+The headset feeds `onlooker_headset_link_next_message` straight into
+`onlooker_aligner_add_message`, and the encoder's packets into
+`onlooker_headset_link_send_video`. The phone sets its details, sends each
+camera frame's pose, and feeds `onlooker_phone_link_next_video` into the
+decoder. A port in use or an unusable address gives
+`ONLOOKER_ERROR_NETWORK`.
+
 What the wrappers will need beyond this is not known until they are written.
-The link and the session state come in step 3.
 
 Ground rules for the build. **Built** (step 1) unless marked:
 

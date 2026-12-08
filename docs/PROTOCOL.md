@@ -7,17 +7,19 @@ it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1 is version 0
 plus the changes listed at the end. Nothing in version 1 is built yet.
 
 The two spike apps are throwaway code, but they are the truth for any detail
-this page leaves out. The two stand-ins are test tools and speak a cut-down
-version: the stand-in headset never sends `reset` or pings, and the stand-in
-phone sends 30 poses a second, every one a key pose, with a fixed epoch.
+this page leaves out. The two stand-ins are test tools built on the core's
+link, so their messages and timers are the core's. They leave out what a
+test does not need: the stand-in phone sends 30 poses a second, every one a
+key pose, with a fixed epoch, and never resets its tracking; the stand-in
+headset plays a recorded stream and never pairs again.
 
 | Side | File |
 |---|---|
 | Phone, control and video in | `spikes/05-hardware-encode/ios/Sources/Model.swift`, `Decoder.swift` |
 | Headset, control | `spikes/05-hardware-encode/quest/Assets/Spike/PhonePoseSpike.cs` |
 | Headset, video out | `spikes/05-hardware-encode/quest/Assets/Plugins/Android/OnlookerEncoder.java`, `Assets/Spike/Pack.shader` |
-| Stand-in phone | `spikes/05-hardware-encode/fake_phone.py` |
-| Stand-in headset | `spikes/05-hardware-encode/fake_headset.py` |
+| Stand-in phone | `core/tools/fake_phone.cpp` (replaces spike 5's `fake_phone.py`) |
+| Stand-in headset | `core/tools/fake_headset.cpp` (replaces spike 5's `fake_headset.py`) |
 
 ## Roles
 

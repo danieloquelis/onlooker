@@ -25,6 +25,11 @@ add_library(onlooker STATIC
     src/clock.cpp
     src/head_motion.cpp
     src/json.cpp
+    src/link/headset_link.cpp
+    src/link/net.cpp
+    src/link/packet_queue.cpp
+    src/link/phone_link.cpp
+    src/link_api.cpp
     src/pose_history.cpp
     src/protocol.cpp
     src/video/annexb.cpp
@@ -44,6 +49,10 @@ elseif(ANDROID)
 else()
     target_sources(onlooker PRIVATE src/video/no_decoder.cpp src/video/no_encoder.cpp)
 endif()
+
+# The link runs a thread of its own.
+find_package(Threads REQUIRED)
+target_link_libraries(onlooker PUBLIC Threads::Threads)
 
 target_include_directories(onlooker
     PUBLIC include
@@ -74,6 +83,12 @@ if(ONLOOKER_TESTS)
     target_include_directories(onlooker_video_check PRIVATE tests)
     target_link_libraries(onlooker_video_check PRIVATE onlooker)
 
+    # The stand-ins: each side of the link alone, to test the other device.
+    add_executable(onlooker_fake_phone tools/fake_phone.cpp)
+    target_link_libraries(onlooker_fake_phone PRIVATE onlooker)
+    add_executable(onlooker_fake_headset tools/fake_headset.cpp)
+    target_link_libraries(onlooker_fake_headset PRIVATE onlooker)
+
     add_executable(onlooker_tests
         tests/main.cpp
         tests/test_aligner.cpp
@@ -81,6 +96,7 @@ if(ONLOOKER_TESTS)
         tests/test_c_api.cpp
         tests/test_clock.cpp
         tests/test_json.cpp
+        tests/test_link.cpp
         tests/test_maths.cpp
         tests/test_pose_history.cpp
         tests/test_protocol.cpp
@@ -94,7 +110,7 @@ if(ONLOOKER_TESTS)
     target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_SPIKES="${ONLOOKER_SPIKES}")
 
     # One CTest entry per group, so a failure names its part.
-    foreach(group maths json clock pose_history alignment aligner protocol video decoder c_api replay)
+    foreach(group maths json clock pose_history alignment aligner protocol video decoder link c_api replay)
         add_test(NAME ${group} COMMAND onlooker_tests ${group})
     endforeach()
 endif()

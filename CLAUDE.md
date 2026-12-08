@@ -9,7 +9,10 @@ product is being built. Step 1 of the first release is done: `core/` has the
 portable part (clock, pose history, alignment, control messages, video
 packets) behind its C API, tested on the Mac. Step 2 (video) is done: the
 VideoToolbox decoder passes its check on the Mac, and the AMediaCodec encoder
-passes its check on the Quest 3. `plugins/unity/` and
+passes its check on the Quest 3. Step 3 (the link, and stand-ins in C++)
+is built and run on the Mac and against the spike 5 apps on both devices:
+every mark met except the headset app's frame rate (about 25 a second
+against a stand-in, as in spike 5; DESIGN.md, "Link"). `plugins/unity/` and
 `apps/ios/` are empty. Nothing in `spikes/` is product code.
 
 ## Read before working

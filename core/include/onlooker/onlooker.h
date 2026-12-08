@@ -7,7 +7,8 @@
  * - Plain C. Opaque handles. Every function returns a status; nothing throws
  *   across the boundary.
  * - No callbacks. The wrapper polls (onlooker_aligner_next_event).
- * - A handle is used from one thread at a time.
+ * - A handle is used from one thread at a time, except a link's, which any
+ *   thread may use at any time.
  * - Times are doubles in seconds. Positions are three floats in metres,
  *   rotations four floats (x, y, z, w).
  *
@@ -45,7 +46,8 @@ typedef enum onlooker_status {
     ONLOOKER_ERROR_FORMAT = -2,      /* the input is malformed */
     ONLOOKER_ERROR_BUFFER = -3,      /* the output buffer is too small; the size needed is given */
     ONLOOKER_ERROR_INTERNAL = -4,    /* out of memory, a broken encoder or decoder, or a bug */
-    ONLOOKER_ERROR_UNSUPPORTED = -5  /* not available on this platform */
+    ONLOOKER_ERROR_UNSUPPORTED = -5, /* not available on this platform */
+    ONLOOKER_ERROR_NETWORK = -6      /* a socket could not be opened: a port in use, a bad address */
 } onlooker_status;
 
 /* The protocol version this library speaks. */
@@ -290,6 +292,130 @@ onlooker_status onlooker_decoder_get_stats(const onlooker_decoder* decoder, onlo
 void onlooker_video_frame_release(onlooker_video_frame* frame);
 onlooker_status onlooker_video_frame_map(const onlooker_video_frame* frame, onlooker_video_planes* out);
 onlooker_status onlooker_video_frame_unmap(const onlooker_video_frame* frame);
+
+/* ------------------------------------------------------------- the link */
+
+/* The two channels of PROTOCOL.md, version 0, on either device: control
+ * over UDP, video over TCP. Each link runs one thread of its own, which
+ * answers at once what must be answered at once (pongs, the phone's info),
+ * keeps the protocol's timers (hellos, pings, reconnecting the video) and
+ * notes when each message arrived. The caller polls for the rest.
+ *
+ * Unlike the other handles, a link may be used from several threads at once:
+ * the headset's frame loop takes messages while its encoder thread sends
+ * video.
+ *
+ * The link keeps time on the caller's clock: each call that takes `now` sets
+ * it, and between calls the link counts on by itself. Call one of them at
+ * least once a frame. */
+
+typedef enum onlooker_link_event_kind {
+    ONLOOKER_LINK_HELLO = 1,          /* phone: a headset said hello; `reset` asks for a clean map */
+    ONLOOKER_LINK_VIDEO_OPENED = 2,   /* phone: a headset opened the video connection */
+    ONLOOKER_LINK_VIDEO_CLOSED = 3    /* phone: it closed, or sent a bad header and was closed */
+} onlooker_link_event_kind;
+
+typedef struct onlooker_link_event {
+    int kind;               /* onlooker_link_event_kind */
+    int reset;              /* hello */
+    char address[64];       /* the headset's */
+    double time;            /* the caller's clock */
+} onlooker_link_event;
+
+/* ---- the headset's side */
+
+typedef struct onlooker_headset_link onlooker_headset_link;
+
+typedef struct onlooker_headset_link_state {
+    int has_details;        /* an info with lever and intr has arrived; hellos stop */
+    int video_open;
+    int clock_known;
+    double clock_offset;    /* phone time minus headset time, from the quickest recent ping */
+    double round_trip;      /* of that ping, seconds */
+    uint64_t hellos, pings, pongs, infos, poses;
+    uint64_t messages_dropped;  /* not taken before newer ones pushed them out */
+    uint64_t bad_messages;      /* datagrams that were not valid messages */
+    uint64_t video_connections, video_sent, video_bytes;
+    uint64_t video_dropped;     /* packets left out: no connection, no room, or waiting for a key frame */
+} onlooker_headset_link_state;
+
+/* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
+ * hello with reset at once, hellos every 0.5 s until the phone's details
+ * arrive, pings, and the video connection, retried every second.
+ * `video_port` 0 is the protocol's. `now` is the headset's clock.
+ * ONLOOKER_ERROR_NETWORK if the address is not usable; `message` (optional)
+ * says why. To pair with another phone, destroy it and make a new one. */
+onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
+                                             onlooker_headset_link** out, char* message, size_t capacity);
+void onlooker_headset_link_destroy(onlooker_headset_link* link);
+
+/* The oldest message from the phone not yet taken (info, pong, pose), and
+ * the headset time it arrived: what onlooker_aligner_add_message wants.
+ * ONLOOKER_NO_RESULT if none. Sets the link's clock to `now`. */
+onlooker_status onlooker_headset_link_next_message(onlooker_headset_link* link, double now, onlooker_message* out,
+                                                   double* arrival);
+
+/* One packet from onlooker_encoder_next_packet, header included; copied.
+ * Never waits. ONLOOKER_NO_RESULT if it was left out: no video connection,
+ * no room (the network is slower than the video), or a frame after one left
+ * out, until the next key frame. ONLOOKER_ERROR_FORMAT if it is not a
+ * packet. */
+onlooker_status onlooker_headset_link_send_video(onlooker_headset_link* link, const uint8_t* packet, size_t size);
+
+onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onlooker_headset_link_state* out);
+
+/* ---- the phone's side */
+
+typedef struct onlooker_phone_link onlooker_phone_link;
+
+/* What the phone answers a hello with (PROTOCOL.md, `info`). */
+typedef struct onlooker_phone_details {
+    char model[64];
+    float qr_mm;            /* the code's width as drawn */
+    float lever_mm[3];      /* lens to the code's centre, camera frame, millimetres */
+    int has_intr;           /* 0 until the first camera frame */
+    float intr[6];          /* fx, fy, cx, cy, width, height in pixels */
+} onlooker_phone_details;
+
+typedef struct onlooker_phone_link_state {
+    int headset_known;      /* a headset has said hello; poses go to it */
+    char headset[64];       /* its address */
+    int video_open;
+    uint64_t hellos, pings, poses_sent, bad_messages;
+    uint64_t video_connections, video_packets, video_bytes;
+    uint64_t video_dropped;     /* packets not taken in time, and the frames after them until a key frame */
+    uint64_t bad_packets;       /* connections closed for a bad header */
+} onlooker_phone_link_state;
+
+/* Listens on both ports (0: the protocol's). `now` is the phone's clock: the
+ * one its camera frames are stamped with, which pongs and info carry.
+ * ONLOOKER_ERROR_NETWORK if a port is taken. */
+onlooker_status onlooker_phone_link_create(int control_port, int video_port, double now, onlooker_phone_link** out,
+                                           char* message, size_t capacity);
+void onlooker_phone_link_destroy(onlooker_phone_link* link);
+
+/* Copied. Hellos are answered only once these are set; set them again when
+ * the lens is known. */
+onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const onlooker_phone_details* details);
+
+/* One camera frame's pose, sent at once to the headset that said hello last.
+ * Phone space, as PROTOCOL.md `pose`. ONLOOKER_NO_RESULT if no headset has
+ * said hello yet. */
+onlooker_status onlooker_phone_link_send_pose(onlooker_phone_link* link, double pt, const float position[3],
+                                              const float rotation[4], int state, int epoch, int key);
+
+/* The oldest event not yet taken, or ONLOOKER_NO_RESULT. Sets the link's
+ * clock to `now`. */
+onlooker_status onlooker_phone_link_next_event(onlooker_phone_link* link, double now, onlooker_link_event* out);
+
+/* The oldest video packet not yet taken: its header, and its payload, which
+ * stays valid until the next call of this function. Take packets from one
+ * thread only, and hand every one to the decoder, in order.
+ * ONLOOKER_NO_RESULT if none. */
+onlooker_status onlooker_phone_link_next_video(onlooker_phone_link* link, onlooker_video_header* header,
+                                               const uint8_t** payload);
+
+onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooker_phone_link_state* out);
 
 /* --------------------------------------------------------- head motion */
 

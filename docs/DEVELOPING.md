@@ -22,7 +22,7 @@ commands below use placeholders such as `<headset serial>`.
 | iOS on the phone | 27.2.1 |
 | xcodegen | 2.45 |
 | CMake | 3.31 |
-| Python | 3.14, for the stand-ins and analysis scripts |
+| Python | 3.14, for the spikes' scripts and analysis |
 | ffmpeg | 9, for test videos and for looking at streams |
 
 Use the newest Unity, 6000.5. Meta's project setup tool paired it with package
@@ -200,18 +200,32 @@ Most work can be checked with one device, or none.
 | Cost on the headset | The bench | Headset on the desk |
 | The picture | A real take | Both devices and the user |
 
-The spike's stand-ins, in `spikes/05-hardware-encode/`:
+The stand-ins are built with the core (`cmake --build core/build`), on the
+core's link:
 
 ```sh
-# Phone stand-in: answers hello and pings, sends a fixed pose, saves the video.
-python3 fake_phone.py <out folder> [seconds]
+# Phone stand-in: answers hellos and pings, sends a fixed pose 30 times a
+# second, receives the video and decodes it, prints rates and ages.
+core/build/onlooker_fake_phone [--seconds n] [--save stream.olv]
 # then start the headset app with:  --es debug <this computer's address>
 
-# Headset stand-in: sends a test video stamped with the phone's key pose times.
-python3 make_test_stream.py test.olv hevc 2 1440 1080
-python3 fake_headset.py <phone address> test.olv [seconds]
+# Headset stand-in: says hello, pings, and answers each key pose with the
+# next packet of a recorded stream, stamped with the pose's time.
+core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n]
 
-# One bench run and its table (about 3.5 minutes).
+# The two against each other on this Mac:
+core/build/onlooker_fake_phone --seconds 24 &
+core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv --seconds 20
+```
+
+Both print a summary at the end. `--control` and `--video` change the ports.
+The spike's Python stand-ins in `spikes/05-hardware-encode/` are what these
+replace.
+
+The bench, from that spike (about 3.5 minutes):
+
+```sh
+cd spikes/05-hardware-encode
 ./run_bench.sh <headset serial> <this computer's address> <out folder> 200
 python3 bench.py <out folder>/logcat.txt
 ```
@@ -219,6 +233,14 @@ python3 bench.py <out folder>/logcat.txt
 Started with `--es debug`, the spike headset app connects straight to the
 stand-in with a made-up alignment, so no QR and no wearer are needed. Build
 the same door into the package, for development builds only.
+
+Keep the phone unlocked with the app in front. Seen once (2026-12-07): the
+video connection to the phone app opened, but no control datagram got an
+answer. The likeliest cause, not yet confirmed, is a locked phone or the
+app in the background. A Guardian dialog on the
+headset blocks an app from starting; the headset's log says so
+(`Launch is blocked because: a Guardian dialog is currently showing`). It
+is the wearer's to clear.
 
 Only one stand-in can hold the ports. If a run produces nothing, look for a
 stand-in left over from the run before.

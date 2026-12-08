@@ -1,0 +1,357 @@
+// The link, both sides in one process, over loopback. Ports 48800 and up, so
+// the stand-ins on the protocol's ports can run at the same time.
+//
+// Pass marks, written before the first run:
+// - The phone gets the hello with reset first; the headset gets the info
+//   with lever and intr, and stops saying hello.
+// - The clock offset from pings is the true one within 2 ms on loopback.
+// - Poses arrive with their values, in order.
+// - Video packets arrive byte for byte and in order, a 1 MiB one included.
+// - A bad header closes the connection and is counted.
+// - A headset started before the phone connects once the phone is there,
+//   and again after the phone's side restarts.
+// - A frame left out takes every frame after it until the next key frame.
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "link/link.hpp"
+#include "link/net.hpp"
+#include "onlooker/onlooker.h"
+#include "test.hpp"
+
+namespace {
+
+using onlooker::link::steady_seconds;
+
+// The two devices' clocks: unrelated, as on the real ones.
+constexpr double kPhoneEpoch = 1000.0;
+double headset_now() { return steady_seconds(); }
+double phone_now() { return steady_seconds() + kPhoneEpoch; }
+
+void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+template <typename F>
+bool wait_for(F&& done, double seconds) {
+    double end = steady_seconds() + seconds;
+    while (steady_seconds() < end) {
+        if (done()) return true;
+        sleep_ms(5);
+    }
+    return done();
+}
+
+onlooker_pair_info pair_to(int port) {
+    onlooker_pair_info p{};
+    std::strcpy(p.host, "127.0.0.1");
+    p.port = port;
+    p.size_mm = 50;
+    return p;
+}
+
+onlooker_phone_details details() {
+    onlooker_phone_details d{};
+    std::strcpy(d.model, "test");
+    d.qr_mm = 50;
+    d.lever_mm[0] = 47;
+    d.lever_mm[1] = -21;
+    d.lever_mm[2] = 8;
+    d.has_intr = 1;
+    float intr[6] = {1500, 1500, 960, 720, 1920, 1440};
+    std::memcpy(d.intr, intr, sizeof intr);
+    return d;
+}
+
+std::vector<uint8_t> packet(int kind, uint32_t size, double timestamp, uint8_t seed) {
+    onlooker_video_header h{};
+    h.kind = kind;
+    h.codec = ONLOOKER_CODEC_HEVC;
+    h.width = 1440;
+    h.height = 1080;
+    h.payload_size = size;
+    h.timestamp = timestamp;
+    std::vector<uint8_t> p(ONLOOKER_VIDEO_HEADER_SIZE + size);
+    onlooker_video_header_write(&h, p.data());
+    for (uint32_t i = 0; i < size; i++) p[ONLOOKER_VIDEO_HEADER_SIZE + i] = static_cast<uint8_t>(seed + i * 7);
+    return p;
+}
+
+// Drains the headset's messages, counting them by type.
+struct Inbox {
+    int infos = 0, pongs = 0, poses = 0;
+    std::vector<onlooker_message> pose_list;
+    void drain(onlooker_headset_link* h) {
+        onlooker_message m;
+        double arrival;
+        while (onlooker_headset_link_next_message(h, headset_now(), &m, &arrival) == ONLOOKER_OK) {
+            if (m.type == ONLOOKER_MESSAGE_INFO) infos++;
+            if (m.type == ONLOOKER_MESSAGE_PONG) pongs++;
+            if (m.type == ONLOOKER_MESSAGE_POSE) {
+                poses++;
+                pose_list.push_back(m);
+            }
+        }
+    }
+};
+
+}  // namespace
+
+TEST(link, hello_info_ping_pong_and_poses) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48800, 48801, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK && phone);
+    onlooker_phone_details d = details();
+    d.has_intr = 0;   // as before the first camera frame
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+
+    onlooker_pair_info pair = pair_to(48800);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48801, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK && headset);
+
+    // The first hello asks for a clean map.
+    onlooker_link_event e{};
+    CHECK(wait_for([&] { return onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK; }, 2));
+    CHECK(e.kind == ONLOOKER_LINK_HELLO && e.reset == 1);
+    CHECK(std::strcmp(e.address, "127.0.0.1") == 0);
+
+    // Without intr the headset keeps asking.
+    Inbox inbox;
+    onlooker_headset_link_state hs{};
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.hellos >= 3;
+    }, 2));
+    CHECK(!hs.has_details && inbox.infos >= 2);
+    // The hellos after the first do not ask for a clean map. (The video
+    // connection's opening is among the events too.)
+    int plain_hellos = 0, resets = 0;
+    onlooker_link_event later{};
+    while (onlooker_phone_link_next_event(phone, phone_now(), &later) == ONLOOKER_OK) {
+        if (later.kind == ONLOOKER_LINK_HELLO) (later.reset ? resets : plain_hellos)++;
+    }
+    CHECK(plain_hellos >= 1 && resets == 0);   // the third may still be on its way
+
+    // With it, the hellos stop.
+    d.has_intr = 1;
+    float intr[6] = {1500, 1500, 960, 720, 1920, 1440};
+    std::memcpy(d.intr, intr, sizeof intr);
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.has_details != 0;
+    }, 2));
+    uint64_t hellos = hs.hellos;
+    sleep_ms(700);
+    inbox.drain(headset);
+    onlooker_headset_link_get_state(headset, &hs);
+    CHECK(hs.hellos == hellos);
+
+    // Pings, five a second at first; the offset is the true one.
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.pongs >= 5;
+    }, 3));
+    CHECK(hs.clock_known);
+    CHECK_NEAR(hs.clock_offset, kPhoneEpoch, 0.002);
+    CHECK(hs.round_trip >= 0 && hs.round_trip < 0.005);
+
+    // Poses, in order, with their values as sent (five decimals).
+    inbox.pose_list.clear();
+    for (int i = 0; i < 20; i++) {
+        float p[3] = {0.1f * i, 1.5f, -2.0f}, q[4] = {0, 0, 0, 1};
+        CHECK(onlooker_phone_link_send_pose(phone, 5.0 + i / 60.0, p, q, 2, 3, i % 2) == ONLOOKER_OK);
+    }
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        return inbox.pose_list.size() >= 20;
+    }, 2));
+    CHECK(inbox.pose_list.size() == 20);
+    for (size_t i = 0; i < inbox.pose_list.size(); i++) {
+        const onlooker_message& m = inbox.pose_list[i];
+        CHECK_NEAR(m.pt, 5.0 + i / 60.0, 1e-5);
+        CHECK_NEAR(m.position[0], 0.1 * i, 1e-5);
+        CHECK(m.epoch == 3 && m.key == static_cast<int>(i % 2) && m.state == 2);
+    }
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, video_arrives_byte_for_byte) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48802, 48803, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48802);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48803, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+
+    onlooker_headset_link_state hs{};
+    CHECK(wait_for([&] {
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.video_open != 0;
+    }, 3));
+
+    // Stream settings, a big key frame, then frames, as an encoder gives them.
+    std::vector<std::vector<uint8_t>> sent;
+    sent.push_back(packet(ONLOOKER_VIDEO_SETTINGS, 100, 0, 1));
+    sent.push_back(packet(ONLOOKER_VIDEO_KEY_FRAME, 1u << 20, 10.0, 2));
+    for (int i = 0; i < 12; i++) sent.push_back(packet(ONLOOKER_VIDEO_FRAME, 20000 + i, 10.0 + (i + 1) / 30.0, 3));
+    for (const auto& p : sent) CHECK(onlooker_headset_link_send_video(headset, p.data(), p.size()) == ONLOOKER_OK);
+
+    std::vector<std::vector<uint8_t>> got;
+    CHECK(wait_for([&] {
+        onlooker_video_header h;
+        const uint8_t* payload;
+        while (onlooker_phone_link_next_video(phone, &h, &payload) == ONLOOKER_OK) {
+            std::vector<uint8_t> p(ONLOOKER_VIDEO_HEADER_SIZE + h.payload_size);
+            onlooker_video_header_write(&h, p.data());
+            std::memcpy(p.data() + ONLOOKER_VIDEO_HEADER_SIZE, payload, h.payload_size);
+            got.push_back(std::move(p));
+        }
+        return got.size() >= sent.size();
+    }, 3));
+    CHECK(got == sent);
+
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.video_open && ps.video_connections == 1 && ps.video_packets == sent.size());
+    CHECK(ps.video_dropped == 0 && ps.bad_packets == 0);
+    onlooker_headset_link_get_state(headset, &hs);
+    CHECK(hs.video_sent == sent.size() && hs.video_dropped == 0);
+
+    // Not a packet.
+    std::vector<uint8_t> bad = sent[2];
+    bad.pop_back();
+    CHECK(onlooker_headset_link_send_video(headset, bad.data(), bad.size()) == ONLOOKER_ERROR_FORMAT);
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, a_bad_header_closes_the_connection) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48804, 48805, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+
+    sockaddr_in to;
+    CHECK(onlooker::link::ipv4_address("127.0.0.1", 48805, to));
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0);
+    std::vector<uint8_t> good = packet(ONLOOKER_VIDEO_KEY_FRAME, 50, 1.0, 9);
+    std::vector<uint8_t> wrong = good;
+    wrong[0] = 'X';
+    CHECK(write(fd, good.data(), good.size()) == static_cast<ssize_t>(good.size()));
+    CHECK(write(fd, wrong.data(), wrong.size()) == static_cast<ssize_t>(wrong.size()));
+
+    std::vector<int> kinds;
+    CHECK(wait_for([&] {
+        onlooker_link_event e;
+        while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK) kinds.push_back(e.kind);
+        return kinds.size() >= 2;
+    }, 2));
+    CHECK(kinds.size() == 2 && kinds[0] == ONLOOKER_LINK_VIDEO_OPENED && kinds[1] == ONLOOKER_LINK_VIDEO_CLOSED);
+
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.bad_packets == 1 && ps.video_packets == 1 && !ps.video_open);
+    // The connection really is closed: the next read gives the end.
+    char c;
+    CHECK(wait_for([&] { return read(fd, &c, 1) == 0; }, 1));
+    close(fd);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, the_headset_finds_a_phone_that_starts_later_and_restarts) {
+    onlooker_pair_info pair = pair_to(48806);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48807, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    sleep_ms(300);
+    float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
+    std::vector<uint8_t> key = packet(ONLOOKER_VIDEO_KEY_FRAME, 10, 1.0, 1);
+    CHECK(onlooker_headset_link_send_video(headset, key.data(), key.size()) == ONLOOKER_NO_RESULT);   // nobody there
+
+    onlooker_phone_details d = details();
+    for (int round = 1; round <= 2; round++) {
+        onlooker_phone_link* phone = nullptr;
+        CHECK(onlooker_phone_link_create(48806, 48807, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+        CHECK(onlooker_phone_link_send_pose(phone, 1.0, p, q, 2, 1, 1) == ONLOOKER_NO_RESULT);   // nobody said hello
+        onlooker_phone_link_set_details(phone, &d);
+        Inbox inbox;
+        onlooker_headset_link_state hs{};
+        // Retries come every second, after a two second timeout at worst.
+        CHECK(wait_for([&] {
+            inbox.drain(headset);
+            onlooker_headset_link_get_state(headset, &hs);
+            return hs.video_open && hs.pongs > 0;
+        }, 4));
+        CHECK(hs.video_connections == static_cast<uint64_t>(round));
+        if (round == 1) CHECK(hs.has_details);
+        CHECK(onlooker_headset_link_send_video(headset, key.data(), key.size()) == ONLOOKER_OK);
+        onlooker_video_header h;
+        const uint8_t* payload;
+        CHECK(wait_for([&] { return onlooker_phone_link_next_video(phone, &h, &payload) == ONLOOKER_OK; }, 2));
+        CHECK(h.kind == ONLOOKER_VIDEO_KEY_FRAME && h.payload_size == 10);
+
+        onlooker_phone_link_destroy(phone);
+        CHECK(wait_for([&] {
+            onlooker_headset_link_get_state(headset, &hs);
+            return !hs.video_open;
+        }, 2));
+    }
+    onlooker_headset_link_destroy(headset);
+}
+
+TEST(link, a_frame_left_out_takes_the_frames_after_it) {
+    using onlooker::link::PacketQueue;
+    PacketQueue q(3);
+    uint8_t b[1] = {0};
+    // Nothing is queued before a key frame or settings.
+    CHECK(!q.push(ONLOOKER_VIDEO_FRAME, b, 1));
+    CHECK(q.push(ONLOOKER_VIDEO_SETTINGS, b, 1));
+    CHECK(q.push(ONLOOKER_VIDEO_KEY_FRAME, b, 1));
+    CHECK(q.push(ONLOOKER_VIDEO_FRAME, b, 1));
+    CHECK(!q.push(ONLOOKER_VIDEO_FRAME, b, 1));   // full
+    std::vector<uint8_t> out;
+    CHECK(q.pop(out) && q.pop(out));
+    CHECK(!q.push(ONLOOKER_VIDEO_FRAME, b, 1));   // room again, but the one before was left out
+    CHECK(q.push(ONLOOKER_VIDEO_KEY_FRAME, b, 1));
+    CHECK(q.push(ONLOOKER_VIDEO_FRAME, b, 1));
+    CHECK(q.dropped == 3);
+    q.restart();
+    CHECK(q.empty() && !q.push(ONLOOKER_VIDEO_FRAME, b, 1));
+}
+
+TEST(link, arguments) {
+    onlooker_phone_link* phone = nullptr;
+    onlooker_headset_link* headset = nullptr;
+    char message[128];
+    CHECK(onlooker_phone_link_create(0, 0, 0, nullptr, nullptr, 0) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_phone_link_create(70000, 0, 0, &phone, nullptr, 0) == ONLOOKER_ERROR_ARGUMENT && !phone);
+    CHECK(onlooker_headset_link_create(nullptr, 0, 0, &headset, nullptr, 0) == ONLOOKER_ERROR_ARGUMENT);
+    onlooker_pair_info pair = pair_to(48808);
+    std::strcpy(pair.host, "phone.local");   // IPv4 only
+    CHECK(onlooker_headset_link_create(&pair, 0, 0, &headset, message, sizeof message) == ONLOOKER_ERROR_NETWORK);
+    CHECK(!headset && std::strstr(message, "phone.local"));
+
+    // A port already taken.
+    CHECK(onlooker_phone_link_create(48808, 48809, 0, &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link* second = nullptr;
+    CHECK(onlooker_phone_link_create(48808, 48810, 0, &second, message, sizeof message) == ONLOOKER_ERROR_NETWORK);
+    CHECK(!second && std::strstr(message, "48808"));
+
+    onlooker_phone_details d = details();
+    d.qr_mm = 0;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_ERROR_ARGUMENT);
+    float p[3] = {NAN, 0, 0}, q[4] = {0, 0, 0, 1};
+    CHECK(onlooker_phone_link_send_pose(phone, 1, p, q, 2, 1, 1) == ONLOOKER_ERROR_ARGUMENT);
+    onlooker_phone_link_destroy(phone);
+    onlooker_phone_link_destroy(nullptr);     // allowed
+    onlooker_headset_link_destroy(nullptr);   // allowed
+}
