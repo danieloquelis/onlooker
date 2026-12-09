@@ -1,0 +1,5 @@
+/* The shared library exports the C API only. */
+{
+    global: onlooker_*;
+    local: *;
+};

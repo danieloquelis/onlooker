@@ -17,6 +17,7 @@ endif()
 
 option(ONLOOKER_TESTS "Build the tests and the replay tool" ${PROJECT_IS_TOP_LEVEL})
 option(ONLOOKER_TOOLS "Build the device tools (the encoder check on Android)" OFF)
+option(ONLOOKER_SHARED "Also build libonlooker as a shared library (for Unity on Android)" OFF)
 
 add_library(onlooker STATIC
     src/aligner.cpp
@@ -62,6 +63,31 @@ target_compile_options(onlooker PRIVATE
     $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion>
 )
 set_target_properties(onlooker PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The shared library an engine loads (Unity's DllImport on Android). It
+# exports the C API and nothing else, and carries its own C++ runtime
+# (ANDROID_STL=c++_static), so it cannot clash with the app's.
+if(ONLOOKER_SHARED)
+    add_library(onlooker_shared SHARED src/shared.cpp)
+    set_target_properties(onlooker_shared PROPERTIES
+        OUTPUT_NAME onlooker
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    if(APPLE)
+        target_link_libraries(onlooker_shared PRIVATE -Wl,-force_load,$<TARGET_FILE:onlooker>
+            -Wl,-exported_symbol,_onlooker_*)
+        target_link_libraries(onlooker_shared PRIVATE onlooker)
+    else()
+        target_link_libraries(onlooker_shared PRIVATE
+            -Wl,--whole-archive onlooker -Wl,--no-whole-archive
+            -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/shared.map
+            -Wl,--no-undefined)
+        if(ANDROID)
+            target_link_libraries(onlooker_shared PRIVATE mediandk log)
+        endif()
+        target_link_libraries(onlooker_shared PRIVATE Threads::Threads)
+    endif()
+endif()
 
 if(ONLOOKER_TESTS)
     enable_testing()
