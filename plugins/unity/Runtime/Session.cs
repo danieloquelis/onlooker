@@ -1,0 +1,400 @@
+// The package's one object. Starts itself after the first scene loads: no
+// prefab, no component for the app to add (DESIGN.md, "Unity package").
+//
+// What it does, in order:
+// 1. Watches for the phone's pairing QR (QrSource).
+// 2. On seeing it, opens the link to the phone and puts a room anchor on the
+//    floor under the head: from then on, everything given to the core is
+//    relative to that anchor.
+// 3. Every frame: feeds the phone's messages and the QR readings to the
+//    core's aligner, which finds where the phone is in the headset's space.
+// 4. Once the phone has sent its lens, renders the phone's view from its key
+//    poses and sends it as video (ExtraView).
+//
+// For a test with nobody in the headset, the app can be started with
+//   adb shell am start -n <package>/<activity> --es onlooker_debug <address>
+// It then connects at once to a stand-in phone at that address
+// (core/tools/fake_phone.cpp) with a made-up alignment, asks for no
+// permission and reads no QR code.
+
+using System;
+using System.Collections.Generic;
+using Stopwatch = System.Diagnostics.Stopwatch;
+using System.Runtime.InteropServices;
+using System.Text;
+using Meta.XR.MRUtilityKit;
+using UnityEngine;
+using UnityEngine.Android;
+
+namespace Onlooker
+{
+    [DefaultExecutionOrder(10000)]   // after the app's own Updates have moved the head
+    internal sealed unsafe class Session : MonoBehaviour
+    {
+        const string PairPrefix = "onlooker://pair";
+        const string ScenePermission = "com.oculus.permission.USE_SCENE";
+
+        static readonly Stopwatch Clock = Stopwatch.StartNew();
+        static double Now => Clock.Elapsed.TotalSeconds;
+
+        // ------------------------------------------------------------- start
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        [UnityEngine.Scripting.Preserve]
+        static void Boot()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!Debug.isDebugBuild)
+            {
+                // Release builds leave it out (DESIGN.md, "Settings": off by default).
+                return;
+            }
+            var go = new GameObject("Onlooker") { hideFlags = HideFlags.HideInHierarchy };
+            DontDestroyOnLoad(go);
+            go.AddComponent<Session>();
+#endif
+        }
+
+        readonly QrSource qr = new QrSource();
+        readonly Dictionary<MRUKTrackable, (Vector3 position, Quaternion rotation)> lastSeen =
+            new Dictionary<MRUKTrackable, (Vector3, Quaternion)>();
+
+        string debugHost;
+        bool broken;
+        IntPtr link, aligner, motion;
+        string pairedTo;   // host:port of the phone the link goes to
+        float qrSize;
+        Transform room;
+        OVRSpatialAnchor roomAnchor;
+        double anchorStarted;
+        bool roomReady;
+        float[] intr;
+        ExtraView view;
+        Coroutine rendering;
+        float headTurn, headTravel;
+        double nextReport;
+        int readings, refusedReadings;
+
+        void Start()
+        {
+            if (!CheckNative()) return;
+            debugHost = StartOption("onlooker_debug");
+            if (debugHost != null)
+            {
+                Log.Info($"test run: straight to the stand-in phone at {debugHost}");
+                Pair($"{PairPrefix}?h={debugHost}&p=47800&s=50");
+                float* offset = stackalloc float[3] { 0f, 0f, 0f };
+                Native.onlooker_aligner_force(aligner, 0f, 1f, offset, Now);
+                return;
+            }
+            // The Spatial Data permission is the wearer's to give (DESIGN.md,
+            // "The permission"). Without it there are no QR readings.
+            if (!Permission.HasUserAuthorizedPermission(ScenePermission))
+                Permission.RequestUserPermission(ScenePermission);
+            qr.Start();
+        }
+
+        // The native library is there, and its structures are the size this
+        // code thinks they are. If not, the package switches itself off rather
+        // than read the wrong bytes.
+        bool CheckNative()
+        {
+            try
+            {
+                Log.Info("core " + Marshal.PtrToStringAnsi(Native.onlooker_version()));
+            }
+            catch (Exception e)
+            {
+                Log.Error("the core library is missing; switched off. " + e.Message);
+                broken = true;
+                return false;
+            }
+            var sizes = new (string name, int have, int want)[]
+            {
+                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 184),
+                ("link state", sizeof(HeadsetLinkState), 120), ("encoder settings", sizeof(EncoderSettings), 20),
+                ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
+                ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
+                ("aligner state", sizeof(AlignerState), 168),
+            };
+            foreach (var (name, have, want) in sizes)
+            {
+                if (have == want) continue;
+                Log.Error($"the {name} is {have} bytes here and {want} in the core; switched off");
+                broken = true;
+            }
+            return !broken;
+        }
+
+        // ------------------------------------------------------------ pairing
+
+        void Pair(string url)
+        {
+            PairInfo info;
+            var bytes = Encoding.UTF8.GetBytes(url + "\0");
+            fixed (byte* u = bytes)
+                if (Native.onlooker_pair_url_parse(u, &info) != Status.Ok) return;
+            string host = Native.Text(info.host, 64);
+            string to = $"{host}:{info.port}";
+            if (to == pairedTo) return;
+
+            // Another phone, or the first: start again from nothing.
+            if (link != IntPtr.Zero) Log.Info($"a different phone ({to}); pairing again from the start");
+            Unpair();
+
+            var message = new byte[256];
+            IntPtr made;
+            Status status;
+            fixed (byte* m = message)
+                status = Native.onlooker_headset_link_create(&info, 0, Now, &made, m, (UIntPtr)message.Length);
+            if (status != Status.Ok)
+            {
+                fixed (byte* m = message) Log.Error($"cannot reach the phone at {to}: {Native.Text(m, message.Length)}");
+                return;
+            }
+            link = made;
+            pairedTo = to;
+            qrSize = info.size_mm;
+
+            TrackerProfile profile;
+            Native.onlooker_tracker_profile_quest3(&profile);
+            IntPtr a;
+            Native.onlooker_aligner_create(&profile, &a);
+            aligner = a;
+            Native.onlooker_aligner_set_qr_size(aligner, qrSize);
+            IntPtr hm;
+            Native.onlooker_head_motion_create(&hm);
+            motion = hm;
+            MakeRoom();
+            Log.Info($"pairing with the phone at {to}, code {qrSize:F0} mm");
+        }
+
+        void Unpair()
+        {
+            if (rendering != null) StopCoroutine(rendering);
+            rendering = null;
+            view?.Dispose();   // before the link: its thread sends on it
+            view = null;
+            intr = null;
+            if (link != IntPtr.Zero) Native.onlooker_headset_link_destroy(link);
+            if (aligner != IntPtr.Zero) Native.onlooker_aligner_destroy(aligner);
+            if (motion != IntPtr.Zero) Native.onlooker_head_motion_destroy(motion);
+            link = aligner = motion = IntPtr.Zero;
+            pairedTo = null;
+            if (room != null) Destroy(room.gameObject);
+            room = null;
+            roomReady = false;
+        }
+
+        // The headset's own coordinates move when the wearer recentres; a
+        // spatial anchor does not. It goes on the floor under the head.
+        void MakeRoom()
+        {
+            var head = Head();
+            var at = head != null ? new Vector3(head.position.x, 0f, head.position.z) : Vector3.zero;
+            var go = new GameObject("Onlooker Room") { hideFlags = HideFlags.HideInHierarchy };
+            DontDestroyOnLoad(go);
+            go.transform.SetPositionAndRotation(at, Quaternion.identity);
+            room = go.transform;
+            roomAnchor = go.AddComponent<OVRSpatialAnchor>();
+            anchorStarted = Now;
+        }
+
+        void WatchRoom(double now)
+        {
+            if (room == null || roomReady) return;
+            if (roomAnchor.Localized)
+            {
+                roomReady = true;
+                Log.Info("room anchor in place");
+            }
+            else if (now - anchorStarted > Tuning.AnchorTimeout)
+            {
+                // Without it the package still runs, but a recentre breaks the alignment.
+                roomReady = true;
+                Log.Warning("no room anchor: a recentre will break the alignment");
+            }
+        }
+
+        static Transform Head() => Camera.main != null ? Camera.main.transform : null;
+
+        // ------------------------------------------------------------- frames
+
+        void Update()
+        {
+            if (broken) return;
+            double now = Now;
+            qr.Update();
+            WatchRoom(now);
+            if (room != null) TrackHead(now);
+            ReadQr(now);
+            if (link == IntPtr.Zero) return;
+            ReadPhone(now);
+            Native.onlooker_aligner_update(aligner, now);
+            TakeEvents();
+            if (view == null && intr != null && roomReady) StartView();
+            if (now >= nextReport)
+            {
+                nextReport = now + Tuning.ReportInterval;
+                Report();
+            }
+        }
+
+        void TrackHead(double now)
+        {
+            var head = Head();
+            if (head == null || motion == IntPtr.Zero) return;
+            float* p = stackalloc float[3];
+            float* q = stackalloc float[4];
+            Space.ToCore(room, head.position, p);
+            Space.ToCore(room, head.rotation, q);
+            float turn, travel;
+            Native.onlooker_head_motion_update(motion, now, p, q, &turn, &travel);
+            headTurn = turn;
+            headTravel = travel;
+        }
+
+        void ReadQr(double now)
+        {
+            if (debugHost != null) return;
+            qr.ForEach((code, payload) =>
+            {
+                if (payload == null || !payload.StartsWith(PairPrefix, StringComparison.Ordinal)) return;
+                var tf = code.transform;
+                if (lastSeen.TryGetValue(code, out var last) && last.position == tf.position && last.rotation == tf.rotation) return;
+                lastSeen[code] = (tf.position, tf.rotation);
+
+                Pair(payload);
+                if (aligner == IntPtr.Zero || !roomReady) return;
+                if (!(code.PlaneRect is Rect rect) || float.IsNaN(rect.width)) return;
+
+                var reading = new QrReading
+                {
+                    time = now,
+                    width = rect.width,
+                    head_turn = headTurn,
+                    head_travel = headTravel,
+                    has_rotation = 1,
+                    has_capture_time = 0,   // MR Utility Kit does not say when
+                };
+                Space.ToCore(room, tf.TransformPoint(rect.center), reading.centre);
+                Space.QrToCore(room, tf.rotation, reading.rotation);
+                int outcome;
+                Native.onlooker_aligner_add_qr(aligner, &reading, &outcome);
+                readings++;
+                if (outcome != (int)QrOutcome.Queued) refusedReadings++;
+            });
+        }
+
+        void ReadPhone(double now)
+        {
+            Message m;
+            double arrival;
+            while (Native.onlooker_headset_link_next_message(link, now, &m, &arrival) == Status.Ok)
+            {
+                Native.onlooker_aligner_add_message(aligner, &m, arrival);
+                if (m.type == (int)MessageType.Info && m.has_intr != 0 && intr == null)
+                {
+                    intr = new float[6];
+                    for (int i = 0; i < 6; i++) intr[i] = m.intr[i];
+                    Log.Info($"phone {Native.Text(m.model, 64)}: lens {intr[0]:F1} {intr[1]:F1} {intr[2]:F1} {intr[3]:F1}, " +
+                             $"image {intr[4]:F0}x{intr[5]:F0}");
+                }
+            }
+        }
+
+        void TakeEvents()
+        {
+            AlignerEvent e;
+            while (Native.onlooker_aligner_next_event(aligner, &e) == Status.Ok)
+            {
+                switch ((EventKind)e.kind)
+                {
+                    case EventKind.Lock:
+                        Log.Info($"paired: heading {e.heading_degrees:F2} degrees from {(e.from == 2 ? "the code's orientation" : "positions")}, " +
+                                 $"fit {e.error * 1000f:F1} mm, {e.used} readings");
+                        break;
+                    case EventKind.Repair:
+                        Log.Info("the code is shown again: pairing again");
+                        break;
+                    case EventKind.Check:
+                        if (e.arrival != 0)
+                            Log.Info($"code seen again, {e.check_error * 1000f:F0} mm from where the alignment puts it, " +
+                                     $"{e.distance:F2} m from where it was paired");
+                        break;
+                }
+            }
+        }
+
+        void StartView()
+        {
+            view = new ExtraView(intr, link, Camera.main);
+            rendering = StartCoroutine(view.Render(KeyPose, Sending));
+        }
+
+        bool Sending()
+        {
+            HeadsetLinkState s;
+            Native.onlooker_headset_link_get_state(link, &s);
+            return s.video_open != 0;
+        }
+
+        bool KeyPose(double after, out double time, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = default;
+            double t;
+            float* p = stackalloc float[3];
+            float* q = stackalloc float[4];
+            if (Native.onlooker_aligner_key_pose(aligner, after, &t, p, q) != Status.Ok)
+            {
+                time = 0;
+                return false;
+            }
+            time = t;
+            position = Space.PositionFromCore(room, p);
+            rotation = Space.RotationFromCore(room, q);
+            return true;
+        }
+
+        void Report()
+        {
+            AlignerState a;
+            HeadsetLinkState s;
+            Native.onlooker_aligner_get_state(aligner, &a);
+            Native.onlooker_headset_link_get_state(link, &s);
+            string pairing = a.locked != 0 ? $"paired ({a.pairings})" : a.aligned != 0 ? "aligning" : "waiting for readings";
+            string video = view == null ? "no picture yet"
+                : $"rendered {view.Rendered}, lost {view.Lost}, encoded {view.Submitted}, refused {view.Refused}, " +
+                  $"sent {view.Sent}, left out {view.LeftOut}";
+            Log.Info($"{pairing}; poses {s.poses}, pongs {s.pongs}, round trip {s.round_trip * 1000:F0} ms; " +
+                     $"QR readings {readings} ({refusedReadings} refused); video {(s.video_open != 0 ? "open" : "closed")}, {video}");
+        }
+
+        void OnDestroy()
+        {
+            Unpair();
+            qr.Stop();
+        }
+
+        // A start option, as in `am start ... --es onlooker_debug 192.168.1.2`.
+        static string StartOption(string key)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                using var intent = activity.Call<AndroidJavaObject>("getIntent");
+                string value = intent.Call<string>("getStringExtra", key);
+                return string.IsNullOrEmpty(value) ? null : value;
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"could not read the start option '{key}': {e.Message}");
+            }
+#endif
+            return null;
+        }
+    }
+}

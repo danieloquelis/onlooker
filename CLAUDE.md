@@ -4,7 +4,7 @@ A phone films someone wearing an XR headset, and the video shows the headset's
 digital content in the shot, from the phone's point of view, live. Open source
 (MIT). First target: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
 
-**State, 2026-12-06:** the five spikes are done and the gate is passed. The
+**State, 2026-12-09:** the five spikes are done and the gate is passed. The
 product is being built. Step 1 of the first release is done: `core/` has the
 portable part (clock, pose history, alignment, control messages, video
 packets) behind its C API, tested on the Mac. Step 2 (video) is done: the
@@ -12,8 +12,11 @@ VideoToolbox decoder passes its check on the Mac, and the AMediaCodec encoder
 passes its check on the Quest 3. Step 3 (the link, and stand-ins in C++)
 is built and run on the Mac and against the spike 5 apps on both devices:
 every mark met except the headset app's frame rate (about 25 a second
-against a stand-in, as in spike 5; DESIGN.md, "Link"). `plugins/unity/` and
-`apps/ios/` are empty. Nothing in `spikes/` is product code.
+against a stand-in, as in spike 5; DESIGN.md, "Link"). Step 4 (the Unity
+package) is under way: added to an app with no scene changes, it starts by
+itself, pairs with the spike 5 phone app by the QR code and sends the
+picture (one take, 2026-12-08). The bench is not yet ported, so its check
+is not passed. `apps/ios/` is empty. Nothing in `spikes/` is product code.
 
 ## Read before working
 
@@ -48,6 +51,8 @@ working reference for both devices.
   never a constant in the core. DESIGN.md, "Conventions".
 - Spike code is reference, never promoted. Rewrite it.
 - Use the newest Unity (6000.5).
+- The phone app is native on each phone: Swift and SwiftUI on the iPhone,
+  Kotlin and Compose on Android later. Not Expo or React Native.
 
 ## How to work here
 

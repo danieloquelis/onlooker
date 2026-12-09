@@ -693,33 +693,84 @@ The spikes ran in a project built for them. Nothing has been tried in someone
 else's app. Each of these is a small experiment, to do before building much
 on top:
 
-1. **Starting without a scene object.** `RuntimeInitializeOnLoadMethod`
-   creating the camera and the rest at launch. Expected to work.
-2. **QR readings without the MR Utility Kit object.** The spike's scene has
-   an `MRUK` object placed by `SpikeSetup.cs`, and the app may have its own
-   with other settings. Meta's documentation names a lower-level route in the
-   Core SDK, `OVRAnchor.Tracker`, "for full control"
-   ([trackables](https://developers.meta.com/vr/documentation/unity/unity-mr-utility-kit-trackables)).
-   Try that first: it would remove the dependency on MR Utility Kit. It must
-   give position, rotation, width and payload. Its axes may differ from MR
-   Utility Kit's, and the spike reads the centre and width from the
-   trackable's `PlaneRect`; the adapter's conversion to the core's axes and
-   the centre must be checked again against a pairing that is known to be
-   right.
+1. **Starting without a scene object.** Works, on the headset
+   (2026-12-08), with one fix. On the first build the package never
+   started: nothing in the app refers to its assembly, so Unity's code
+   stripping removed all of it. The assembly now carries
+   `[assembly: AlwaysLinkAssembly]` and the start method `[Preserve]`.
+   Desk run against the stand-in phone, 50 s, test app with no scene
+   changes: the package logged the core version and no struct size
+   mismatch, paired, read the stand-in's lens, set up the encoder itself
+   (`c2.qti.hevc.encoder`, stride 1536), and sent 1,078 frames. All 1,078
+   decoded on the Mac, each carrying the time of a pose sent there; none
+   rendered and lost, none refused by the encoder. About 26 frames a second
+   (spike 5 against the stand-in: about 25), 59 ms median age on arrival,
+   228 ms worst. The picture showed the cubes where expected, but magenta.
+   The cause was the test project, not the package: Meta's project template
+   installs URP but assigns no pipeline asset anywhere, so the app renders
+   with Unity's built-in pipeline, where URP's shaders draw magenta. With
+   built-in unlit materials the cubes came out in their own colours (577
+   frames, all decoded, 2026-12-08). So the package works in a built-in
+   pipeline app; a URP app is still to be run (item 6).
+   First take with the real phone (2026-12-08): the test app against the
+   spike 5 phone app, the wearer answering the spatial data prompt and
+   pairing by the QR code. In the log's last 30 s: 13 QR readings (3
+   refused), video open, 2,680 frames rendered and sent, none lost, about
+   22 a second. The start of the take had left the headset's log buffer
+   before it was read, so the lock itself is not in the record. On the
+   phone, by the wearer's eye: the cubes where they were in the headset,
+   and still as the phone and head moved. No measured alignment error yet:
+   that is the bench, not yet ported.
+2. **QR readings without the MR Utility Kit object.** Settled from Meta's
+   documentation and the SDK's own source (checked 2026-12-08): the Core
+   SDK's route, `OVRAnchor.Tracker` with `QRCodeTrackingEnabled`, is
+   obsolete in Core SDK 210. Its `OVRMarkerPayload` and
+   `QRCodeTrackingSupported` carry `[Obsolete]` with "The QR Code Detection
+   API has moved to MRUK ... This version of the API is no longer
+   supported." So QR readings come from MR Utility Kit. What follows from
+   its source (`MRUK.cs`, `MRUK.Trackers.cs`, version 209):
+   - It needs `OVRCameraRig`: without one, `Awake` logs "OVRCameraRig is not
+     present, but MRUK requires it", and it takes its tracking space from
+     the rig.
+   - There is one instance. A second destroys itself ("There should be only
+     one instance of MRUK!"). If the package started one and the app's
+     scene then brought its own, the app's would be the one destroyed.
+   - QR tracking can be switched on and off from code:
+     `MRUK.Instance.SceneSettings.TrackerConfiguration`, applied within
+     half a second once the Spatial Data permission is granted.
+   - By default it loads the room from the device on start
+     (`LoadSceneOnStartup`, `DataSource = Device`).
+
+   Proposed, to try on the headset: if the app has an MR Utility Kit, the
+   package switches QR tracking on in it for the pairing and restores the
+   app's setting after. If it has none, the package adds one only for the
+   pairing, with `LoadSceneOnStartup` off (set before it wakes), and
+   removes it after. QR codes are read at pairing only, so nothing of MR
+   Utility Kit runs during a take. Still to check: the trackable's axes and
+   centre against a pairing known to be right, since the spike's conversion
+   (below) was measured on these same trackables, under MR Utility Kit 209.
 3. **The permission.** Settled by the same page: the Spatial Data permission
    (`com.oculus.permission.USE_SCENE`) is required for all tracking, QR codes
    included. The package must request it and must work out what to show when
    the user refuses.
-4. **Dependencies.** The spike uses Meta XR Core SDK 210 and MR Utility Kit
-   209. Proposed: the package depends on the Core SDK, and on MR Utility Kit
-   only if item 2 fails. An app built on Unity's OpenXR plugin without Meta's
-   SDK is then not supported in the first release; say so in the README.
-   Meta's docs note that many apps use Unity's XR Origin and not
-   `OVRCameraRig`, so do not rely on `OVRManager` or the rig's anchor objects
-   being in the scene (spike 1, setup notes). Find the head through the main
-   camera.
+4. **Dependencies.** The spike used Meta XR Core SDK 210 and MR Utility Kit
+   209; 210 of MR Utility Kit came out on 2026-12-02 (Meta's release notes).
+   The package depends on both (item 2). Because MR Utility Kit needs
+   `OVRCameraRig`, an app built on Unity's XR Origin without Meta's rig is
+   not supported in the first release; say so in the README. Find the head
+   through the main camera, not through the rig's anchor objects.
 5. **Manifest.** A build step that adds the permissions. Meta's own tooling
-   rewrites the manifest too; make sure the two do not fight.
+   rewrites the manifest too; make sure the two do not fight. **Settled in
+   the build** (2026-12-08): Meta's step (`OVRManifestPreprocessor`) takes
+   out a permission whose feature is off in its project settings, so the
+   package does not write Meta's permissions itself. Before each Android
+   build it turns on Anchor support and Scene support (Supported, not
+   Required) in Meta's settings and logs that it did; Meta's step then
+   writes `USE_ANCHOR_API` and `USE_SCENE`. `INTERNET`, which Meta's step
+   does not manage, comes from the package's own Android library manifest,
+   merged by Gradle. The test app's APK has all three. Whether the QR
+   readings work with Scene support at Supported rather than Required is
+   for the headset to show.
 6. **The app's render pipeline settings.** HDR on, post-processing on the main
    camera, a custom renderer feature, the built-in pipeline. First release:
    URP only; detect the rest and say so in the settings page.

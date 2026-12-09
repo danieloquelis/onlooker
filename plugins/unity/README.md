@@ -1,11 +1,48 @@
 # plugins/unity
 
-The Onlooker Unity package. This folder will be the package root, so it installs
+The Onlooker Unity package. This folder is the package root, so it installs
 from the Package Manager with a Git URL ending in `?path=/plugins/unity`.
 
-Installing it is the whole integration: it starts itself in development builds,
-adds its own Android permissions at build time, and needs no scene or code
-changes.
+Installing it is the whole integration: it starts itself in development
+builds, turns on what it needs in Meta's project settings at build time, and
+needs no scene or code changes.
 
-Starting. The steps are in [the plan](../../docs/PLAN.md), what to build in
-[the design](../../docs/DESIGN.md).
+**State, 2026-12-08:** step 4 of [the plan](../../docs/PLAN.md), being built.
+Nothing here has run on the headset yet. What is proven and what is not is
+in [the design](../../docs/DESIGN.md), "Unity package".
+
+## What it needs from the app
+
+- Unity 6000.5, the Universal Render Pipeline, Android, the Meta XR Core SDK
+  and an `OVRCameraRig` in the scene. MR Utility Kit, which reads the QR
+  code, needs the rig; an app built on Unity's XR Origin without Meta's rig
+  is not supported yet.
+- A development build. Release builds leave the package out.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `Runtime/Session.cs` | Starts itself, pairs, feeds the core each frame |
+| `Runtime/QrSource.cs` | QR readings from MR Utility Kit, the app's or its own |
+| `Runtime/ExtraView.cs` | The phone's view: render, pack, read back, encode, send |
+| `Runtime/Space.cs` | Unity's convention to the core's and back |
+| `Runtime/Native.cs` | The core's C API |
+| `Runtime/Tuning.cs` | Every number, with where it came from |
+| `Runtime/Resources/OnlookerPack.shader` | Packs colour and alpha into one video frame |
+| `Runtime/Plugins/Android/arm64-v8a/libonlooker.so` | The core, built by `build_native.sh` |
+| `Runtime/Plugins/Android/Onlooker.androidlib` | The network permission |
+| `Editor/BuildSetup.cs` | Anchor and Scene support in Meta's settings |
+| `TestApp~/` | The test app's setup; Unity does not import folders ending in `~` |
+
+## Building the core library
+
+```sh
+plugins/unity/build_native.sh
+```
+
+## Testing
+
+The test app is a project made by Meta's own setup tool, with this package
+added and nothing of Onlooker's in its scene. It lives in `build/unity-test`,
+which git ignores; [DEVELOPING.md](../../docs/DEVELOPING.md) has the steps.

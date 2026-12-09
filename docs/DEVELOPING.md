@@ -161,6 +161,52 @@ Do not answer permission prompts for the user through adb. Granting access to
 their room is their decision. A test run that does not need the room should
 not ask for it: the spike skips the request when started with `--es debug`.
 
+### The Unity package and its test app
+
+The package is tested in an app that knows nothing about it: a project made
+by Meta's own setup tool (the `metavr` tools, `metavr_unity_setup` with
+`apply`), in `build/unity-test`, which git ignores. Meta's tool fetches a
+project template whose Unity packages are too old for Unity 6000.5 and do
+not compile (Input System 1.14, AI Navigation 2.0.9, Visual Scripting
+1.9.7, and others); set them to the versions spike 5 uses, in
+`Packages/manifest.json`, and run it again. Its scene step left no scene
+behind in batch mode; the test app's setup makes one.
+
+Then add the package by path and the test app's setup, and build:
+
+```sh
+cd build/unity-test
+# in Packages/manifest.json: "dev.onlooker.unity": "file:../../../plugins/unity"
+mkdir -p Assets/Editor && cp ../../plugins/unity/TestApp~/TestAppSetup.cs Assets/Editor/
+plugins/unity/build_native.sh            # from the repository root, once
+"$UNITY" -batchmode -nographics -projectPath "$PWD" \
+    -executeMethod TestAppSetup.Build -logFile Logs/build.log
+grep -E "TESTAPP_BUILD|error CS|Onlooker:" Logs/build.log
+```
+
+A build that has a material on URP's Lit shader takes about 25 minutes:
+with the template's settings Unity enumerates some 36 billion variants of
+it, on every build, not only the first. The test app's objects use URP's
+Unlit shader for that reason. Meta's template assigns no render pipeline
+asset, so the app renders with Unity's built-in pipeline even though URP is
+installed; the test app's setup picks an unlit shader of whichever pipeline
+is in use and logs it (`TESTAPP_PIPELINE`).
+
+A Unity build for Android stops the Mac's adb server. When it starts again
+the headset asks the wearer to allow this computer once more, unless "Always
+allow from this computer" was ticked the first time.
+
+The package's log lines all start with `Onlooker:`. For a run with nobody
+in the headset, start the test app against the stand-in phone; it asks for
+no permission and reads no QR code:
+
+```sh
+core/build/onlooker_fake_phone --seconds 40 &
+adb -s <headset serial> shell am start -n dev.onlooker.testapp/com.unity3d.player.UnityPlayerGameActivity \
+    --es onlooker_debug <this computer's address>
+adb -s <headset serial> logcat -s Unity | grep Onlooker:
+```
+
 ## Phone
 
 ```sh
