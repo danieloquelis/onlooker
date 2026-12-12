@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pair</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.4);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 14px 34px rgba(0,0,0,0.3)}
+@keyframes ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+  <div style="position: absolute; inset: -40px; filter: blur(26px) brightness(0.55); transform: scale(1.08)">
+    <dc-import name="Scene" hint-size="390px,844px"></dc-import>
+  </div>
+
+  <div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; align-items: center; justify-content: space-between">
+    <a href="Live.dc.html" aria-label="Close" class="glass" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+    </a>
+    <div style="display: flex; gap: 6px" aria-label="Step 3 of 3">
+      <span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span>
+      <span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span>
+      <span style="width: 20px; height: 6px; border-radius: 3px; background: #FFFFFF"></span>
+    </div>
+    <span style="width: 44px"></span>
+  </div>
+
+  <div style="position: absolute; top: 132px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px">
+    <dc-import name="Icon3D" kind="headset" size="{{ 64 }}" hint-size="64px,64px"></dc-import>
+    <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.5px">Look at this code with the headset</h1>
+  </div>
+
+  <div class="sq" style="position: absolute; left: 30px; top: 257px; width: 330px; height: 330px; border-radius: 44px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 8px rgba(255,255,255,0.12), 0 30px 60px rgba(0,0,0,0.45)">
+    <svg width="302" height="302" viewBox="0 0 29 29" role="img" aria-label="Pairing code, 50 millimetres across" shape-rendering="crispEdges"><path d="{{qrPath}}" fill="#0A0A0F"></path></svg>
+  </div>
+
+  <div style="position: absolute; top: 611px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 12px">
+    <a href="Live.dc.html" class="glass" style="height: 44px; padding: 0 18px 0 14px; border-radius: 22px; display: flex; align-items: center; gap: 12px">
+      <span style="position: relative; width: 10px; height: 10px; flex: none">
+        <span style="position: absolute; inset: 0; border-radius: 5px; background: {{accent}}; animation: ping 1.6s ease-out infinite"></span>
+        <span style="position: absolute; inset: 0; border-radius: 5px; background: {{accent}}"></span>
+      </span>
+      <span style="font-size: 15px; font-weight: 500">Looking for the headset</span>
+    </a>
+    <span style="font-size: 14px; color: rgba(255,255,255,0.6)">Phone and headset on the same Wi-Fi</span>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#5BF29A","options":["#5BF29A","#9D8CFF","#3FE8FF"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const n = 29, cells = [];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const finder = (x, y) => {
+      for (const [ox, oy] of [[0, 0], [n - 7, 0], [0, n - 7]]) {
+        const dx = x - ox, dy = y - oy;
+        if (dx >= 0 && dx < 7 && dy >= 0 && dy < 7) {
+          const edge = dx === 0 || dy === 0 || dx === 6 || dy === 6;
+          const core = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+          return edge || core ? 1 : 0;
+        }
+        if (dx >= -1 && dx <= 7 && dy >= -1 && dy <= 7) return 0;
+      }
+      return -1;
+    };
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const f = finder(x, y);
+      const on = f === -1 ? (y === 6 || x === 6 ? (x + y) % 2 === 0 : rnd() > 0.52) : f === 1;
+      if (on) cells.push(`M${x} ${y}h1v1h-1z`);
+    }
+    return { qrPath: cells.join(''), accent: this.props.accent ?? '#5BF29A' };
+  }
+}
+</script>
+</body>
+</html>

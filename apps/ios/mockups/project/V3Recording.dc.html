@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Recording</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: 0"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; top: 56px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 10px">
+  <div style="height: 34px; padding: 0 12px; border-radius: 8px; background: #FF453A; display: flex; align-items: center; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0.5px">00:42</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 216px; background: rgba(18,18,22,0.42); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); border-top: 1px solid rgba(255,255,255,0.10)">
+  <div style="position: absolute; top: 24px; left: 0; right: 0; display: flex; justify-content: center; gap: 8px; font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums"><span>Saving layers</span><span>·</span><span>0 dropped</span></div>
+  <div style="position: absolute; top: 62px; left: 32px; right: 32px; display: flex; align-items: center; justify-content: space-between">
+    <span style="width: 54px; height: 54px; flex: none"></span>
+    <a href="V3Live.dc.html" aria-label="Stop recording" style="width: 78px; height: 78px; padding: 0; border-radius: 39px; border: 4px solid #FFFFFF; background: transparent; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none; cursor: pointer"><span style="width: 30px; height: 30px; border-radius: 7px; background: #FF453A"></span></a>
+    <span style="width: 54px; height: 54px; flex: none"></span>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pair</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+@keyframes ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: -60px; filter: blur(26px) brightness(0.5); transform: scale(1.1)"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; align-items: center; justify-content: space-between">
+  <a href="V3Live.dc.html" aria-label="Close" class="glass" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none"><dc-import name="LineIcon" kind="close" size="{{ 18 }}" hint-size="18px,18px"></dc-import></a>
+  <div style="display: flex; gap: 6px" aria-label="Step 3 of 3"><span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span><span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span><span style="width: 20px; height: 6px; border-radius: 3px; background: #FFFFFF"></span></div>
+  <span style="width: 44px"></span>
+</div>
+<div style="position: absolute; top: 128px; left: 24px; right: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center">
+  <dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 64 }}" hint-size="64px,64px"></dc-import>
+  <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.5px; line-height: 30px">Look at this code with the headset</h1>
+</div>
+<div class="sq" style="position: absolute; left: 34px; top: 270px; width: 322px; height: 322px; border-radius: 44px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 8px rgba(255,255,255,0.12), 0 30px 60px rgba(0,0,0,0.45)">
+  <svg width="294" height="294" viewBox="0 0 29 29" role="img" aria-label="Pairing code" shape-rendering="crispEdges"><path d="{{qrPath}}" fill="#0A0A0F"></path></svg>
+</div>
+<div style="position: absolute; top: 620px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 12px">
+  <a href="V3Live.dc.html" class="glass" style="height: 44px; padding: 0 18px 0 14px; border-radius: 22px; display: flex; align-items: center; gap: 12px">
+    <span style="position: relative; width: 10px; height: 10px; flex: none">
+      <span style="position: absolute; inset: 0; border-radius: 5px; background: {{accent}}; animation: ping 1.6s ease-out infinite"></span>
+      <span style="position: absolute; inset: 0; border-radius: 5px; background: {{accent}}"></span>
+    </span>
+    <span style="font-size: 15px; font-weight: 500">Looking for the headset</span>
+  </a>
+  <span style="font-size: 14px; color: rgba(255,255,255,0.68)">Phone and headset on the same Wi-Fi</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const n = 29, cells = [];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const finder = (x, y) => {
+      for (const [ox, oy] of [[0, 0], [n - 7, 0], [0, n - 7]]) {
+        const dx = x - ox, dy = y - oy;
+        if (dx >= 0 && dx < 7 && dy >= 0 && dy < 7) {
+          const edge = dx === 0 || dy === 0 || dx === 6 || dy === 6;
+          const core = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+          return edge || core ? 1 : 0;
+        }
+        if (dx >= -1 && dx <= 7 && dy >= -1 && dy <= 7) return 0;
+      }
+      return -1;
+    };
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const f = finder(x, y);
+      const on = f === -1 ? (y === 6 || x === 6 ? (x + y) % 2 === 0 : rnd() > 0.52) : f === 1;
+      if (on) cells.push(`M${x} ${y}h1v1h-1z`);
+    }
+    return { qrPath: cells.join(''), accent: '#8B7CFF' };
+  }
+}
+</script>
+</body>
+</html>

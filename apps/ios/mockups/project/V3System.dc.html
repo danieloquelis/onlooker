@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>System</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 1000px; height: 900px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: 0; filter: blur(50px) brightness(0.35); transform: scale(1.2)"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; inset: 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 48px">
+  <div style="display: flex; flex-direction: column; gap: 30px">
+    <div style="display: flex; align-items: center; gap: 18px"><dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 88 }}" hint-size="88px,88px"></dc-import><div><div style="font-size: 30px; font-weight: 700; letter-spacing: -0.6px">Onlooker</div><div style="font-size: 14px; color: rgba(255,255,255,0.68)">The violet headset tile is the app icon and mark.</div></div></div>
+    <div style="display: flex; flex-direction: column; gap: 12px"><div style="font-size: 14px; color: rgba(255,255,255,0.68)">One icon: a 3D squircle tile with a white line glyph. The tone says what it is.</div>
+      <div style="display: flex; gap: 22px; align-items: flex-end">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="camera" tone="brand" size="{{ 72 }}" hint-size="72px,72px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">Brand · what the screen is about</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="camera" tone="glass" size="{{ 72 }}" hint-size="72px,72px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">Glass · list rows, extras</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="alert" tone="warn" size="{{ 72 }}" hint-size="72px,72px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">Warn · tracking only</span></div>
+      </div></div>
+    <div style="display: grid; grid-template-columns: repeat(8, 1fr); gap: 12px 6px"><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="camera" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">camera</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="network" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">network</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="shield" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">shield</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="photos" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">photos</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="screen" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">screen</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="video" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">video</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="sliders" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">sliders</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="qr" tone="glass" size="{{ 56 }}" hint-size="56px,56px"></dc-import><span style="font-size: 12px; color: rgba(255,255,255,0.45)">qr</span></div></div>
+    <div style="display: flex; flex-direction: column; gap: 12px"><div style="font-size: 14px; color: rgba(255,255,255,0.68)">Colour. One brand colour. Green, red and amber only for status.</div><div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px"><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #8B7CFF; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Brand</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #5BD69A; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Connected</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #FF453A; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Recording</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #FFB340; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Warning</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #0A0A0F; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Background</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: rgba(40,40,48,0.6); border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Glass</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: #FFFFFF; border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Text</div></div><div style="display: flex; flex-direction: column; gap: 8px"><div class="sq" style="height: 56px; border-radius: 18px; background: rgba(255,255,255,0.68); border: 1px solid rgba(255,255,255,0.1)"></div><div style="font-size: 13px; font-weight: 500">Text 2</div></div></div></div>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 30px">
+    <div style="display: flex; flex-direction: column; gap: 10px"><div style="font-size: 14px; color: rgba(255,255,255,0.68)">Type. Outfit: 700 titles, 600 labels, 400 body.</div>
+      <div style="font-size: 38px; font-weight: 700; letter-spacing: -1px">Film what the headset shows</div>
+      <div style="font-size: 26px; font-weight: 600; letter-spacing: -0.5px">The phone lost its place</div>
+      <div style="font-size: 17px; color: rgba(255,255,255,0.68)">Point your phone at someone wearing a headset.</div></div>
+    <div style="display: flex; flex-direction: column; gap: 12px"><div style="font-size: 14px; color: rgba(255,255,255,0.68)">Buttons. White for the main action, glass for the rest.</div>
+      <div style="display: flex; gap: 12px"><a href="#" class="sq" style="width: 100%; height: 58px; border-radius: 24px; background: #FFFFFF; color: #0A0A0F; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; flex: 1; width: auto">Pair again</a><a href="#" class="sq" style="width: 100%; height: 56px; border-radius: 22px; background: rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; flex: 1; width: auto; height: 58px; border-radius: 24px">Keep filming</a></div>
+      <div style="display: flex; gap: 14px; align-items: center"><a href="#" aria-label="Start recording" class="glass" style="width: 84px; height: 84px; border-radius: 42px; display: flex; align-items: center; justify-content: center">
+  <span style="width: 64px; height: 64px; border-radius: 32px; background: radial-gradient(circle at 36% 30%, #FF8A80 0%, #FF453A 50%, #C21A10 100%); box-shadow: inset 0 -3px 6px rgba(0,0,0,0.22), 0 4px 12px rgba(255,69,58,0.35)"></span>
+</a><a href="#" aria-label="Settings" class="glass" style="width: 56px; height: 56px; border-radius: 28px; display: flex; align-items: center; justify-content: center; flex: none"><dc-import name="LineIcon" kind="sliders" size="{{ 22 }}" hint-size="22px,22px"></dc-import></a>
+        <span class="glass" style="height: 44px; padding: 0 14px 0 6px; border-radius: 22px; display: flex; align-items: center; gap: 8px"><dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 32 }}" hint-size="32px,32px"></dc-import><span style="font-size: 15px; font-weight: 600">Headset</span><span style="width: 8px; height: 8px; border-radius: 4.0px; background: #5BD69A; flex: none; box-shadow: 0 0 8px #5BD69A"></span></span></div></div>
+    <div style="display: flex; flex-direction: column; gap: 12px"><div style="font-size: 14px; color: rgba(255,255,255,0.68)">Cards and lists. Glass, squircle corners.</div>
+      <div class="glass sq" style="padding: 14px 14px 14px 12px; border-radius: 28px; display: flex; align-items: center; gap: 14px; ">
+  <dc-import name="Tile3D" kind="camera" tone="brand" size="{{ 48 }}" hint-size="48px,48px"></dc-import>
+  <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><div style="font-size: 17px; font-weight: 600">Camera</div><div style="font-size: 14px; line-height: 19px; color: rgba(255,255,255,0.68)">For filming. Back camera only.</div></div>
+  <span style="height: 34px; padding: 0 12px; border-radius: 17px; background: rgba(91,214,154,0.16); color: #5BD69A; display: flex; align-items: center; font-size: 14px; font-weight: 600">Allowed</span>
+</div>
+      <div class="glass sq" style="border-radius: 26px; overflow: hidden; display: flex; flex-direction: column"><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500; border-bottom: 1px solid rgba(255,255,255,0.08)"><dc-import name="Tile3D" kind="screen" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">AirPlay or HDMI</span><span style="color: rgba(255,255,255,0.68)">Off</span><dc-import name="LineIcon" kind="right" size="{{ 14 }}" ink="rgba(255,255,255,0.45)" hint-size="14px,14px"></dc-import></div><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500"><dc-import name="Tile3D" kind="shield" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">Data collected</span><span style="color: rgba(255,255,255,0.68)">None</span></div></div></div>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1000,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: -60px; filter: blur(40px) brightness(0.35); transform: scale(1.1)"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; align-items: center; gap: 12px">
+  <a href="V3Live.dc.html" aria-label="Back to the camera" class="glass" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none"><dc-import name="LineIcon" kind="back" size="{{ 18 }}" hint-size="18px,18px"></dc-import></a>
+  <h1 style="margin: 0; flex: 1; font-size: 30px; font-weight: 700; letter-spacing: -0.6px">Library</h1>
+  <button type="button" class="glass" style="height: 44px; padding: 0 18px; border-radius: 22px; color: #FFFFFF; font: 600 15px Outfit, system-ui, sans-serif">Select</button>
+</div>
+<div style="position: absolute; top: 118px; left: 16px">
+  <div class="glass" style="height: 40px; padding: 4px; border-radius: 20px; box-sizing: border-box; display: flex; gap: 4px"><button type="button" onClick="{{showAll}}" style="height: 32px; padding: 0 16px; border: none; border-radius: 16px; background: {{allBg}}; color: {{allFg}}; font: 600 14px Outfit, system-ui, sans-serif; cursor: pointer">All</button><button type="button" onClick="{{showPhotos}}" style="height: 32px; padding: 0 16px; border: none; border-radius: 16px; background: {{photosBg}}; color: {{photosFg}}; font: 600 14px Outfit, system-ui, sans-serif; cursor: pointer">Photos</button><button type="button" onClick="{{showVideos}}" style="height: 32px; padding: 0 16px; border: none; border-radius: 16px; background: {{videosBg}}; color: {{videosFg}}; font: 600 14px Outfit, system-ui, sans-serif; cursor: pointer">Videos</button></div>
+</div>
+<div style="position: absolute; top: 176px; left: 16px; right: 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px">
+  <sc-for list="{{items}}" as="item" hint-placeholder-count="6">
+    <a href="V3Live.dc.html" style="position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 6px; overflow: hidden; background: #1C1C1E">
+      <span style="position: absolute; left: 0; top: -30px; width: 390px; height: 844px; transform: scale(0.29); transform-origin: 0 0; display: block"><dc-import name="Scene" hint-size="390px,844px"></dc-import></span>
+      <sc-if value="{{item.video}}" hint-placeholder-val="{{ true }}">
+        <span style="position: absolute; right: 6px; bottom: 5px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0,0,0,0.6)">{{item.length}}</span>
+      </sc-if>
+      <sc-if value="{{item.layers}}" hint-placeholder-val="{{ false }}">
+        <span class="glass" style="position: absolute; left: 6px; top: 6px; height: 20px; padding: 0 7px; border-radius: 10px; display: flex; align-items: center; font-size: 11px; font-weight: 600">Layers</span>
+      </sc-if>
+    </a>
+  </sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { filter: 'all' }; }
+  renderVals() {
+    const all = [
+      { name: 'Video', when: 'Today, 21:14', length: '0:42', video: true, layers: true },
+      { name: 'Photo', when: 'Today, 21:12', length: '', video: false, layers: true },
+      { name: 'Video', when: 'Today, 21:09', length: '1:16', video: true, layers: false },
+      { name: 'Photo', when: 'Today, 21:01', length: '', video: false, layers: false },
+      { name: 'Video', when: 'Today, 20:58', length: '0:23', video: true, layers: false },
+      { name: 'Photo', when: 'Today, 20:51', length: '', video: false, layers: true },
+    ];
+    const f = this.state.filter;
+    const items = all.filter(i => f === 'all' || (f === 'videos') === i.video);
+    const pill = k => f === k ? 'rgba(255,255,255,0.92)' : 'transparent';
+    const ink = k => f === k ? '#0A0A0F' : 'rgba(255,255,255,0.8)';
+    return {
+      items,
+      allBg: pill('all'), allFg: ink('all'), photosBg: pill('photos'), photosFg: ink('photos'), videosBg: pill('videos'), videosFg: ink('videos'),
+      showAll: () => this.setState({ filter: 'all' }), showPhotos: () => this.setState({ filter: 'photos' }), showVideos: () => this.setState({ filter: 'videos' }),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Camera</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: 0"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; inset: 0; background: #FFFFFF; opacity: {{flash}}; transition: opacity 160ms ease-out; pointer-events: none"></div>
+<div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center">
+  <a href="V3Pair.dc.html" aria-label="Headset connected. Tap to pair again" class="glass" style="height: 44px; padding: 0 14px 0 6px; border-radius: 22px; display: flex; align-items: center; gap: 8px">
+    <dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 32 }}" hint-size="32px,32px"></dc-import>
+    <span style="font-size: 15px; font-weight: 600">Headset</span>
+    <span style="width: 8px; height: 8px; border-radius: 4.0px; background: #5BD69A; flex: none; box-shadow: 0 0 8px #5BD69A"></span>
+    <dc-import name="LineIcon" kind="down" size="{{ 14 }}" ink="rgba(255,255,255,0.45)" hint-size="14px,14px"></dc-import>
+  </a>
+  <div class="glass" style="height: 44px; padding: 0 16px; border-radius: 22px; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums">
+    <span>30 fps</span><span style="width: 1px; height: 16px; background: rgba(255,255,255,0.25)"></span><span>61 ms</span>
+  </div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 216px; background: rgba(18,18,22,0.42); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); border-top: 1px solid rgba(255,255,255,0.10)">
+  <div style="position: absolute; top: 20px; left: 0; right: 0; display: flex; justify-content: center; gap: 26px; font-size: 14px; font-weight: 600; letter-spacing: 1.2px">
+  <button type="button" onClick="{{toPhoto}}" style="border: none; background: transparent; padding: 4px 2px; color: {{photoInk}}; font: inherit; letter-spacing: inherit; cursor: pointer">PHOTO</button>
+  <button type="button" onClick="{{toVideo}}" style="border: none; background: transparent; padding: 4px 2px; color: {{videoInk}}; font: inherit; letter-spacing: inherit; cursor: pointer">VIDEO</button>
+</div>
+  <div style="position: absolute; top: 62px; left: 32px; right: 32px; display: flex; align-items: center; justify-content: space-between">
+    <a href="V3Takes.dc.html" aria-label="Last photo or video" style="position: relative; width: 54px; height: 54px; flex: none">
+  <span style="position: absolute; inset: 0; clip-path: path('M54.00 27.00 L53.98 36.07 L53.91 38.96 L53.79 41.04 L53.63 42.72 L53.42 44.15 L53.16 45.39 L52.85 46.48 L52.49 47.46 L52.08 48.34 L51.61 49.14 L51.09 49.86 L50.50 50.50 L49.86 51.09 L49.14 51.61 L48.34 52.08 L47.46 52.49 L46.48 52.85 L45.39 53.16 L44.15 53.42 L42.72 53.63 L41.04 53.79 L38.96 53.91 L36.07 53.98 L27.00 54.00 L17.93 53.98 L15.04 53.91 L12.96 53.79 L11.28 53.63 L9.85 53.42 L8.61 53.16 L7.52 52.85 L6.54 52.49 L5.66 52.08 L4.86 51.61 L4.14 51.09 L3.50 50.50 L2.91 49.86 L2.39 49.14 L1.92 48.34 L1.51 47.46 L1.15 46.48 L0.84 45.39 L0.58 44.15 L0.37 42.72 L0.21 41.04 L0.09 38.96 L0.02 36.07 L0.00 27.00 L0.02 17.93 L0.09 15.04 L0.21 12.96 L0.37 11.28 L0.58 9.85 L0.84 8.61 L1.15 7.52 L1.51 6.54 L1.92 5.66 L2.39 4.86 L2.91 4.14 L3.50 3.50 L4.14 2.91 L4.86 2.39 L5.66 1.92 L6.54 1.51 L7.52 1.15 L8.61 0.84 L9.85 0.58 L11.28 0.37 L12.96 0.21 L15.04 0.09 L17.93 0.02 L27.00 0.00 L36.07 0.02 L38.96 0.09 L41.04 0.21 L42.72 0.37 L44.15 0.58 L45.39 0.84 L46.48 1.15 L47.46 1.51 L48.34 1.92 L49.14 2.39 L49.86 2.91 L50.50 3.50 L51.09 4.14 L51.61 4.86 L52.08 5.66 L52.49 6.54 L52.85 7.52 L53.16 8.61 L53.42 9.85 L53.63 11.28 L53.79 12.96 L53.91 15.04 L53.98 17.93 Z'); overflow: hidden"><span style="position: absolute; left: 0; top: -40px; width: 390px; height: 844px; transform: scale(0.14); transform-origin: 0 0; display: block"><dc-import name="Scene" hint-size="390px,844px"></dc-import></span></span>
+</a>
+    <sc-if value="{{isPhoto}}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{shoot}}" aria-label="Take photo" style="width: 78px; height: 78px; padding: 0; border-radius: 39px; border: 4px solid #FFFFFF; background: transparent; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none; cursor: pointer"><span style="width: 62px; height: 62px; border-radius: 31px; background: #FFFFFF"></span></button></sc-if>
+    <sc-if value="{{isVideo}}" hint-placeholder-val="{{ true }}"><a href="V3Recording.dc.html" aria-label="Start recording" style="width: 78px; height: 78px; padding: 0; border-radius: 39px; border: 4px solid #FFFFFF; background: transparent; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none; cursor: pointer"><span style="width: 62px; height: 62px; border-radius: 31px; background: #FF453A"></span></a></sc-if>
+    <a href="V3Settings.dc.html" aria-label="Settings" class="glass" style="width: 54px; height: 54px; border-radius: 27px; display: flex; align-items: center; justify-content: center; flex: none"><dc-import name="LineIcon" kind="sliders" size="{{ 22 }}" hint-size="22px,22px"></dc-import></a>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 'video', flash: 0 }; }
+  renderVals() {
+    const photo = this.state.mode === 'photo';
+    return {
+      isPhoto: photo, isVideo: !photo,
+      photoInk: photo ? '#FFFFFF' : 'rgba(255,255,255,0.55)',
+      videoInk: photo ? 'rgba(255,255,255,0.55)' : '#FFFFFF',
+      toPhoto: () => this.setState({ mode: 'photo' }),
+      toVideo: () => this.setState({ mode: 'video' }),
+      flash: this.state.flash,
+      shoot: () => { this.setState({ flash: 0.85 }); setTimeout(() => this.setState({ flash: 0 }), 120); },
+    };
+  }
+}
+</script>
+</body>
+</html>

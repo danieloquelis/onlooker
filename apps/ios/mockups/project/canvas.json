@@ -1,0 +1,137 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-10T09:00:00Z"
+ },
+ "title": "Onlooker iPhone app (v3)",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "V3Welcome.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "1 \u00b7 Welcome",
+   "is_interactive": true
+  },
+  "V3Permissions.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "2 \u00b7 Permissions",
+   "is_interactive": true
+  },
+  "V3Pair.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "3 \u00b7 Pair (also re-pair)",
+   "is_interactive": true
+  },
+  "V3NoCamera.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Camera refused",
+   "is_interactive": true
+  },
+  "V3Live.dc.html": {
+   "x": 0,
+   "y": 1264,
+   "w": 390,
+   "h": 844,
+   "title": "Home \u00b7 camera",
+   "is_interactive": true
+  },
+  "V3Recording.dc.html": {
+   "x": 470,
+   "y": 1264,
+   "w": 390,
+   "h": 844,
+   "title": "Recording",
+   "is_interactive": true
+  },
+  "V3Repair.dc.html": {
+   "x": 940,
+   "y": 1264,
+   "w": 390,
+   "h": 844,
+   "title": "Tracking lost",
+   "is_interactive": true
+  },
+  "V3Takes.dc.html": {
+   "x": 1410,
+   "y": 1264,
+   "w": 390,
+   "h": 844,
+   "title": "Library",
+   "is_interactive": true
+  },
+  "V3Settings.dc.html": {
+   "x": 1880,
+   "y": 1264,
+   "w": 390,
+   "h": 844,
+   "title": "Settings",
+   "is_interactive": true
+  },
+  "V3System.dc.html": {
+   "x": 0,
+   "y": 2528,
+   "w": 1000,
+   "h": 900,
+   "title": "Design system"
+  },
+  "Tile3D.dc.html": {
+   "x": 1080,
+   "y": 2528,
+   "w": 112,
+   "h": 112,
+   "title": "Icon tile"
+  }
+ },
+ "order": [
+  "V3Welcome.dc.html",
+  "V3Permissions.dc.html",
+  "V3Pair.dc.html",
+  "V3NoCamera.dc.html",
+  "V3Live.dc.html",
+  "V3Recording.dc.html",
+  "V3Repair.dc.html",
+  "V3Takes.dc.html",
+  "V3Settings.dc.html",
+  "V3System.dc.html",
+  "Tile3D.dc.html"
+ ],
+ "notes": {
+  "v3title": {
+   "x": 0,
+   "y": -300,
+   "text": "v3 \u00b7 First launch",
+   "kind": "title1",
+   "maxW": 1800
+  },
+  "v3filming": {
+   "x": 0,
+   "y": 964,
+   "text": "v3 \u00b7 Filming",
+   "kind": "title1",
+   "maxW": 2270
+  },
+  "v3system": {
+   "x": 0,
+   "y": 2228,
+   "text": "v3 \u00b7 System",
+   "kind": "title1",
+   "maxW": 1200
+  }
+ },
+ "designSystems": []
+}

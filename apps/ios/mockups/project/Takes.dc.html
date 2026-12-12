@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Takes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.4);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 14px 34px rgba(0,0,0,0.3)}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+  <div style="position: absolute; inset: -60px; filter: blur(40px) brightness(0.35); transform: scale(1.1)">
+    <dc-import name="Scene" hint-size="390px,844px"></dc-import>
+  </div>
+
+  <div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; align-items: center; gap: 12px">
+    <a href="Live.dc.html" aria-label="Back to the camera" class="glass" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+    </a>
+    <h1 style="margin: 0; flex: 1; font-size: 30px; font-weight: 700; letter-spacing: -0.6px">Takes</h1>
+    <button type="button" class="glass" style="height: 44px; padding: 0 18px; border-radius: 22px; color: #FFFFFF; font: 600 15px Outfit, system-ui, sans-serif">Select</button>
+  </div>
+
+  <div style="position: absolute; top: 120px; left: 16px">
+    <div class="glass" style="height: 40px; padding: 4px; border-radius: 20px; box-sizing: border-box; display: flex; gap: 4px">
+      <button type="button" style="height: 32px; padding: 0 16px; border: none; border-radius: 16px; background: rgba(255,255,255,0.9); color: #0A0A0F; font: 600 14px Outfit, system-ui, sans-serif">All</button>
+      <button type="button" style="height: 32px; padding: 0 16px; border: none; border-radius: 16px; background: transparent; color: rgba(255,255,255,0.8); font: 600 14px Outfit, system-ui, sans-serif">With layers</button>
+    </div>
+  </div>
+
+  <div style="position: absolute; top: 180px; left: 16px; right: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px">
+    <sc-for list="{{takes}}" as="take" hint-placeholder-count="4">
+      <a href="Live.dc.html" style="display: flex; flex-direction: column; gap: 8px">
+        <div class="sq" style="position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 28px; overflow: hidden; background: #2A2622; box-shadow: 0 16px 34px rgba(0,0,0,0.4)">
+          <div style="position: absolute; left: 0; top: -60px; width: 390px; height: 844px; transform: scale(0.4436); transform-origin: 0 0">
+            <dc-import name="Scene" hint-size="390px,844px"></dc-import>
+          </div>
+          <div class="glass" style="position: absolute; right: 8px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 13px; display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums">{{take.length}}</div>
+          <sc-if value="{{take.layers}}" hint-placeholder-val="{{ false }}">
+            <div class="glass" style="position: absolute; left: 8px; top: 8px; height: 26px; padding: 0 10px; border-radius: 13px; display: flex; align-items: center; font-size: 12px; font-weight: 600">Layers</div>
+          </sc-if>
+        </div>
+        <div style="padding-left: 4px; display: flex; flex-direction: column; gap: 1px">
+          <div style="font-size: 16px; font-weight: 600">{{take.name}}</div>
+          <div style="font-size: 13px; color: rgba(255,255,255,0.6)">{{take.when}}</div>
+        </div>
+      </a>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      takes: [
+        { name: 'Take 4', when: 'Today, 21:14', length: '0:42', layers: true },
+        { name: 'Take 3', when: 'Today, 21:09', length: '1:16', layers: false },
+        { name: 'Take 2', when: 'Today, 20:58', length: '0:23', layers: false },
+        { name: 'Take 1', when: 'Today, 20:51', length: '2:05', layers: true },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

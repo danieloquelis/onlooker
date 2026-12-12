@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: -60px; filter: blur(40px) brightness(0.35); transform: scale(1.1)"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; top: 56px; left: 16px; right: 16px; display: flex; align-items: center; gap: 12px">
+  <a href="V3Live.dc.html" aria-label="Back to the camera" class="glass" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none"><dc-import name="LineIcon" kind="back" size="{{ 18 }}" hint-size="18px,18px"></dc-import></a>
+  <h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.6px">Settings</h1>
+</div>
+<div style="position: absolute; top: 120px; left: 16px; right: 16px; display: flex; flex-direction: column; gap: 20px">
+  <div class="glass sq" style="padding: 14px 14px 14px 12px; border-radius: 28px; display: flex; align-items: center; gap: 14px">
+    <dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 48 }}" hint-size="48px,48px"></dc-import>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 17px; font-weight: 600">Headset</div>
+      <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; color: rgba(255,255,255,0.68)"><span style="width: 7px; height: 7px; border-radius: 3.5px; background: #5BD69A; flex: none"></span>Paired 2 min ago</div>
+    </div>
+    <a href="V3Pair.dc.html" style="height: 38px; padding: 0 16px; border-radius: 19px; background: #FFFFFF; color: #0A0A0F; display: flex; align-items: center; font-size: 15px; font-weight: 600">Pair again</a>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 8px"><div style="padding-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.6px; color: rgba(255,255,255,0.55)">RECORD</div><div class="glass sq" style="padding: 6px; border-radius: 26px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px"><button type="button" onClick="{{pick_video}}" class="sq" style="height: 52px; border: none; border-radius: 20px; background: {{videoBg}}; color: {{videoFg}}; font: 600 15px Outfit, system-ui, sans-serif">Video</button><button type="button" onClick="{{pick_layers}}" class="sq" style="height: 52px; border: none; border-radius: 20px; background: {{layersBg}}; color: {{layersFg}}; font: 600 15px Outfit, system-ui, sans-serif">Video + layers</button></div></div>
+  <div style="display: flex; flex-direction: column; gap: 8px"><div style="padding-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.6px; color: rgba(255,255,255,0.55)">OUTPUT</div><div class="glass sq" style="border-radius: 26px; overflow: hidden; display: flex; flex-direction: column"><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500; border-bottom: 1px solid rgba(255,255,255,0.08)"><dc-import name="Tile3D" kind="video" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">Quality</span><span style="color: rgba(255,255,255,0.68)">1080p · 30</span><dc-import name="LineIcon" kind="right" size="{{ 14 }}" ink="rgba(255,255,255,0.45)" hint-size="14px,14px"></dc-import></div><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500"><dc-import name="Tile3D" kind="screen" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">AirPlay or HDMI</span><span style="color: rgba(255,255,255,0.68)">Off</span><dc-import name="LineIcon" kind="right" size="{{ 14 }}" ink="rgba(255,255,255,0.45)" hint-size="14px,14px"></dc-import></div></div></div>
+  <div style="display: flex; flex-direction: column; gap: 8px"><div style="padding-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.6px; color: rgba(255,255,255,0.55)">PRIVACY</div><div class="glass sq" style="border-radius: 26px; overflow: hidden; display: flex; flex-direction: column"><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500; border-bottom: 1px solid rgba(255,255,255,0.08)"><dc-import name="Tile3D" kind="camera" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">Camera</span><span style="color: rgba(255,255,255,0.68)">Allowed</span></div><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500; border-bottom: 1px solid rgba(255,255,255,0.08)"><dc-import name="Tile3D" kind="network" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">Local network</span><span style="color: rgba(255,255,255,0.68)">Allowed</span></div><div style="height: 60px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 500"><dc-import name="Tile3D" kind="shield" tone="glass" size="{{ 36 }}" hint-size="36px,36px"></dc-import><span style="flex: 1">Data collected</span><span style="color: rgba(255,255,255,0.68)">None</span></div></div></div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 36px; text-align: center; font-size: 13px; color: rgba(255,255,255,0.5)">Onlooker 0.1 · open source</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { layers: true }; }
+  renderVals() {
+    const layers = this.state.layers;
+    const on = 'rgba(255,255,255,0.92)', off = 'transparent';
+    return {
+      pick_video: () => this.setState({ layers: false }),
+      pick_layers: () => this.setState({ layers: true }),
+      videoBg: layers ? off : on, videoFg: layers ? 'rgba(255,255,255,0.8)' : '#0A0A0F',
+      layersBg: layers ? on : off, layersFg: layers ? '#0A0A0F' : 'rgba(255,255,255,0.8)',
+    };
+  }
+}
+</script>
+</body>
+</html>

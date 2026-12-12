@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Welcome</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0F}
+a{color:#FFFFFF;text-decoration:none}
+.sq{corner-shape:squircle}
+.glass{background:rgba(40,40,48,0.38);-webkit-backdrop-filter:blur(30px) saturate(160%);backdrop-filter:blur(30px) saturate(160%);border:1px solid rgba(255,255,255,0.14);box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 12px 30px rgba(0,0,0,0.28)}
+
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #0A0A0F; color: #FFFFFF; font-family: Outfit, system-ui, sans-serif">
+<div style="position: absolute; inset: -60px; filter: blur(34px) brightness(0.42); transform: scale(1.1)"><dc-import name="Scene" hint-size="390px,844px"></dc-import></div>
+<div style="position: absolute; top: 120px; left: 0; right: 0; height: 300px">
+  <div style="position: absolute; left: 50%; top: 66px; margin-left: -80px"><dc-import name="Tile3D" kind="headset" tone="brand" size="{{ 160 }}" hint-size="160px,160px"></dc-import></div>
+  <div style="position: absolute; left: 40px; top: 186px; transform: rotate(-12deg)"><dc-import name="Tile3D" kind="camera" tone="glass" size="{{ 76 }}" hint-size="76px,76px"></dc-import></div>
+  <div style="position: absolute; right: 46px; top: 22px; transform: rotate(10deg)"><dc-import name="Tile3D" kind="network" tone="glass" size="{{ 64 }}" hint-size="64px,64px"></dc-import></div>
+  <div style="position: absolute; right: 64px; top: 226px; transform: rotate(-6deg)"><dc-import name="Tile3D" kind="video" tone="glass" size="{{ 44 }}" hint-size="44px,44px"></dc-import></div>
+</div>
+<div style="position: absolute; top: 470px; left: 28px; right: 28px; display: flex; flex-direction: column; gap: 12px; text-align: center">
+  <h1 style="margin: 0; font-size: 38px; font-weight: 700; letter-spacing: -1px; line-height: 42px">Film what the headset shows</h1>
+  <p style="margin: 0; font-size: 17px; line-height: 24px; color: rgba(255,255,255,0.68)">Point your phone at someone wearing a headset. What they see shows up in your video.</p>
+</div>
+<div style="position: absolute; top: 624px; left: 0; right: 0; display: flex; justify-content: center; gap: 8px"><span class="glass" style="height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums">Free</span><span class="glass" style="height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums">Open source</span><span class="glass" style="height: 30px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums">No account</span></div>
+<div style="position: absolute; left: 20px; right: 20px; bottom: 40px; display: flex; flex-direction: column; align-items: center; gap: 18px">
+  <div style="display: flex; gap: 6px" aria-label="Step 1 of 3"><span style="width: 20px; height: 6px; border-radius: 3px; background: #FFFFFF"></span><span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span><span style="width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35)"></span></div>
+  <a href="V3Permissions.dc.html" class="sq" style="width: 100%; height: 58px; border-radius: 24px; background: #FFFFFF; color: #0A0A0F; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600">Start</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
