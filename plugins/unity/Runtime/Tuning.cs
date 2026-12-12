@@ -29,5 +29,8 @@ namespace Onlooker
 
         // How often the session's state is logged.
         public const double ReportInterval = 1.0;
+
+        // The bench's time on each stage of the phone's view (spike 5's 10 s).
+        public const float BenchPhase = 10f;
     }
 }

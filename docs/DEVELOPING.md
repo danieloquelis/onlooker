@@ -207,6 +207,20 @@ adb -s <headset serial> shell am start -n dev.onlooker.testapp/com.unity3d.playe
 adb -s <headset serial> logcat -s Unity | grep Onlooker:
 ```
 
+The package's bench (what it costs the app, DESIGN.md, "The extra view"):
+two runs of a little over two minutes, the plain scene and spike 5's heavy
+one, then the table. Override the wear sensor first and restore it after.
+
+```sh
+T=plugins/unity/TestApp~
+$T/run_bench.sh <headset serial> <this computer's address> <out>/plain 0
+$T/run_bench.sh <headset serial> <this computer's address> <out>/heavy 1000
+python3 $T/bench.py <out>/plain/logcat.txt <out>/heavy/logcat.txt
+```
+
+The test app's setup needs `TestAppLoad.cs` copied into `Assets/` beside
+it.
+
 ## Phone
 
 ```sh

@@ -6,7 +6,8 @@
 //   Unity -batchmode -projectPath <project> -executeMethod TestAppSetup.Build
 //
 // The scene is an OVRCameraRig with passthrough, as Meta's mixed reality
-// samples have, a light, and a few objects to film. The package must find
+// samples have, a light, and a few objects to film. TestAppLoad.cs, copied
+// into Assets/ beside this, is the bench's load. The package must find
 // all it needs without anything here knowing it exists.
 
 using System.IO;
@@ -92,6 +93,11 @@ public static class TestAppSetup
         ball.transform.position = new Vector3(0f, 1.6f, 1.2f);
         ball.transform.localScale = Vector3.one * 0.25f;
         ball.GetComponent<Renderer>().sharedMaterial = Material(lit, Color.white, $"{tag}Ball");
+
+        // The bench's load, off unless asked for (TestAppLoad.cs). Lit, as
+        // spike 5's was: the bench is about cost.
+        var load = new GameObject("Bench Load").AddComponent<TestAppLoad>();
+        load.lit = Material(Shader.Find(urp ? "Universal Render Pipeline/Lit" : "Standard"), new Color(0.8f, 0.8f, 0.8f), $"{tag}Load");
 
         EditorSceneManager.SaveScene(scene, ScenePath);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

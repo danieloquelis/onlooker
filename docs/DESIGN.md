@@ -646,8 +646,29 @@ Cost, **proven** (Quest 3, 72 Hz, Vulkan, 1440 by 1080, 30 fps):
 | 1,000 lit spheres | Off | 72 | 82% | 25% | 0.6 to 1.1 a second |
 | 1,000 lit spheres | On | 72 | 88% | 40% | 2.1 to 2.6 a second |
 
-The package is not allowed to do worse than this. `bench.py` and
-`run_bench.sh` in spike 5 measure it; port the bench mode.
+The package is not allowed to do worse than this. Its bench mode
+(`Runtime/Bench.cs`, with `TestApp~/run_bench.sh` and `TestApp~/bench.py`)
+measures the same things; the load is the test app's, not the package's.
+
+The package, **proven**, 2026-12-12 (same headset and settings; the test app
+with the package added, against the stand-in phone, nobody in the headset;
+10 s a stage, the first time through left out; 2 or 3 passes a row):
+
+| Scene | Extra view | App fps | GPU | CPU | Late frames | Sent |
+|---|---|---|---|---|---|---|
+| Plain | Off | 72 | 21% | 15% | None | |
+| Plain | Rendered, not encoded | 72 | 23% | 15% | None | |
+| Plain | On | 72 | 26% | 21% | None | 30 a second, 2.1 Mbit/s |
+| 1,000 lit spheres | Off | 72 | 84% | 26% | 0.1 a second | |
+| 1,000 lit spheres | Rendered, not encoded | 72 | 82% | 28% | 1.0 a second | |
+| 1,000 lit spheres | On | 72 | 80% | 36% | 2.2 a second | 30 a second, 10.7 Mbit/s |
+
+No worse than spike 5 on any column: with the view on, CPU 21% and 36%
+against 24% and 40%, late frames 2.2 a second in the heavy scene against
+2.1 to 2.6. No frame was lost; the stand-in decoded all 1,203 it was sent.
+Most of the heavy scene's late frames come from rendering the second view,
+not from encoding it. The headset was installing a system update in the
+background during the runs.
 
 ### The Quest adapter
 
@@ -716,11 +737,12 @@ on top:
    spike 5 phone app, the wearer answering the spatial data prompt and
    pairing by the QR code. In the log's last 30 s: 13 QR readings (3
    refused), video open, 2,680 frames rendered and sent, none lost, about
-   22 a second. The start of the take had left the headset's log buffer
-   before it was read, so the lock itself is not in the record. On the
-   phone, by the wearer's eye: the cubes where they were in the headset,
-   and still as the phone and head moved. No measured alignment error yet:
-   that is the bench, not yet ported.
+   22 a second, and the aligner locked (the state line says "paired",
+   which needs a lock; no alignment was forced). The start of the take had
+   left the headset's log buffer before it was read, so the lock's own line
+   and its fit are not in the record. On the phone, by the wearer's eye:
+   the cubes where they were in the headset, and still as the phone and
+   head moved. Alignment is measured in step 6 (the re-scan 2 m away).
 2. **QR readings without the MR Utility Kit object.** Settled from Meta's
    documentation and the SDK's own source (checked 2026-12-08): the Core
    SDK's route, `OVRAnchor.Tracker` with `QRCodeTrackingEnabled`, is

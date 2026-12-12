@@ -21,9 +21,20 @@ using UnityEngine.Rendering.Universal;
 
 namespace Onlooker
 {
+    // How much of the work the view does. Always Encode, except in the bench,
+    // which measures the cost of each stage against none at all.
+    internal enum ViewStage { Off, Render, Encode }
+
     internal sealed unsafe class ExtraView : IDisposable
     {
         public readonly int Width, Height;
+
+        public ViewStage Stage = ViewStage.Encode;
+
+        // Bench only: render at the set rate from this pose (the wearer's
+        // head), whether or not the phone's poses keep coming, so every stage
+        // draws the same content at the same rate.
+        public Func<Pose> BenchPose;
 
         readonly Camera cam;
         readonly RenderTexture target, packed;
@@ -43,7 +54,7 @@ namespace Onlooker
         // Counted for the report. Rendered and lost on the main thread; the
         // rest on the worker.
         public long Rendered, Lost;
-        long submitted, refused, sent, leftOut;
+        long submitted, refused, sent, sentBytes, leftOut;
         volatile string encoderName = "";
         volatile string encoderError = "";
 
@@ -52,6 +63,7 @@ namespace Onlooker
         public long Submitted => Interlocked.Read(ref submitted);
         public long Refused => Interlocked.Read(ref refused);
         public long Sent => Interlocked.Read(ref sent);
+        public long SentBytes => Interlocked.Read(ref sentBytes);
         public long LeftOut => Interlocked.Read(ref leftOut);
 
         // `intr` is the phone's lens: fx, fy, cx, cy, width, height in pixels.
@@ -139,16 +151,30 @@ namespace Onlooker
             while (running)
             {
                 yield return null;
-                if (!sending() || pending >= Tuning.MaxReadbacks || Time.unscaledTime < nextRender) continue;
-                if (!keyPose(lastPoseTime, out double time, out var position, out var rotation)) continue;
+                if (Stage == ViewStage.Off || Time.unscaledTime < nextRender) continue;
+                bool encode = Stage == ViewStage.Encode;
+                if (encode && (!sending() || pending >= Tuning.MaxReadbacks)) continue;
+                bool bench = BenchPose != null;
+                if (!keyPose(lastPoseTime, out double time, out var position, out var rotation))
+                {
+                    if (!bench || lastPoseTime <= 0) continue;
+                    time = lastPoseTime + 1.0 / Tuning.Fps;
+                }
                 lastPoseTime = time;
                 nextRender = Mathf.Max(nextRender + 1f / Tuning.Fps, Time.unscaledTime);
+                if (bench)
+                {
+                    var head = BenchPose();
+                    position = head.position;
+                    rotation = head.rotation;
+                }
 
                 cam.transform.SetPositionAndRotation(position, rotation);
                 cam.enabled = true;
                 yield return endOfFrame;
                 cam.enabled = false;
                 Rendered++;
+                if (!encode) continue;
 
                 if (!free.TryDequeue(out int buffer))
                 {
@@ -238,7 +264,11 @@ namespace Onlooker
                     UIntPtr size;
                     while (Native.onlooker_encoder_next_packet(encoder, 0, &packet, &size) == Status.Ok)
                     {
-                        if (Native.onlooker_headset_link_send_video(link, packet, size) == Status.Ok) Interlocked.Increment(ref sent);
+                        if (Native.onlooker_headset_link_send_video(link, packet, size) == Status.Ok)
+                        {
+                            Interlocked.Increment(ref sent);
+                            Interlocked.Add(ref sentBytes, (long)size);
+                        }
                         else Interlocked.Increment(ref leftOut);
                     }
                 }

@@ -74,6 +74,7 @@ namespace Onlooker
         float headTurn, headTravel;
         double nextReport;
         int readings, refusedReadings;
+        Bench bench;
 
         void Start()
         {
@@ -85,6 +86,11 @@ namespace Onlooker
                 Pair($"{PairPrefix}?h={debugHost}&p=47800&s=50");
                 float* offset = stackalloc float[3] { 0f, 0f, 0f };
                 Native.onlooker_aligner_force(aligner, 0f, 1f, offset, Now);
+                if (StartOption("onlooker_bench") != null)
+                {
+                    Log.Info($"bench: {Tuning.BenchPhase:F0} s for each stage of the phone's view");
+                    bench = new Bench();
+                }
                 return;
             }
             // The Spatial Data permission is the wearer's to give (DESIGN.md,
@@ -233,6 +239,7 @@ namespace Onlooker
             Native.onlooker_aligner_update(aligner, now);
             TakeEvents();
             if (view == null && intr != null && roomReady) StartView();
+            bench?.Update(view);
             if (now >= nextReport)
             {
                 nextReport = now + Tuning.ReportInterval;
