@@ -271,10 +271,15 @@ Spectator Mode is not good enough), Android phone app, desktop receiver.
   spot; a still phone holds to millimetres; a carried one drifts.
 - **Headset performance.** Measured: the app holds 72 fps with the extra view
   encoded at 30 fps; in a scene near its budget, late frames go from about 1
-  to about 2.5 a second. Not measured at 90 or 120 Hz.
-- **Alpha across render pipelines.** Post-processing can discard alpha.
-- **Passthrough-specific shaders.** Materials that punch holes for passthrough
-  need checking in the extra view.
+  to about 2.5 a second. At 90 Hz the plain scene holds; at 120 Hz it loses
+  about 4 frames a second, from the readback (DESIGN.md, "The extra view").
+- **Alpha across render pipelines.** Post-processing can discard alpha. The
+  package keeps post-processing and HDR off on its camera; a URP app with
+  both on, and a renderer feature, gave a correct picture. An app effect that
+  writes alpha 1 would not; untested.
+- **Passthrough-specific shaders.** The two kinds of hole Meta documents work
+  in the extra view. Depth API occlusion does not fit the phone's view;
+  untested.
 - **Meta API churn.** QR reading is Meta-specific; kept behind the adapter.
 
 ## Research note: zero-install path

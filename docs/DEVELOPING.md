@@ -177,12 +177,22 @@ Then add the package by path and the test app's setup, and build:
 ```sh
 cd build/unity-test
 # in Packages/manifest.json: "dev.onlooker.unity": "file:../../../plugins/unity"
-mkdir -p Assets/Editor && cp ../../plugins/unity/TestApp~/TestAppSetup.cs Assets/Editor/
+T=../../plugins/unity/TestApp~
+mkdir -p Assets/Editor && cp $T/TestAppSetup.cs Assets/Editor/
+cp $T/TestAppLoad.cs $T/TestAppHole.shader $T/TestAppTint.shader Assets/
 plugins/unity/build_native.sh            # from the repository root, once
 "$UNITY" -batchmode -nographics -projectPath "$PWD" \
-    -executeMethod TestAppSetup.Build -logFile Logs/build.log
-grep -E "TESTAPP_BUILD|error CS|Onlooker:" Logs/build.log
+    -executeMethod TestAppSetup.BuildBuiltin -logFile Logs/build.log
+grep -E "TESTAPP|error CS|Onlooker:" Logs/build.log
 ```
+
+`TestAppSetup.BuildBuiltin` builds the app on Unity's built-in pipeline, as
+Meta's template has it. `TestAppSetup.BuildUrp` gives it a URP pipeline
+asset of its own with the settings that could upset the package (HDR on,
+post-processing on the wearer's camera, a full-screen renderer feature) and
+builds that. `TestAppSetup.Build` keeps whatever the project has. Either
+way the scene has two holes that show passthrough, one of each kind Meta
+documents.
 
 A build that has a material on URP's Lit shader takes about 25 minutes:
 with the template's settings Unity enumerates some 36 billion variants of
@@ -190,7 +200,8 @@ it, on every build, not only the first. The test app's objects use URP's
 Unlit shader for that reason. Meta's template assigns no render pipeline
 asset, so the app renders with Unity's built-in pipeline even though URP is
 installed; the test app's setup picks an unlit shader of whichever pipeline
-is in use and logs it (`TESTAPP_PIPELINE`).
+is in use and logs it (`TESTAPP_PIPELINE`). The URP build's bench load is
+on Simple Lit for the same reason.
 
 A Unity build for Android stops the Mac's adb server. When it starts again
 the headset asks the wearer to allow this computer once more, unless "Always
@@ -207,19 +218,36 @@ adb -s <headset serial> shell am start -n dev.onlooker.testapp/com.unity3d.playe
 adb -s <headset serial> logcat -s Unity | grep Onlooker:
 ```
 
+To look at the picture the package sent, save the stream and take a frame
+out of it (needs ffmpeg):
+
+```sh
+core/build/onlooker_fake_phone --seconds 40 --save <out>/stream.olv &
+# start the test app as above, wait for the stand-in to finish
+plugins/unity/TestApp~/frame.sh <out>/stream.olv <out>/frame 400
+```
+
+In a stand-in run the phone's view is 2 m from the floor under the head, at
+1 m height, looking back at it; the test app's ring of cubes is round the
+same point.
+
 The package's bench (what it costs the app, DESIGN.md, "The extra view"):
 two runs of a little over two minutes, the plain scene and spike 5's heavy
 one, then the table. Override the wear sensor first and restore it after.
+Keep the Mac awake: one that goes to sleep stalls the stand-in and adb
+together, and the run reads as the app stopping.
 
 ```sh
 T=plugins/unity/TestApp~
-$T/run_bench.sh <headset serial> <this computer's address> <out>/plain 0
-$T/run_bench.sh <headset serial> <this computer's address> <out>/heavy 1000
+caffeinate -i $T/run_bench.sh <headset serial> <this computer's address> <out>/plain 0
+caffeinate -i $T/run_bench.sh <headset serial> <this computer's address> <out>/heavy 1000
 python3 $T/bench.py <out>/plain/logcat.txt <out>/heavy/logcat.txt
 ```
 
-The test app's setup needs `TestAppLoad.cs` copied into `Assets/` beside
-it.
+A fifth argument sets the display's refresh rate (72 if left out; `90`,
+`120`), a sixth the run's length in seconds (130). Each stage is 10 s and
+there are four (off, rendered, read back, encoded), so 170 s gives three
+counted passes of each.
 
 ## Phone
 

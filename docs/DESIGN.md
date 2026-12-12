@@ -606,7 +606,13 @@ As in "How one frame travels". The details that matter, all **proven**:
 - The extra camera is a normal camera, disabled, and enabled for one frame at
   a time. Not stereo (`stereoTargetEye` none, `allowXRRendering` off).
 - Clear colour `(0, 0, 0, 0)`. Post-processing off: with it on, URP throws
-  the alpha away by default.
+  the alpha away by default. HDR off on this camera: the target is 8 bits a
+  channel, and with HDR on URP draws into its own buffer first, which at its
+  default precision has no alpha channel. **Proven** in a URP app with HDR on
+  (2026-12-12, "Not proven" item 6).
+- The app's URP renderer features run on this camera too: a full-screen pass
+  of the app's own comes out in the picture. That is what the wearer sees, so
+  it is right, as long as the effect keeps alpha. **Proven**, same run.
 - Target `ARGB32`, 24-bit depth, 4x MSAA.
 - The result is premultiplied alpha. URP's stock opaque, transparent,
   particle and UI shaders all give correct alpha with no changes (spike 1).
@@ -670,6 +676,40 @@ Most of the heavy scene's late frames come from rendering the second view,
 not from encoding it. The headset was installing a system update in the
 background during the runs.
 
+At 90 and 120 Hz, **proven**, 2026-12-12 (same settings and test app, its
+display rate set by its own start option; plain scene 3 to 6 passes a row,
+heavy 3; the plain scene at 72 Hz, same build, gave the table above to
+within 2 points):
+
+| Scene | Rate | Extra view | App fps | GPU | CPU | Late frames |
+|---|---|---|---|---|---|---|
+| Plain | 90 Hz | Off | 90 | 26% | 15% | 0.1 a second |
+| Plain | 90 Hz | On | 90 | 30% | 22% | 0.7 a second |
+| Plain | 120 Hz | Off | 120 | 34% | 20% | 0.6 a second |
+| Plain | 120 Hz | On | 120 | 38% | 25% | 4.4 a second |
+| 1,000 lit spheres | 90 Hz | Off | 90 | 82% | 28% | 0.8 a second |
+| 1,000 lit spheres | 90 Hz | On | 90 | 84% | 39% | 7.8 a second |
+| 1,000 lit spheres | 120 Hz | Off | 116 | 96% | 35% | 8.4 a second |
+| 1,000 lit spheres | 120 Hz | On | 91 | 90% | 36% | 31.5 a second |
+
+The pass marks, written before the runs: in the plain scene the app holds
+the rate in every stage, has at most 1 late frame a second with the view on,
+and the view adds no more than 3 points of GPU or CPU above what it adds at
+72 Hz (5 and 6). 90 Hz passes. 120 Hz fails on late frames: 4.2 and 4.6 a
+second in two runs, about one frame in 27. GPU (+4) and CPU (+5) are within
+the mark. The heavy scene is spike 5's 72 Hz load and does not hold 120 Hz
+even with the view off; it was reported, not judged.
+
+Where the late frames come from, **measured** with a bench stage that renders,
+packs and reads back but gives nothing to the encoder (plain scene, 120 Hz,
+two runs): late frames 0.1 and 0.3 a second rendered only, 5.1 and 5.1 read
+back, 4.9 and 5.2 encoded. So it is the pack draw and the readback, not the
+encoder: they add about 0.7 ms to the 95th percentile frame (9.1 to 9.8 ms),
+and at 120 Hz the budget is 8.3 ms. Not yet tried: doing the pack and the
+readback inside the extra camera's own rendering instead of as a separate
+submission at the end of the frame. Until then, 120 Hz apps pay about 4
+late frames a second.
+
 ### The Quest adapter
 
 Everything Meta-specific, behind one interface, so another headset can be
@@ -702,7 +742,8 @@ For the Quest 3:
   points up (dot product with up 0.97 and 1.00, the middle value of each log)
   and its face points at the head (1.00 and 0.98).
 - The profile: `onlooker_tracker_profile_quest3`.
-- The room anchor: an `OVRSpatialAnchor` created at pairing, on the floor
+- The room anchor: an `OVRSpatialAnchor` created at pairing, once the head
+  is tracked (`OVRPlugin.GetNodePositionTracked(Head)`), on the floor
   under the head.
 - Permissions: `com.oculus.permission.USE_ANCHOR_API` and
   `com.oculus.permission.USE_SCENE` (Spatial Data, required for QR readings).
@@ -793,13 +834,39 @@ on top:
    merged by Gradle. The test app's APK has all three. Whether the QR
    readings work with Scene support at Supported rather than Required is
    for the headset to show.
-6. **The app's render pipeline settings.** HDR on, post-processing on the main
-   camera, a custom renderer feature, the built-in pipeline. First release:
-   URP only; detect the rest and say so in the settings page.
-7. **Passthrough materials.** Shaders that punch holes for passthrough have
-   not been looked at in the extra view.
-8. **90 and 120 Hz, and a worn headset.** All cost figures are at 72 Hz with
-   the headset on a desk, except the one real take.
+6. **The app's render pipeline settings.** **Done** on the headset
+   (2026-12-12), against the stand-in phone. The test app made a URP app
+   (`TestAppSetup.BuildUrp`): its own pipeline asset with HDR on at the
+   default precision (no alpha channel), 4x MSAA, post-processing on the
+   wearer's camera with bloom and tone mapping, and a full-screen renderer
+   feature that tints the picture and keeps alpha. 848 frames sent, all
+   decoded, none lost. In the picture, alpha 0 round the objects and 255 on
+   them, and no bloom. The centre cube came out (254, 37, 39): untinted it
+   is (255, 51, 51), tinted by the app's feature (255, 36, 40). So the
+   app's renderer features run on the phone's view; post-processing does
+   not. The package turns HDR off on its camera; that was in before the run,
+   so a run with it on was not made. The built-in pipeline also works
+   (item 1, and again with this test app); the package logs which pipeline
+   it found. Not tried: an effect that writes alpha 1. In a mixed reality
+   app it would hide passthrough from the wearer too, so it would be the
+   app's bug; in a VR app it would make the whole picture opaque on the
+   phone, where the camera image should show round the content.
+7. **Passthrough materials.** **Done**, same runs, in both pipelines. Two
+   holes, one of each kind Meta documents: the "Passthrough Window
+   Tutorial" shader (writes zero, drawn with the opaque objects) and the
+   Passthrough Window building block's own material
+   (`Oculus/SelectivePassthrough`, queue 5000, multiplies what is there by
+   its alpha). Each covers the top half of a cube. Pass mark: 40 to 60% of
+   the cube's height left in the picture. Both left 44 of 87 pixels (51%),
+   in the URP app and the built-in one. Where a hole is drawn the picture
+   has alpha 0, so the phone shows its camera image there: the room, as the
+   wearer sees passthrough there. Not tried: occlusion by the environment's
+   depth (Meta's Depth API shaders), which reads the headset's depth sensor
+   and so hides content as seen from the headset, not from the phone.
+8. **90 and 120 Hz, and a worn headset.** **Measured** (2026-12-12, "The
+   extra view"): 90 Hz passes, 120 Hz costs about 4 late frames a second,
+   from the readback. Still on a desk: the only worn figures are from the
+   one real take, at 72 Hz.
 
 ### Settings
 
@@ -861,6 +928,13 @@ Each of these cost time in the spikes.
   app from starting, with no error in the app's log.
 - The first seconds after launch have hitches; the bench leaves out its
   first cycle.
+- In the first frames the head's pose is a default, not tracked. A room
+  anchor made then lands somewhere else once tracking starts: a stand-in
+  run, which pairs on the first frame, filmed from above and too far away
+  in two runs of three. The package now waits for the head to be tracked.
+- A Mac left alone goes to sleep during a bench, which stalls the stand-in
+  and adb together and reads as the app stopping. Run benches under
+  `caffeinate -i`.
 
 **iPhone**
 

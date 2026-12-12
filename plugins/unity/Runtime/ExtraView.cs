@@ -22,8 +22,9 @@ using UnityEngine.Rendering.Universal;
 namespace Onlooker
 {
     // How much of the work the view does. Always Encode, except in the bench,
-    // which measures the cost of each stage against none at all.
-    internal enum ViewStage { Off, Render, Encode }
+    // which measures the cost of each stage against none at all. Readback:
+    // rendered, packed and read back, but not given to the encoder.
+    internal enum ViewStage { Off, Render, Readback, Encode }
 
     internal sealed unsafe class ExtraView : IDisposable
     {
@@ -53,7 +54,7 @@ namespace Onlooker
 
         // Counted for the report. Rendered and lost on the main thread; the
         // rest on the worker.
-        public long Rendered, Lost;
+        public long Rendered, Lost, ReadBack;
         long submitted, refused, sent, sentBytes, leftOut;
         volatile string encoderName = "";
         volatile string encoderError = "";
@@ -165,7 +166,8 @@ namespace Onlooker
                 yield return null;
                 if (Stage == ViewStage.Off || Time.unscaledTime < nextRender) continue;
                 bool encode = Stage == ViewStage.Encode;
-                if (encode && (!sending() || pending >= Tuning.MaxReadbacks)) continue;
+                bool readback = Stage >= ViewStage.Readback;
+                if (readback && (!sending() || pending >= Tuning.MaxReadbacks)) continue;
                 bool bench = BenchPose != null;
                 if (!keyPose(lastPoseTime, out double time, out var position, out var rotation))
                 {
@@ -186,7 +188,7 @@ namespace Onlooker
                 yield return endOfFrame;
                 cam.enabled = false;
                 Rendered++;
-                if (!encode) continue;
+                if (!readback) continue;
 
                 if (!free.TryDequeue(out int buffer))
                 {
@@ -199,7 +201,12 @@ namespace Onlooker
                 AsyncGPUReadback.RequestIntoNativeArray(ref array, packed, 0, GraphicsFormat.R8_UNorm, request =>
                 {
                     pending--;
-                    if (request.hasError || !running || !inbox.TryAdd((time, buffer)))
+                    if (!encode && !request.hasError)
+                    {
+                        ReadBack++;
+                        free.Enqueue(buffer);
+                    }
+                    else if (request.hasError || !running || !inbox.TryAdd((time, buffer)))
                     {
                         free.Enqueue(buffer);
                         Lost++;

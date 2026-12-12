@@ -16,8 +16,10 @@ against a stand-in, as in spike 5; DESIGN.md, "Link"). Step 4 (the Unity
 package) passes its check: added to an app with no scene changes, it starts
 by itself, pairs with the spike 5 phone app by the QR code and sends the
 picture (one take, 2026-12-08), and its bench is no worse than spike 5's
-(2026-12-12; DESIGN.md, "The extra view"). Still open in step 4: a URP app,
-90 and 120 Hz, passthrough. Step 5 (the iPhone app): its screens and look
+(2026-12-12; DESIGN.md, "The extra view"). Its unknowns are measured
+(2026-12-12): a URP app with HDR, post-processing and a renderer feature
+gives a correct picture, passthrough holes work, 90 Hz holds; 120 Hz costs
+about 4 late frames a second, from the readback, not yet fixed. Step 5 (the iPhone app): its screens and look
 are decided (`apps/ios/DESIGN.md`); no app code yet. Nothing in `spikes/` is
 product code.
 
