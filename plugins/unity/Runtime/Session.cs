@@ -3,9 +3,9 @@
 //
 // What it does, in order:
 // 1. Watches for the phone's pairing QR (QrSource).
-// 2. On seeing it, opens the link to the phone and puts a room anchor on the
-//    floor under the head: from then on, everything given to the core is
-//    relative to that anchor.
+// 2. On seeing it, opens the link to the phone and, once the head is
+//    tracked, puts a room anchor on the floor under the head: from then on,
+//    everything given to the core is relative to that anchor.
 // 3. Every frame: feeds the phone's messages and the QR readings to the
 //    core's aligner, which finds where the phone is in the headset's space.
 // 4. Once the phone has sent its lens, renders the phone's view from its key
@@ -171,7 +171,6 @@ namespace Onlooker
             IntPtr hm;
             Native.onlooker_head_motion_create(&hm);
             motion = hm;
-            MakeRoom();
             Log.Info($"pairing with the phone at {to}, code {qrSize:F0} mm");
         }
 
@@ -193,9 +192,15 @@ namespace Onlooker
         }
 
         // The headset's own coordinates move when the wearer recentres; a
-        // spatial anchor does not. It goes on the floor under the head.
+        // spatial anchor does not. It goes on the floor under the head, and
+        // only once the head is tracked: before that the head's pose is a
+        // default, and an anchor made then lands somewhere else once tracking
+        // starts. A stand-in run pairs on the app's first frame and showed
+        // this (2026-12-12: the phone's view from above and too far away);
+        // a real pairing waits for a QR reading, so tracking is running.
         void MakeRoom()
         {
+            if (room != null || !OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head)) return;
             var head = Head();
             var at = head != null ? new Vector3(head.position.x, 0f, head.position.z) : Vector3.zero;
             var go = new GameObject("Onlooker Room") { hideFlags = HideFlags.HideInHierarchy };
@@ -204,6 +209,7 @@ namespace Onlooker
             room = go.transform;
             roomAnchor = go.AddComponent<OVRSpatialAnchor>();
             anchorStarted = Now;
+            Log.Info($"room anchor made on the floor under the head, at ({at.x:F2}, {at.z:F2})");
         }
 
         void WatchRoom(double now)
@@ -231,6 +237,7 @@ namespace Onlooker
             if (broken) return;
             double now = Now;
             qr.Update();
+            if (link != IntPtr.Zero) MakeRoom();
             WatchRoom(now);
             if (room != null) TrackHead(now);
             ReadQr(now);

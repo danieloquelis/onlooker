@@ -101,13 +101,16 @@ namespace Onlooker
 
             // A plain camera, not stereo, drawing what the wearer's camera
             // draws, over a transparent background. Post-processing off: with
-            // it on, URP drops the alpha (spike 1).
+            // it on, URP drops the alpha (spike 1). HDR off: the target is 8
+            // bits a channel, and with HDR on URP draws into its own HDR
+            // buffer first, which by default has no alpha channel.
             var go = new GameObject("Onlooker Camera") { hideFlags = HideFlags.HideInHierarchy };
             UnityEngine.Object.DontDestroyOnLoad(go);
             cam = go.AddComponent<Camera>();
             cam.stereoTargetEye = StereoTargetEyeMask.None;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            cam.allowHDR = false;
             cam.nearClipPlane = main != null ? main.nearClipPlane : 0.05f;
             cam.farClipPlane = main != null ? main.farClipPlane : 30f;
             cam.cullingMask = main != null ? main.cullingMask : ~0;
@@ -121,7 +124,16 @@ namespace Onlooker
             worker = new Thread(EncodeLoop) { IsBackground = true, Name = "Onlooker encoder" };
             worker.Start();
             Log.Info($"picture {Width}x{Height} at {Tuning.Fps} a second, {Tuning.VideoCodec} at {Tuning.Bitrate / 1000000} Mbit/s, " +
-                     $"{SystemInfo.graphicsDeviceType}");
+                     $"{SystemInfo.graphicsDeviceType}, {Pipeline()}");
+        }
+
+        // The app's render pipeline, for the log. URP is the one the first
+        // release supports (DESIGN.md, "Not proven", item 6).
+        static string Pipeline()
+        {
+            var asset = GraphicsSettings.currentRenderPipeline;
+            if (asset == null) return "built-in pipeline";
+            return asset is UniversalRenderPipelineAsset urp ? $"URP ({urp.name}, HDR {(urp.supportsHDR ? "on" : "off")})" : asset.GetType().Name;
         }
 
         // The phone's lens as a projection (DESIGN.md, "What it does each frame").
