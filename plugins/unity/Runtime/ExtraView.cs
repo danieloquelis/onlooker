@@ -1,9 +1,12 @@
 // The phone's view of the app's content: rendered from the phone's pose with
 // a transparent background, packed into one video frame, read back, encoded
-// on the headset and sent. Each frame carries the time of the phone pose it
-// was rendered from, so the phone lays it over the camera image taken at the
-// same moment. All of this is proven by spikes 1 and 5 (DESIGN.md, "What it
-// does each frame"); this is the same sequence on the core's encoder and link.
+// on the headset and sent. Each frame carries the moment its content stands
+// for (the display time of the app's frame it was drawn in) and the time of
+// the phone pose it was drawn from, so the phone lays it over the camera
+// image taken at that moment and turns it by how far the phone turned in
+// between (DESIGN.md, "How one frame travels"). Rendering, packing, readback
+// and encoding are proven by spikes 1 and 5 (DESIGN.md, "What it does each
+// frame"); this is the same sequence on the core's encoder and link.
 //
 // Threads: rendering and readback on the main thread; the encoder lives on
 // a worker thread of its own, which submits frames and sends the packets.
@@ -37,6 +40,20 @@ namespace Onlooker
         // draws the same content at the same rate.
         public Func<Pose> BenchPose;
 
+        // One picture: where to draw it from, and the times it carries.
+        public struct Shot
+        {
+            public double Time;         // phone clock: the moment the frame's content stands for
+            public double PoseTime;     // phone clock: when the phone was at the pose
+            public double Key;          // phone clock: the phone's key image it is for
+            public Vector3 Position;    // Unity's world
+            public Quaternion Rotation;
+        }
+
+        // After each picture is drawn: on the main thread, in the frame it
+        // was drawn.
+        public event Action<Shot> FrameRendered;
+
         readonly Camera cam;
         readonly RenderTexture target, packed;
         readonly Material packMaterial;
@@ -44,13 +61,13 @@ namespace Onlooker
         readonly NativeArray<byte>[] frames;
         readonly int frameSize;
         readonly ConcurrentQueue<int> free = new ConcurrentQueue<int>();
-        readonly BlockingCollection<(double time, int buffer)> inbox = new BlockingCollection<(double, int)>(Tuning.MaxReadbacks);
+        readonly BlockingCollection<(double time, double poseTime, int buffer)> inbox = new BlockingCollection<(double, double, int)>(Tuning.MaxReadbacks);
         readonly Thread worker;
         readonly IntPtr link;
         volatile bool running = true;
         int pending;
-        double lastPoseTime;
-        float nextRender;
+        double lastKey;
+        float benchRender;
 
         // Counted for the report. Rendered and lost on the main thread; the
         // rest on the worker.
@@ -153,41 +170,50 @@ namespace Onlooker
             cam.projectionMatrix = m;
         }
 
-        public delegate bool KeyPose(double after, out double time, out Vector3 position, out Quaternion rotation);
+        // Whether the app's frame now being built is one to draw the phone's
+        // view in, and from where: `afterKey` is the key image of the picture
+        // drawn last. The core decides (onlooker_aligner_picture): one
+        // picture for each of the phone's key images, in the frame whose
+        // moment is nearest to it.
+        public delegate bool NextShot(double afterKey, out Shot shot);
 
-        // Runs as a coroutine on the session's object: one frame each time a
-        // new key pose has come, at most Fps a second, and only while the
-        // phone is taking video.
-        public IEnumerator Render(KeyPose keyPose, Func<bool> sending)
+        // Runs as a coroutine on the session's object: asks in every frame
+        // of the app whether this is one to draw in, and draws only while
+        // the phone is taking video.
+        public IEnumerator Render(NextShot next, Func<bool> sending)
         {
             var endOfFrame = new WaitForEndOfFrame();
             while (running)
             {
                 yield return null;
-                if (Stage == ViewStage.Off || Time.unscaledTime < nextRender) continue;
+                if (Stage == ViewStage.Off) continue;
                 bool encode = Stage == ViewStage.Encode;
                 bool readback = Stage >= ViewStage.Readback;
                 if (readback && (!sending() || pending >= Tuning.MaxReadbacks)) continue;
                 bool bench = BenchPose != null;
-                if (!keyPose(lastPoseTime, out double time, out var position, out var rotation))
+                if (!next(lastKey, out var shot))
                 {
-                    if (!bench || lastPoseTime <= 0) continue;
-                    time = lastPoseTime + 1.0 / Tuning.Fps;
+                    // The bench goes on at the set rate if the phone's poses
+                    // have stopped.
+                    if (!bench || lastKey <= 0 || Time.unscaledTime < benchRender) continue;
+                    shot.Key = shot.Time = shot.PoseTime = lastKey + 1.0 / Tuning.Fps;
                 }
-                lastPoseTime = time;
-                nextRender = Mathf.Max(nextRender + 1f / Tuning.Fps, Time.unscaledTime);
+                lastKey = shot.Key;
+                benchRender = Time.unscaledTime + 1.5f / Tuning.Fps;
                 if (bench)
                 {
                     var head = BenchPose();
-                    position = head.position;
-                    rotation = head.rotation;
+                    shot.Position = head.position;
+                    shot.Rotation = head.rotation;
                 }
+                double time = shot.Time, poseTime = shot.PoseTime;
 
-                cam.transform.SetPositionAndRotation(position, rotation);
+                cam.transform.SetPositionAndRotation(shot.Position, shot.Rotation);
                 cam.enabled = true;
                 yield return endOfFrame;
                 cam.enabled = false;
                 Rendered++;
+                FrameRendered?.Invoke(shot);
                 if (!readback) continue;
 
                 if (!free.TryDequeue(out int buffer))
@@ -206,7 +232,7 @@ namespace Onlooker
                         ReadBack++;
                         free.Enqueue(buffer);
                     }
-                    else if (request.hasError || !running || !inbox.TryAdd((time, buffer)))
+                    else if (request.hasError || !running || !inbox.TryAdd((time, poseTime, buffer)))
                     {
                         free.Enqueue(buffer);
                         Lost++;
@@ -265,7 +291,7 @@ namespace Onlooker
                         if (encoder != IntPtr.Zero)
                         {
                             var data = (byte*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(frames[frame.buffer]);
-                            var status = Native.onlooker_encoder_submit(encoder, data, (UIntPtr)frameSize, frame.time);
+                            var status = Native.onlooker_encoder_submit(encoder, data, (UIntPtr)frameSize, frame.time, frame.poseTime);
                             if (status == Status.Ok) Interlocked.Increment(ref submitted);
                             else if (status == Status.NoResult) Interlocked.Increment(ref refused);
                             else

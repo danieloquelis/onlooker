@@ -1,15 +1,19 @@
 // onlooker_fake_phone: stands in for the phone, to test a headset alone.
 // Replaces spike 5's fake_phone.py, on the core's link.
 //
-//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--control port] [--video port]
+//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--control port]
+//                       [--video port]
 //
 // Listens on the protocol's ports, answers the headset's hellos and pings,
 // and sends a fixed camera pose 30 times a second, every one a key pose,
 // with a fixed epoch (PROTOCOL.md: the stand-ins speak a cut-down version).
-// Receives the video and, on a Mac, decodes it. Once a second it prints the
-// frames that came, their size and their age: from the pose a frame was
-// rendered from to the frame being here, so rendering, readback, encoding
-// and the network together. At the end, a summary.
+// With `--camera-delay`, each pose carries a time that long ago, as a real
+// phone's do: its camera hands a frame over some 41 ms after taking it
+// (step 6's first take). Receives the video and, on a Mac, decodes it. Once
+// a second it prints the frames that came, their size and how long after
+// the moment they stand for they got here. At the end, a summary: how near
+// each picture's moment is to a key image, which is what the headset is
+// asked to get right, and whether its pose is one sent from here.
 //
 // A headset app connects here when started with this computer's address
 // (DEVELOPING.md, "Testing without the other device").
@@ -55,7 +59,7 @@ double median(std::vector<double> v) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    double seconds = 30;
+    double seconds = 30, camera_delay = 0;
     const char* save = nullptr;
     int control_port = 0, video_port = 0;
     for (int i = 1; i < argc; i++) {
@@ -63,10 +67,14 @@ int main(int argc, char** argv) {
         bool more = i + 1 < argc;
         if (a == "--seconds" && more) seconds = std::atof(argv[++i]);
         else if (a == "--save" && more) save = argv[++i];
+        else if (a == "--camera-delay" && more) camera_delay = std::atof(argv[++i]) / 1000;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
         else {
-            std::fprintf(stderr, "usage: %s [--seconds n] [--save stream.olv] [--control port] [--video port]\n", argv[0]);
+            std::fprintf(stderr,
+                         "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--control port] "
+                         "[--video port]\n",
+                         argv[0]);
             return 2;
         }
     }
@@ -97,12 +105,17 @@ int main(int argc, char** argv) {
     std::printf("waiting for the headset (%.0f s)%s\n", seconds, decoding ? ", decoding" : "");
     std::fflush(stdout);
 
-    // Pose times sent, as the wire carries them (five decimals), to check
-    // that each frame's timestamp is one of them.
+    // Pose times sent, as the wire carries them (five decimals): every one
+    // is a key image's time here. A picture often arrives before the pose of
+    // its key image has gone out, so the pictures are judged at the end.
     std::set<long long> sent_times;
-    double next_pose = 0, tick = clock_now(), end = clock_now() + seconds;
+    struct Picture {
+        double timestamp, pose_time;
+    };
+    std::vector<Picture> pictures;
+    double next_pose = clock_now(), tick = clock_now(), end = clock_now() + seconds;
     int frames = 0, keys = 0;
-    uint64_t bytes = 0, total_frames = 0, matched = 0, unmatched = 0, decoded_matched = 0;
+    uint64_t bytes = 0, total_frames = 0, decoded = 0;
     std::vector<double> ages, all_ages;
     while (!stop && clock_now() < end) {
         double now = clock_now();
@@ -113,8 +126,11 @@ int main(int argc, char** argv) {
             if (e.kind == ONLOOKER_LINK_VIDEO_CLOSED) std::printf("video closed\n");
         }
         if (now >= next_pose) {
-            next_pose = std::max(next_pose + kPoseInterval, now - 0.1);
-            double pt = std::round(now * 1e5) / 1e5;
+            // A camera keeps exact time: the pose carries the moment it was
+            // due, not the moment this loop got round to it.
+            if (next_pose < now - 0.1) next_pose = now;
+            double pt = std::round((next_pose - camera_delay) * 1e5) / 1e5;
+            next_pose += kPoseInterval;
             if (onlooker_phone_link_send_pose(link, pt, kPosition, kRotation, 2, kEpoch, 1) == ONLOOKER_OK)
                 sent_times.insert(std::llround(pt * 1e5));
         }
@@ -136,15 +152,12 @@ int main(int argc, char** argv) {
                 double age = clock_now() - h.timestamp;
                 ages.push_back(age);
                 all_ages.push_back(age);
-                // Microseconds through the encoder; five decimals on the wire.
-                bool known = sent_times.count(std::llround(h.timestamp * 1e5)) &&
-                             std::fabs(h.timestamp * 1e5 - std::round(h.timestamp * 1e5)) < 0.1;
-                (known ? matched : unmatched)++;
+                pictures.push_back({h.timestamp, h.pose_time});
             }
             if (decoding && onlooker_decoder_decode(decoder, &h, payload) == ONLOOKER_OK) {
                 onlooker_video_frame f;
                 while (onlooker_decoder_next_frame(decoder, &f) == ONLOOKER_OK) {
-                    if (sent_times.count(std::llround(f.timestamp * 1e5))) decoded_matched++;
+                    decoded++;
                     onlooker_video_frame_release(&f);
                 }
             }
@@ -152,7 +165,8 @@ int main(int argc, char** argv) {
 
         if (now - tick >= 1.0) {
             if (frames) {
-                std::printf("%5.1f frames/s  %5.2f Mbit/s  %5.1f kB each  %d key  age %4.0f ms median, %4.0f ms worst\n",
+                std::printf("%5.1f frames/s  %5.2f Mbit/s  %5.1f kB each  %d key  here %4.0f ms after its moment "
+                            "(median), %4.0f ms at worst\n",
                             frames / (now - tick), bytes * 8 / (now - tick) / 1e6, bytes / 1024.0 / frames, keys,
                             median(ages) * 1000, *std::max_element(ages.begin(), ages.end()) * 1000);
             }
@@ -175,17 +189,64 @@ int main(int argc, char** argv) {
                 (unsigned long long)s.video_connections, (unsigned long long)s.video_packets,
                 (unsigned long long)total_frames, (unsigned long long)s.bad_packets,
                 (unsigned long long)s.video_dropped);
-    std::printf("  timestamps: %llu frames carry the time of a pose sent here, %llu do not\n",
-                (unsigned long long)matched, (unsigned long long)unmatched);
+    // Each picture against the key images: how far its moment is from the
+    // nearest, whether two pictures took the same one, which key images
+    // between the first and the last picture got none, and whether its pose
+    // is one sent from here (microseconds through the encoder, a tenth of a
+    // millisecond in the header, five decimals on the wire).
+    std::vector<double> off_key, pose_ages;
+    std::set<long long> used;
+    uint64_t twice = 0, own_pose = 0, same_time = 0;
+    for (const Picture& p : pictures) {
+        auto after = sent_times.lower_bound(std::llround(p.timestamp * 1e5));
+        long long nearest = -1;
+        double best = 1e9;
+        for (auto it : {after, after == sent_times.begin() ? after : std::prev(after)}) {
+            if (it == sent_times.end()) continue;
+            double d = std::fabs(*it / 1e5 - p.timestamp);
+            if (d < best) {
+                best = d;
+                nearest = *it;
+            }
+        }
+        if (nearest < 0) continue;
+        off_key.push_back(best);
+        if (!used.insert(nearest).second) twice++;
+        if (p.pose_time == p.timestamp) {
+            same_time++;
+        } else {
+            pose_ages.push_back(p.timestamp - p.pose_time);
+            auto near_pose = sent_times.lower_bound(std::llround((p.pose_time - 0.0001) * 1e5));
+            if (near_pose != sent_times.end() && std::fabs(*near_pose / 1e5 - p.pose_time) <= 0.0001) own_pose++;
+        }
+    }
+    if (!off_key.empty()) {
+        uint64_t without = 0;
+        for (auto it = sent_times.lower_bound(*used.begin()); it != sent_times.end() && *it <= *used.rbegin(); ++it)
+            without += !used.count(*it);
+        std::printf("  pictures: %zu; each %.1f ms from its key image (median; %.1f ms at most); %llu key images "
+                    "got two, %llu between the first and the last got none\n",
+                    off_key.size(), median(off_key) * 1000, *std::max_element(off_key.begin(), off_key.end()) * 1000,
+                    (unsigned long long)twice, (unsigned long long)without);
+        if (pose_ages.empty())
+            std::printf("  poses: no picture says which pose it was drawn from (an older headset)\n");
+        else
+            std::printf("  poses: %llu pictures drawn from a pose sent here, %zu not, %llu do not say; the pose %.0f ms "
+                        "before the picture's moment (median; %.0f ms at most)\n",
+                        (unsigned long long)own_pose, pose_ages.size() - static_cast<size_t>(own_pose),
+                        (unsigned long long)same_time,
+                        median(pose_ages) * 1000, *std::max_element(pose_ages.begin(), pose_ages.end()) * 1000);
+    }
     if (!all_ages.empty())
-        std::printf("  age on arrival: %.0f ms median, %.0f ms worst\n", median(all_ages) * 1000,
-                    *std::max_element(all_ages.begin(), all_ages.end()) * 1000);
+        std::printf("  here after its moment: %.0f ms median, %.0f ms worst; the camera's image for it comes %.0f ms "
+                    "after the moment\n",
+                    median(all_ages) * 1000, *std::max_element(all_ages.begin(), all_ages.end()) * 1000,
+                    camera_delay * 1000);
     if (decoding) {
         onlooker_decoder_stats d{};
         onlooker_decoder_get_stats(decoder, &d);
-        std::printf("  decoded: %llu, failed %llu, sessions %llu; %llu with a pose's time\n",
-                    (unsigned long long)d.decoded, (unsigned long long)d.failed, (unsigned long long)d.sessions,
-                    (unsigned long long)decoded_matched);
+        std::printf("  decoded: %llu, failed %llu, sessions %llu; %llu taken\n", (unsigned long long)d.decoded,
+                    (unsigned long long)d.failed, (unsigned long long)d.sessions, (unsigned long long)decoded);
         onlooker_decoder_destroy(decoder);
     }
     if (out) std::fclose(out);

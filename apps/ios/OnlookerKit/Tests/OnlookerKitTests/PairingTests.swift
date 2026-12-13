@@ -1,3 +1,4 @@
+import simd
 import CoreImage
 import OnlookerCore
 import Testing
@@ -88,13 +89,44 @@ import Testing
 }
 
 @Suite struct KeyFrameStoreTests {
-    @Test func matchesWithinTolerance() {
-        let store = KeyFrameStore<Int>(capacity: 3, tolerance: 0.002)
-        for (i, t) in [1.0, 1.033, 1.066, 1.1].enumerated() { store.add(i, at: t) }
-        #expect(store.count == 3)
-        #expect(store.image(at: 1.0) == nil)         // pushed out
-        #expect(store.image(at: 1.0331) == 1)
-        #expect(store.image(at: 1.1) == 3)
-        #expect(store.image(at: 1.05) == nil)        // no key frame then
+    private func found(_ match: KeyFrameStore<Int>.Match) -> Int? {
+        if case let .found(image, _) = match { return image }
+        return nil
+    }
+
+    @Test func theImageNearestAPicturesMoment() {
+        let store = KeyFrameStore<Int>(capacity: 4)
+        // Nothing kept yet: the image is still to come.
+        if case .wait = store.match(1.0) {} else { Issue.record("an empty store should say wait") }
+        for (i, t) in [1.0, 1.0333, 1.0667, 1.1, 1.1333].enumerated() { store.add(i, at: t) }
+        #expect(store.count == 4)
+        #expect(found(store.match(1.0339)) == 1)
+        // A picture's moment is up to half a headset frame from its key image.
+        #expect(found(store.match(1.0667 + 0.0069)) == 2)
+        #expect(found(store.match(1.1 - 0.0069)) == 3)
+        if case let .found(_, time) = store.match(1.129) { #expect(time == 1.1333) } else { Issue.record("no match") }
+        // Its image has not come yet: wait for it.
+        if case .wait = store.match(1.1667) {} else { Issue.record("a later moment should wait") }
+        // Pushed out long ago: no image.
+        if case .none = store.match(0.9) {} else { Issue.record("an old moment should have no image") }
+    }
+
+    @Test func aSkippedKeyFrameLeavesAGap() {
+        let store = KeyFrameStore<Int>(capacity: 8)
+        // The key frame at 1.1 was never kept (its thread was busy).
+        for (i, t) in [1.0, 1.0333, 1.0667, 1.1333, 1.1667].enumerated() { store.add(i, at: t) }
+        if case .none = store.match(1.1) {} else { Issue.record("a picture for the skipped key frame has no image") }
+        #expect(found(store.match(1.1333)) == 3)
+    }
+}
+
+@Suite struct PoseStoreTests {
+    @Test func theRotationOfAFramesTime() {
+        let store = PoseStore(capacity: 3, tolerance: 0.001)
+        let turns = (0..<4).map { simd_quatf(angle: Float($0) * 0.1, axis: [0, 1, 0]) }
+        for (i, turn) in turns.enumerated() { store.add(turn, at: 2.0 + Double(i) / 60) }
+        #expect(store.rotation(at: 2.0) == nil)                      // pushed out
+        #expect(store.rotation(at: 2.0 + 2.0 / 60 + 0.0004) == turns[2])
+        #expect(store.rotation(at: 2.0 + 2.5 / 60) == nil)           // no frame then
     }
 }

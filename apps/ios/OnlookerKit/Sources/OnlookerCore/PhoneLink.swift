@@ -87,8 +87,12 @@ public struct VideoPacketHeader: Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var payloadSize: Int
-    /// The phone time of the key pose the frame was rendered from.
+    /// The moment the picture's content stands for, phone clock: the camera
+    /// image taken nearest to it is the one the picture belongs over.
     public var timestamp: Double
+    /// The time of the phone pose the picture was drawn from, phone clock.
+    /// Equal to `timestamp` from a headset that does not say.
+    public var poseTime: Double
 
     init(_ h: onlooker_video_header) {
         kind = Kind(rawValue: h.kind) ?? .frame
@@ -97,6 +101,7 @@ public struct VideoPacketHeader: Equatable, Sendable {
         height = Int(h.height)
         payloadSize = Int(h.payload_size)
         timestamp = h.timestamp
+        poseTime = h.pose_time
     }
 }
 

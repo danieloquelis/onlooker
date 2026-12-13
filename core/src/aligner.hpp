@@ -126,9 +126,26 @@ public:
     const ClockSync& clock() const { return clock_; }
     const PoseHistory& poses() const { return poses_; }
 
-    // The newest key pose later than phone time `after`, in headset
-    // coordinates. False until aligned.
-    bool key_pose(double after, double& time, Vec3& position, Quat& rotation) const;
+    // Whether the frame the headset is about to draw should also be drawn
+    // from the phone, and from where. `content_time` is the moment that
+    // frame's content stands for (its display time), in the phone's clock;
+    // `frame_period` the time from one of the headset's frames to the next.
+    // The phone keeps a camera image every so often (its key images). One
+    // picture is drawn for each, in the headset frame whose moment is
+    // nearest: the first frame that comes within half a frame period of it.
+    // `after` is the key time of the picture drawn last (0: none), and
+    // `least_gap` the least time between two pictures. The pose is the
+    // phone's newest, as it is: the phone knows where it really was at the
+    // key image and turns the picture by the difference (DESIGN.md, "How one
+    // frame travels"). False until aligned, without a rhythm of key poses,
+    // or when the newest pose is not tracking or older than kMaxPoseAge.
+    struct Picture {
+        double key_time = 0;    // the key image it is for, phone clock
+        double pose_time = 0;   // when the phone was at the pose, phone clock
+        Vec3 position;          // headset coordinates
+        Quat rotation;
+    };
+    bool picture(double content_time, double frame_period, double after, double least_gap, Picture& out) const;
 
 private:
     struct Reading {

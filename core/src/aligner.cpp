@@ -340,13 +340,26 @@ bool Aligner::next_event(AlignerEvent& event) {
     return true;
 }
 
-bool Aligner::key_pose(double after, double& time, Vec3& position, Quat& rotation) const {
-    if (!state_.aligned) return false;
-    PhonePose p;
-    if (!poses_.newest_key(after, p)) return false;
-    time = p.time;
-    position = state_.alignment.apply(p.position);
-    rotation = state_.alignment.apply(p.rotation);
+bool Aligner::picture(double content_time, double frame_period, double after, double least_gap,
+                      Picture& out) const {
+    if (!state_.aligned || !(frame_period > 0)) return false;
+    double newest_key, period;
+    if (!poses_.key_rhythm(newest_key, period)) return false;
+    PhonePose pose;
+    if (!poses_.newest(pose) || content_time - pose.time > kMaxPoseAge) return false;
+
+    // The key image nearest this frame's moment, counted on from the newest
+    // key pose: the image itself is mostly still to come.
+    double key = newest_key + std::round((content_time - newest_key) / period) * period;
+    // Not yet: the next frame will be nearer to it.
+    if (content_time < key - frame_period / 2) return false;
+    // Drawn already, or too soon after the last.
+    if (after > 0 && key - after < std::max(period, least_gap) - period / 2) return false;
+
+    out.key_time = key;
+    out.pose_time = pose.time;
+    out.position = state_.alignment.apply(pose.position);
+    out.rotation = state_.alignment.apply(pose.rotation);
     return true;
 }
 

@@ -185,6 +185,15 @@ namespace Onlooker
         public fixed float pairing_centre[3];
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct Picture
+    {
+        public double key_time;
+        public double pose_time;
+        public fixed float position[3];
+        public fixed float rotation[4];
+    }
+
     internal static unsafe class Native
     {
         const string Lib = "onlooker";
@@ -192,6 +201,11 @@ namespace Onlooker
         [DllImport(Lib)] public static extern IntPtr onlooker_version();
 
         [DllImport(Lib)] public static extern Status onlooker_pair_url_parse(byte* url, PairInfo* info);
+
+        // Messages, encoded again for the take log.
+        [DllImport(Lib)] public static extern Status onlooker_encode_pose(double pt, float* position, float* rotation, int state, int epoch, int key, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_pong(int id, double ts, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
 
@@ -206,7 +220,7 @@ namespace Onlooker
         // The encoder.
         [DllImport(Lib)] public static extern Status onlooker_encoder_create(EncoderSettings* settings, IntPtr* encoder, byte* message, UIntPtr capacity);
         [DllImport(Lib)] public static extern void onlooker_encoder_destroy(IntPtr encoder);
-        [DllImport(Lib)] public static extern Status onlooker_encoder_submit(IntPtr encoder, byte* frame, UIntPtr size, double timestamp);
+        [DllImport(Lib)] public static extern Status onlooker_encoder_submit(IntPtr encoder, byte* frame, UIntPtr size, double timestamp, double poseTime);
         [DllImport(Lib)] public static extern Status onlooker_encoder_next_packet(IntPtr encoder, double wait, byte** packet, UIntPtr* size);
         [DllImport(Lib)] public static extern Status onlooker_encoder_get_info(IntPtr encoder, EncoderInfo* info);
 
@@ -226,7 +240,7 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_aligner_force(IntPtr aligner, float headingDegrees, float scale, float* offset, double now);
         [DllImport(Lib)] public static extern Status onlooker_aligner_next_event(IntPtr aligner, AlignerEvent* ev);
         [DllImport(Lib)] public static extern Status onlooker_aligner_get_state(IntPtr aligner, AlignerState* state);
-        [DllImport(Lib)] public static extern Status onlooker_aligner_key_pose(IntPtr aligner, double after, double* time, float* position, float* rotation);
+        [DllImport(Lib)] public static extern Status onlooker_aligner_picture(IntPtr aligner, double contentTime, double framePeriod, double after, double leastGap, Picture* picture);
 
         public static string Text(byte* bytes, int capacity)
         {

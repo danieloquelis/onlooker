@@ -11,6 +11,27 @@
 #include "video/packed.hpp"
 #include "video_pattern.hpp"
 
+TEST(video, header_pose_time) {
+    // The pose a picture was drawn from, 91.3 ms before the moment it stands
+    // for: 913 tenths of a millisecond in the two bytes after the codec.
+    onlooker_video_header h{ONLOOKER_VIDEO_FRAME, ONLOOKER_CODEC_HEVC, 1440, 1080, 10, 471939.5, 471939.5 - 0.0913};
+    uint8_t b[ONLOOKER_VIDEO_HEADER_SIZE];
+    CHECK(onlooker_video_header_write(&h, b) == ONLOOKER_OK);
+    CHECK(b[6] == (913 & 255) && b[7] == (913 >> 8));
+    onlooker_video_header back;
+    CHECK(onlooker_video_header_read(b, &back) == ONLOOKER_OK);
+    CHECK(back.timestamp == h.timestamp);
+    CHECK_NEAR(back.pose_time, h.pose_time, 0.00005);
+
+    // What the two bytes cannot hold is written as not said.
+    for (double pose_time : {h.timestamp, h.timestamp + 0.01, h.timestamp - 7.0, 0.0}) {
+        h.pose_time = pose_time;
+        CHECK(onlooker_video_header_write(&h, b) == ONLOOKER_OK);
+        CHECK(b[6] == 0 && b[7] == 0);
+        CHECK(onlooker_video_header_read(b, &back) == ONLOOKER_OK && back.pose_time == h.timestamp);
+    }
+}
+
 TEST(video, header_layout) {
     onlooker_video_header h{ONLOOKER_VIDEO_KEY_FRAME, ONLOOKER_CODEC_HEVC, 1440, 1080, 123456, 225208.8462};
     uint8_t b[ONLOOKER_VIDEO_HEADER_SIZE];
@@ -27,6 +48,7 @@ TEST(video, header_layout) {
 
     onlooker_video_header back;
     CHECK(onlooker_video_header_read(b, &back) == ONLOOKER_OK);
+    CHECK(back.pose_time == h.timestamp);   // a header that does not say: drawn from the pose of its own time
     CHECK(back.kind == h.kind && back.codec == h.codec && back.width == 1440 && back.height == 1080);
     CHECK(back.payload_size == 123456 && back.timestamp == h.timestamp);
 }

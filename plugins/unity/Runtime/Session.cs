@@ -8,8 +8,8 @@
 //    everything given to the core is relative to that anchor.
 // 3. Every frame: feeds the phone's messages and the QR readings to the
 //    core's aligner, which finds where the phone is in the headset's space.
-// 4. Once the phone has sent its lens, renders the phone's view from its key
-//    poses and sends it as video (ExtraView).
+// 4. Once the phone has sent its lens, renders the phone's view, one picture
+//    for each camera image the phone keeps, and sends it as video (ExtraView).
 //
 // For a test with nobody in the headset, the app can be started with
 //   adb shell am start -n <package>/<activity> --es onlooker_debug <address>
@@ -76,6 +76,12 @@ namespace Onlooker
         double nextReport;
         int readings, refusedReadings;
         Bench bench;
+        TakeLog take;
+        OVRCameraRig rig;
+        double shotDisplay;   // headset clock: the display time of the frame the last picture was drawn in
+        double lead;          // seconds from the last frame asked about to its display time
+        bool leadFromSystem;
+        OVRPlugin.HandState handState;
 
         void Start()
         {
@@ -122,7 +128,7 @@ namespace Onlooker
                 ("link state", sizeof(HeadsetLinkState), 120), ("encoder settings", sizeof(EncoderSettings), 20),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
-                ("aligner state", sizeof(AlignerState), 168),
+                ("aligner state", sizeof(AlignerState), 168), ("picture", sizeof(Picture), 48),
             };
             foreach (var (name, have, want) in sizes)
             {
@@ -170,6 +176,8 @@ namespace Onlooker
             pairedTo = to;
             pairedCode = code;
             qrSize = info.size_mm;
+            take ??= TakeLog.Open();
+            take?.Pair(Now, host, info.port, info.size_mm);
 
             TrackerProfile profile;
             Native.onlooker_tracker_profile_quest3(&profile);
@@ -220,6 +228,7 @@ namespace Onlooker
             roomAnchor = go.AddComponent<OVRSpatialAnchor>();
             anchorStarted = Now;
             Log.Info($"room anchor made on the floor under the head, at ({at.x:F2}, {at.z:F2})");
+            take?.Room(Now, "made");
         }
 
         void WatchRoom(double now)
@@ -229,12 +238,14 @@ namespace Onlooker
             {
                 roomReady = true;
                 Log.Info("room anchor in place");
+                take?.Room(now, "anchored");
             }
             else if (now - anchorStarted > Tuning.AnchorTimeout)
             {
                 // Without it the package still runs, but a recentre breaks the alignment.
                 roomReady = true;
                 Log.Warning("no room anchor: a recentre will break the alignment");
+                take?.Room(now, "unanchored");
             }
         }
 
@@ -306,6 +317,8 @@ namespace Onlooker
                 Space.QrToCore(room, tf.rotation, reading.rotation);
                 int outcome;
                 Native.onlooker_aligner_add_qr(aligner, &reading, &outcome);
+                take?.Qr(now, room.InverseTransformPoint(tf.TransformPoint(rect.center)),
+                         Quaternion.Inverse(room.rotation) * tf.rotation, rect.width, headTurn, headTravel);
                 readings++;
                 if (outcome != (int)QrOutcome.Queued) refusedReadings++;
             });
@@ -318,6 +331,7 @@ namespace Onlooker
             while (Native.onlooker_headset_link_next_message(link, now, &m, &arrival) == Status.Ok)
             {
                 Native.onlooker_aligner_add_message(aligner, &m, arrival);
+                take?.Message(m, arrival);
                 if (m.type == (int)MessageType.Info && m.has_intr != 0 && intr == null)
                 {
                     intr = new float[6];
@@ -333,6 +347,7 @@ namespace Onlooker
             AlignerEvent e;
             while (Native.onlooker_aligner_next_event(aligner, &e) == Status.Ok)
             {
+                take?.Event(e);
                 switch ((EventKind)e.kind)
                 {
                     case EventKind.Lock:
@@ -365,7 +380,53 @@ namespace Onlooker
         void StartView()
         {
             view = new ExtraView(intr, link, Camera.main);
-            rendering = StartCoroutine(view.Render(KeyPose, Sending));
+            view.FrameRendered += OnRendered;
+            rendering = StartCoroutine(view.Render(NextShot, Sending));
+        }
+
+        // For the take log: each picture's times, the hands drawn in it and
+        // the times the headset gives for them.
+        void OnRendered(ExtraView.Shot shot)
+        {
+            // The hands' times also keep the frame clock right, log or no log.
+            double now = Now, toOurs = now - OVRPlugin.GetTimeInSeconds();
+            var left = HandTimes(OVRPlugin.Hand.HandLeft, toOurs);
+            var right = HandTimes(OVRPlugin.Hand.HandRight, toOurs);
+            if (take == null || room == null) return;
+            HeadsetLinkState s;
+            Native.onlooker_headset_link_get_state(link, &s);
+            take.Frame(now, shot.Time, shot.Key, shot.PoseTime, shotDisplay, s.clock_offset, s.clock_known != 0,
+                       Hand(OVRInput.Controller.LHand, OVRInput.Controller.LTouch), left,
+                       Hand(OVRInput.Controller.RHand, OVRInput.Controller.RTouch), right);
+        }
+
+        // The two times the headset states for a hand's pose, in this
+        // clock: the moment it was asked for, which the frame clock takes
+        // as the frame's moment, and the moment its cameras saw the hand. Null when the hand is not
+        // tracked. Meta: the pose an app gets is carried forward from the
+        // second to the first ("Use Unextrapolated Hand Poses").
+        (double requested, double sample)? HandTimes(OVRPlugin.Hand hand, double toOurs)
+        {
+            if (!OVRPlugin.GetHandState(OVRPlugin.Step.Render, hand, ref handState)) return null;
+            if ((handState.Status & OVRPlugin.HandStatus.HandTracked) == 0) return null;
+            FrameClock.HandDrawnFor(handState.RequestedTimeStamp);
+            return (handState.RequestedTimeStamp + toOurs, handState.SampleTimeStamp + toOurs);
+        }
+
+        // A hand's (or else its controller's) position in the core's axes,
+        // from the same frame's tracking the app drew it with; null if neither
+        // is tracked.
+        Vector3? Hand(OVRInput.Controller hand, OVRInput.Controller controller)
+        {
+            if (rig == null) rig = FindFirstObjectByType<OVRCameraRig>();
+            var space = rig != null ? rig.trackingSpace : null;
+            if (space == null) return null;
+            var which = OVRInput.GetControllerPositionTracked(hand) ? hand
+                      : OVRInput.GetControllerPositionTracked(controller) ? controller : OVRInput.Controller.None;
+            if (which == OVRInput.Controller.None) return null;
+            float* p = stackalloc float[3];
+            Space.ToCore(room, space.TransformPoint(OVRInput.GetLocalControllerPosition(which)), p);
+            return new Vector3(p[0], p[1], p[2]);
         }
 
         bool Sending()
@@ -375,21 +436,31 @@ namespace Onlooker
             return s.video_open != 0;
         }
 
-        bool KeyPose(double after, out double time, out Vector3 position, out Quaternion rotation)
+        // Asked in every frame of the app: is this the frame to draw the
+        // phone's view in? The app draws its tracked things (hands,
+        // controllers, what they hold) where the headset expects them at a
+        // moment a little ahead, when the frame is shown (FrameClock). That
+        // moment, in the phone's clock, is what the picture stands for. The
+        // core picks the frame whose moment is nearest each camera image
+        // the phone keeps.
+        bool NextShot(double afterKey, out ExtraView.Shot shot)
         {
-            position = default;
-            rotation = default;
-            double t;
-            float* p = stackalloc float[3];
-            float* q = stackalloc float[4];
-            if (Native.onlooker_aligner_key_pose(aligner, after, &t, p, q) != Status.Ok)
-            {
-                time = 0;
+            shot = default;
+            HeadsetLinkState s;
+            Native.onlooker_headset_link_get_state(link, &s);
+            if (s.clock_known == 0) return false;
+            leadFromSystem = FrameClock.Lead(out lead);
+            double display = Now + lead;
+            Picture p;
+            if (Native.onlooker_aligner_picture(aligner, display + s.clock_offset, FrameClock.Period, afterKey,
+                                                1.0 / Tuning.Fps, &p) != Status.Ok)
                 return false;
-            }
-            time = t;
-            position = Space.PositionFromCore(room, p);
-            rotation = Space.RotationFromCore(room, q);
+            shotDisplay = display;
+            shot.Time = display + s.clock_offset;
+            shot.PoseTime = p.pose_time;
+            shot.Key = p.key_time;
+            shot.Position = Space.PositionFromCore(room, p.position);
+            shot.Rotation = Space.RotationFromCore(room, p.rotation);
             return true;
         }
 
@@ -404,13 +475,25 @@ namespace Onlooker
                 : $"rendered {view.Rendered}, lost {view.Lost}, encoded {view.Submitted}, refused {view.Refused}, " +
                   $"sent {view.Sent}, left out {view.LeftOut}";
             Log.Info($"{pairing}; poses {s.poses}, pongs {s.pongs}, round trip {s.round_trip * 1000:F0} ms; " +
-                     $"QR readings {readings} ({refusedReadings} refused); video {(s.video_open != 0 ? "open" : "closed")}, {video}");
+                     $"QR readings {readings} ({refusedReadings} refused); video {(s.video_open != 0 ? "open" : "closed")}, {video}; " +
+                     $"frames {1.0 / FrameClock.Period:F0} a second, drawn for {lead * 1000:F1} ms on " +
+                     $"(hands {FrameClock.HandGap * 1000:F1} ms after the head's time)" +
+                     (leadFromSystem ? "" : " (the system does not say; taken as measured)"));
+            if (take != null)
+            {
+                take.Video(Now, view?.Rendered ?? 0, view?.Lost ?? 0, view?.Submitted ?? 0, view?.Refused ?? 0, view?.Sent ?? 0,
+                           view?.LeftOut ?? 0, s.poses, s.pongs, s.round_trip, readings, refusedReadings,
+                           a.locked != 0 ? "locked" : a.aligned != 0 ? "aligning" : "waiting");
+                take.Flush();
+            }
         }
 
         void OnDestroy()
         {
             Unpair();
             qr.Stop();
+            take?.Dispose();
+            take = null;
         }
 
         // A start option, as in `am start ... --es onlooker_debug 192.168.1.2`.

@@ -167,10 +167,15 @@ typedef struct onlooker_video_header {
     int width;               /* of the picture */
     int height;              /* of the colour half; the encoded frame is twice as tall */
     uint32_t payload_size;   /* bytes after the header */
-    double timestamp;        /* the pt of the key pose it was rendered from */
+    double timestamp;        /* phone clock: the moment the picture's content stands for */
+    double pose_time;        /* phone clock: the phone pose it was drawn from. On the wire it is how
+                              * long before `timestamp`, in tenths of a millisecond, in two bytes;
+                              * a header that does not say (zero there) reads as `timestamp` */
 } onlooker_video_header;
 
-/* The 24 bytes in front of every packet on the video channel. */
+/* The 24 bytes in front of every packet on the video channel. A `pose_time`
+ * that is not finite, not before `timestamp` or more than 6.5535 s before
+ * it is written as not said. */
 onlooker_status onlooker_video_header_write(const onlooker_video_header* header,
                                             uint8_t out[ONLOOKER_VIDEO_HEADER_SIZE]);
 /* ONLOOKER_ERROR_FORMAT on a wrong magic, kind or codec, or a payload over
@@ -233,12 +238,14 @@ onlooker_status onlooker_encoder_create(const onlooker_encoder_settings* setting
 void onlooker_encoder_destroy(onlooker_encoder* encoder);
 
 /* One packed frame of the settings' size (`size` must equal
- * onlooker_packed_frame_size), with the phone time of the key pose it was
- * rendered from. Never waits: ONLOOKER_NO_RESULT if the encoder has no room,
- * and the frame is left out and counted. ONLOOKER_ERROR_INTERNAL if the
- * encoder broke: destroy it and make a new one. */
+ * onlooker_packed_frame_size), with the two times its packet's header will
+ * carry: the moment its content stands for and the time of the phone pose
+ * it was drawn from, both in the phone's clock (onlooker_aligner_picture
+ * gives the second). Never waits: ONLOOKER_NO_RESULT if the encoder has no
+ * room, and the frame is left out and counted. ONLOOKER_ERROR_INTERNAL if
+ * the encoder broke: destroy it and make a new one. */
 onlooker_status onlooker_encoder_submit(onlooker_encoder* encoder, const uint8_t* frame, size_t size,
-                                        double timestamp);
+                                        double timestamp, double pose_time);
 
 /* The next packet, its 24-byte header included, waiting up to `wait`
  * seconds for one (0: not at all). `packet` stays valid until the next call
@@ -623,11 +630,59 @@ typedef struct onlooker_aligner_state {
 
 onlooker_status onlooker_aligner_get_state(const onlooker_aligner* aligner, onlooker_aligner_state* out);
 
-/* The newest key pose later than phone time `after`, in headset space: where
- * to put the extra camera. It looks along -z. ONLOOKER_NO_RESULT if there is
- * none or no alignment yet. */
-onlooker_status onlooker_aligner_key_pose(const onlooker_aligner* aligner, double after, double* time,
-                                          float position[3], float rotation[4]);
+/* ------------------------------------------------------------ pictures */
+
+/* Where to put the extra camera for one picture. It looks along -z. */
+typedef struct onlooker_picture {
+    double key_time;        /* phone clock: the phone's key image the picture is for */
+    double pose_time;       /* phone clock: when the phone was at this pose; goes into the packet's header */
+    float position[3];      /* headset space */
+    float rotation[4];
+} onlooker_picture;
+
+/* Call once for each frame the headset is about to draw. Says whether that
+ * frame should be drawn from the phone as well, and from where.
+ *
+ * `content_time` is the moment the frame's content stands for, in the
+ * phone's clock: the headset's display time for the frame plus the link's
+ * clock offset. Tracked things (hands, controllers, the head) are drawn
+ * where the headset expects them at that moment, so that is the camera
+ * image the picture belongs over. `frame_period` is the time from one of the
+ * headset's frames to the next (1 / its refresh rate).
+ *
+ * The phone keeps a camera image every so often and marks those poses as
+ * key. One picture is drawn for each key image, in the headset frame whose
+ * moment is nearest to it: the first that comes within half a frame period.
+ * `after` is the `key_time` of the picture drawn last (0 for none),
+ * `least_gap` the least time between two pictures (1 / the most pictures a
+ * second; 0 for no limit).
+ *
+ * The pose is the phone's newest, not carried forward: the phone knows
+ * where it really was at the key image and turns the picture by the
+ * difference (onlooker_picture_correction).
+ *
+ * ONLOOKER_NO_RESULT when this frame is not one to draw: no alignment yet,
+ * fewer than two key poses, the phone not tracking or silent for half a
+ * second, a later frame nearer the key image, or its picture drawn already. */
+onlooker_status onlooker_aligner_picture(const onlooker_aligner* aligner, double content_time, double frame_period,
+                                         double after, double least_gap, onlooker_picture* out);
+
+/* Runs on the phone. A picture was drawn from the pose the phone had at
+ * the header's `pose_time`, and is laid over a camera image taken a little
+ * later, when the phone had turned. Gives the 3 by 3 matrix, row by row,
+ * that takes a pixel of the picture as drawn to where it belongs in the
+ * camera image: (u', v', w') = m * (u, v, 1), the pixel being
+ * (u' / w', v' / w'). Pixels count from the top left, v down, in an image of
+ * the size `intr` is for (fx, fy, cx, cy, width, height); for a picture of
+ * another size, scale fx, fy, cx and cy by the same factor first.
+ *
+ * `drawn` and `image` are the phone camera's rotations at the two moments,
+ * in phone space. Only the turn is undone; the few millimetres the lens
+ * moved in between are not (DESIGN.md, "How one frame travels", has what
+ * that leaves). ONLOOKER_ERROR_ARGUMENT if the lens or a rotation is not
+ * usable, or the turn is a quarter turn or more. */
+onlooker_status onlooker_picture_correction(const float intr[6], const float drawn[4], const float image[4],
+                                            float out[9]);
 
 #ifdef __cplusplus
 }

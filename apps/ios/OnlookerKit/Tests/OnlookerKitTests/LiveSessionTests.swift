@@ -6,14 +6,17 @@ import Synchronization
 import Testing
 @testable import OnlookerKit
 
-/// A camera that makes up grey frames at 60 a second, standing still.
+/// A camera that makes up grey frames at 60 a second, standing in one
+/// place and turning about the vertical at `turning` radians a second.
 private final class FakeCamera: CameraSource, @unchecked Sendable {
     let times = Mutex<[Double]>([])
     let restarts = Atomic<Int>(0)
     private let running = Atomic<Bool>(false)
     private let image: CVPixelBuffer
+    private let turning: Float
 
-    init() {
+    init(turning: Float = 0) {
+        self.turning = turning
         var made: CVPixelBuffer?
         CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
@@ -26,9 +29,10 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
         Thread.detachNewThread { [self] in
             while running.load(ordering: .relaxed) {
                 let now = PhoneClock.now
-                times.withLock { $0.append(now) }
+                let first = times.withLock { list -> Double in list.append(now); return list[0] }
+                let turn = simd_quatf(angle: turning * Float(now - first), axis: [0, 1, 0])
                 handler(CameraFrame(
-                    timestamp: now, image: image.buffer, transform: matrix_identity_float4x4,
+                    timestamp: now, image: image.buffer, transform: simd_float4x4(turn),
                     lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),
                     tracking: .normal))
                 Thread.sleep(forTimeInterval: 1.0 / 60)
@@ -66,14 +70,34 @@ private func recordedPackets() throws -> [[UInt8]] {
     return packets
 }
 
+/// Stamps a packet as the headset does: the moment the picture stands for,
+/// and how long before it the pose it was drawn from was taken, in tenths
+/// of a millisecond (PROTOCOL.md, "Packet").
+private func stamp(_ packet: inout [UInt8], moment: Double, poseTime: Double) {
+    withUnsafeBytes(of: moment) { packet.replaceSubrange(16..<24, with: $0) }
+    let age = UInt16(((moment - poseTime) * 10_000).rounded())
+    packet[6] = UInt8(age & 255)
+    packet[7] = UInt8(age >> 8)
+}
+
+/// The lines of one kind in a take log.
+private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
+    try String(contentsOf: log.url, encoding: .utf8).split(separator: "\n").compactMap { line in
+        let value = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        return value?["t"] as? String == kind ? value : nil
+    }
+}
+
 @Suite(.serialized) struct LiveSessionTests {
     @Test func picturesArriveAndRecord() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let camera = FakeCamera(), sink = CountingSink()
+        // The phone turns 0.2 radians a second, as a slow pan by hand.
+        let camera = FakeCamera(turning: 0.2), sink = CountingSink()
         let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
+        let log = try #require(TakeLog(folder: folder.appending(path: "Logs")))
         let session = try LiveSession(profile: profile, camera: camera, library: try MediaLibrary(folder: folder),
-                                      sink: sink, controlPort: 48_810, videoPort: 48_811)
+                                      sink: sink, take: log, controlPort: 48_810, videoPort: 48_811)
         session.start()
         defer { session.stop() }
 
@@ -93,12 +117,16 @@ private func recordedPackets() throws -> [[UInt8]] {
         #expect(camera.restarts.load(ordering: .relaxed) == 1)   // the hello asked for a clean map
 
         session.startRecording()
-        // Each packet re-stamped with a recent key frame's time, as the
-        // headset would for the key pose it rendered from.
+        // Each packet re-stamped as the headset would: for a moment near a
+        // key frame, drawn from an earlier pose. Every second one is for the
+        // key frame the camera has not handed over yet, 4 ms before it is
+        // due; a real picture gets to the phone before its camera image.
         let before = sink.shown.load(ordering: .relaxed)
-        for var packet in try recordedPackets() {
-            let time = try #require(camera.keyTimes.last)
-            withUnsafeBytes(of: time) { packet.replaceSubrange(16..<24, with: $0) }
+        for (index, original) in try recordedPackets().enumerated() {
+            var packet = original
+            let key = try #require(camera.keyTimes.last)
+            let step = camera.keyTimes.count > 1 ? key - camera.keyTimes[camera.keyTimes.count - 2] : 1.0 / 30
+            stamp(&packet, moment: index % 2 == 0 ? key + 0.004 : key + step - 0.004, poseTime: key)
             try headset.sendVideo(packet)
             try headset.drainMessages(now: PhoneClock.now)
             try await Task.sleep(for: .milliseconds(33))
@@ -123,6 +151,27 @@ private func recordedPackets() throws -> [[UInt8]] {
 
         // 90 frames sent over 3 s; the plain camera stops once they arrive.
         #expect(composited >= 80)
+        // What the take log says of them: each over the camera image nearest
+        // its moment; those for the key frame still to come waited for it,
+        // and were turned by what the phone turned in between (0.2 radians
+        // a second over one key frame's time: about 0.4 degrees).
+        let pictures = try lines("picture", in: log)
+        #expect(pictures.count >= 80)
+        var waited = 0, turned = 0
+        for picture in pictures {
+            let moment = try #require(picture["for"] as? Double), image = try #require(picture["image"] as? Double)
+            #expect(abs(moment - image) < 0.012)
+            let turn = try #require(picture["turn"] as? Double)
+            if picture["turned"] as? Bool == true {
+                turned += 1
+                #expect(turn > 0.2 && turn < 0.8)
+            } else {
+                #expect(turn < 0.005)
+            }
+            if image > moment { waited += 1 }
+        }
+        #expect(waited >= 30 && turned >= 30)
+        #expect(try lines("unmatched", in: log).count <= 5)
         #expect(try headset.state().poses > 100)
         let item = try #require(video)
         let duration = try await AVURLAsset(url: item.url).load(.duration).seconds

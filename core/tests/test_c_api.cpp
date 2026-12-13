@@ -104,17 +104,27 @@ TEST(c_api, aligner_lifecycle) {
     const char* pose = R"({"t":"pose","pt":5.0,"p":[1,0,0],"q":[0,0,0,1],"s":2,"e":1,"k":1})";
     CHECK(onlooker_message_decode(pose, std::strlen(pose), &m) == ONLOOKER_OK);
     CHECK(onlooker_aligner_add_message(a, &m, 2.0) == ONLOOKER_OK);
-    double t = 0;
-    float p[3], q[4];
-    CHECK(onlooker_aligner_key_pose(a, 0, &t, p, q) == ONLOOKER_OK);
+    onlooker_picture picture;
+    // One key pose is no rhythm yet.
+    CHECK(onlooker_aligner_picture(a, 5.0, 1.0 / 72, 0, 0, &picture) == ONLOOKER_NO_RESULT);
+    const char* next = R"({"t":"pose","pt":5.03333,"p":[1,0,0],"q":[0,0,0,1],"s":2,"e":1,"k":1})";
+    CHECK(onlooker_message_decode(next, std::strlen(next), &m) == ONLOOKER_OK);
+    CHECK(onlooker_aligner_add_message(a, &m, 2.03) == ONLOOKER_OK);
+    // A frame whose content stands for 5.1: the key image nearest is two on
+    // from the newest key pose, and the pose is the newest.
+    CHECK(onlooker_aligner_picture(a, 5.1, 1.0 / 72, 0, 0, &picture) == ONLOOKER_OK);
+    CHECK_NEAR(picture.key_time, 5.03333 + 2 * 0.03333, 1e-9);
+    CHECK_NEAR(picture.pose_time, 5.03333, 0);
     // A quarter turn anticlockwise seen from above takes (1, 0, 0) to
     // (0, 0, -1); plus the offset.
-    CHECK_NEAR(t, 5.0, 0);
-    CHECK_NEAR(p[0], 1, 1e-6);
-    CHECK_NEAR(p[1], 2, 1e-6);
-    CHECK_NEAR(p[2], 2, 1e-6);
-    CHECK_NEAR(q[1], std::sin(kPi / 4), 1e-6);
-    CHECK(onlooker_aligner_key_pose(a, 5.0, &t, p, q) == ONLOOKER_NO_RESULT);
+    CHECK_NEAR(picture.position[0], 1, 1e-6);
+    CHECK_NEAR(picture.position[1], 2, 1e-6);
+    CHECK_NEAR(picture.position[2], 2, 1e-6);
+    CHECK_NEAR(picture.rotation[1], std::sin(kPi / 4), 1e-6);
+    // The same key image is not drawn twice.
+    CHECK(onlooker_aligner_picture(a, 5.1, 1.0 / 72, picture.key_time, 0, &picture) == ONLOOKER_NO_RESULT);
+    CHECK(onlooker_aligner_picture(a, 5.1, 0, 0, 0, &picture) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_aligner_picture(a, 5.1, 1.0 / 72, 0, 0, nullptr) == ONLOOKER_ERROR_ARGUMENT);
 
     onlooker_aligner_destroy(a);
 }
@@ -137,4 +147,74 @@ TEST(c_api, head_motion) {
     for (int i = 2; i < 72; i++) onlooker_head_motion_update(h, i / 72.0, pos, rot, &turn, &travel);
     CHECK(turn == 0 && travel == 0);
     onlooker_head_motion_destroy(h);
+}
+
+// This file sees the C API only, so the checking maths is written out here.
+// v rotated by the inverse of the unit quaternion q (x, y, z, w).
+static void unrotate(const double q[4], const double v[3], double out[3]) {
+    double x = -q[0], y = -q[1], z = -q[2], w = q[3];
+    double tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+    out[0] = v[0] + w * tx + (y * tz - z * ty);
+    out[1] = v[1] + w * ty + (z * tx - x * tz);
+    out[2] = v[2] + w * tz + (x * ty - y * tx);
+}
+
+// A direction in the world, through a camera with rotation q looking along
+// -z: its pixel, v counting down.
+static void project(const float intr[6], const double q[4], const double world[3], double& u, double& v) {
+    double d[3];
+    unrotate(q, world, d);
+    u = intr[2] + intr[0] * d[0] / -d[2];
+    v = intr[3] - intr[1] * d[1] / -d[2];
+}
+
+static void unit(double q[4]) {
+    double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (int i = 0; i < 4; i++) q[i] /= n;
+}
+
+TEST(c_api, picture_correction) {
+    const float intr[6] = {1500, 1480, 955, 725, 1920, 1440};
+    const float same[4] = {0, 0, 0, 1};
+    float m[9];
+    CHECK(onlooker_picture_correction(intr, same, same, m) == ONLOOKER_OK);
+    for (int i = 0; i < 9; i++) CHECK_NEAR(m[i] / m[8], i % 4 == 0 ? 1 : 0, 1e-6);   // nothing to undo
+
+    // The image's camera has turned 2 degrees to its left since the picture
+    // was drawn: what was straight ahead is now right of centre.
+    double a = 2 * kPi / 180;
+    const float left[4] = {0, float(std::sin(a / 2)), 0, float(std::cos(a / 2))};
+    CHECK(onlooker_picture_correction(intr, same, left, m) == ONLOOKER_OK);
+    double w = m[6] * intr[2] + m[7] * intr[3] + m[8];
+    CHECK_NEAR((m[0] * intr[2] + m[1] * intr[3] + m[2]) / w, intr[2] + intr[0] * std::tan(a), 0.01);
+    CHECK_NEAR((m[3] * intr[2] + m[4] * intr[3] + m[5]) / w, intr[3], 0.01);
+
+    // Any two rotations: a far point drawn at one pixel belongs where the
+    // image's camera sees it.
+    double drawn[4] = {0.03, -0.72, 0.01, 0.69}, image[4] = {0.05, -0.71, -0.01, 0.70};
+    unit(drawn);
+    unit(image);
+    float d[4], g[4];
+    for (int i = 0; i < 4; i++) {
+        d[i] = float(drawn[i]);
+        g[i] = float(image[i]);
+    }
+    CHECK(onlooker_picture_correction(intr, d, g, m) == ONLOOKER_OK);
+    const double worlds[3][3] = {{0.9, 0.1, 0.3}, {1.0, -0.3, -0.4}, {1.0, 0.0, 0.05}};   // in front of both
+    for (const auto& world : worlds) {
+        double u, v, u2, v2;
+        project(intr, drawn, world, u, v);
+        project(intr, image, world, u2, v2);
+        double ww = m[6] * u + m[7] * v + m[8];
+        CHECK_NEAR((m[0] * u + m[1] * v + m[2]) / ww, u2, 0.1);
+        CHECK_NEAR((m[3] * u + m[4] * v + m[5]) / ww, v2, 0.1);
+        CHECK(std::fabs(u - u2) + std::fabs(v - v2) > 5);   // and the two pixels do differ
+    }
+
+    // A camera turned right round has nothing of the picture in view.
+    const float back[4] = {0, 1, 0, 0};
+    CHECK(onlooker_picture_correction(intr, same, back, m) == ONLOOKER_ERROR_ARGUMENT);
+    const float none[4] = {0, 0, 0, 0};
+    CHECK(onlooker_picture_correction(intr, none, same, m) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_picture_correction(nullptr, same, same, m) == ONLOOKER_ERROR_ARGUMENT);
 }

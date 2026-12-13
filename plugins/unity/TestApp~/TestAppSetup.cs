@@ -45,10 +45,16 @@ public static class TestAppSetup
         if (urp == true) UseUrp();
         else if (urp == false) SetPipeline(null);
         Prepare();
+        BuildScene(ScenePath);
+    }
+
+    // The app with one scene; exits batch mode with the result.
+    internal static void BuildScene(string scenePath)
+    {
         Directory.CreateDirectory("Builds");
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
-            scenes = new[] { ScenePath },
+            scenes = new[] { scenePath },
             locationPathName = "Builds/testapp.apk",
             target = BuildTarget.Android,
             options = BuildOptions.Development,
@@ -60,30 +66,11 @@ public static class TestAppSetup
 
     static void Prepare()
     {
-        PlayerSettings.companyName = "Onlooker";
-        PlayerSettings.productName = "Onlooker Test App";
-        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "dev.onlooker.testapp");
-        PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
-        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-
-        // The app's own choice: mixed reality, so the wearer sees the room.
-        var config = OVRProjectConfig.CachedProjectConfig;
-        config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;
-        OVRProjectConfig.CommitProjectConfig(config);
-
+        PlayerSetup();
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        var rig = (GameObject)PrefabUtility.InstantiatePrefab(
-            AssetDatabase.LoadAssetAtPath<GameObject>("Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab"));
-        var manager = rig.GetComponent<OVRManager>();
-        manager.trackingOriginType = OVRManager.TrackingOrigin.FloorLevel;
-        manager.isInsightPassthroughEnabled = true;
-        foreach (var cam in rig.GetComponentsInChildren<Camera>(true))
-        {
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-        }
-        rig.AddComponent<OVRPassthroughLayer>();
+        var rig = CameraRig();
         bool urp = GraphicsSettings.defaultRenderPipeline != null;
+
         if (urp)
         {
             // Post-processing on the wearer's camera, and a global volume
@@ -157,6 +144,43 @@ public static class TestAppSetup
         AssetDatabase.SaveAssets();
     }
 
+    // The app's identity and build settings, and its own choice of mixed
+    // reality: the wearer sees the room. The mixed reality scene also uses
+    // hands and the room's scan (TestAppMixed.cs); the others leave both
+    // off, as they were before it, so the bench is unchanged.
+    internal static void PlayerSetup(bool handsAndRoom = false)
+    {
+        PlayerSettings.companyName = "Onlooker";
+        PlayerSettings.productName = "Onlooker Test App";
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "dev.onlooker.testapp");
+        PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+        var config = OVRProjectConfig.CachedProjectConfig;
+        config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;
+        config.handTrackingSupport = handsAndRoom
+            ? OVRProjectConfig.HandTrackingSupport.ControllersAndHands
+            : OVRProjectConfig.HandTrackingSupport.ControllersOnly;
+        config.sceneSupport = handsAndRoom ? OVRProjectConfig.FeatureSupport.Required : OVRProjectConfig.FeatureSupport.None;
+        OVRProjectConfig.CommitProjectConfig(config);
+    }
+
+    // Meta's camera rig, on the floor, with passthrough behind a clear picture.
+    internal static GameObject CameraRig()
+    {
+        var rig = (GameObject)PrefabUtility.InstantiatePrefab(
+            AssetDatabase.LoadAssetAtPath<GameObject>("Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab"));
+        var manager = rig.GetComponent<OVRManager>();
+        manager.trackingOriginType = OVRManager.TrackingOrigin.FloorLevel;
+        manager.isInsightPassthroughEnabled = true;
+        foreach (var cam in rig.GetComponentsInChildren<Camera>(true))
+        {
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+        }
+        rig.AddComponent<OVRPassthroughLayer>();
+        return rig;
+    }
+
     static void Hole(Transform content, string name, Vector3 position, Material material)
     {
         if (material == null) throw new System.Exception($"no material for {name}");
@@ -211,7 +235,7 @@ public static class TestAppSetup
         SetPipeline(asset);
     }
 
-    static void SetPipeline(RenderPipelineAsset asset)
+    internal static void SetPipeline(RenderPipelineAsset asset)
     {
         GraphicsSettings.defaultRenderPipeline = asset;
         int current = QualitySettings.GetQualityLevel();
@@ -241,7 +265,7 @@ public static class TestAppSetup
         return profile;
     }
 
-    static Material Material(Shader shader, Color colour, string name)
+    internal static Material Material(Shader shader, Color colour, string name)
     {
         string path = $"Assets/{name}.mat";
         var m = AssetDatabase.LoadAssetAtPath<Material>(path);

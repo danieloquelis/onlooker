@@ -23,8 +23,17 @@ about 4 late frames a second, from the readback, not yet fixed. Step 5 (the iPho
 (2026-12-13): it pairs with the Unity package's test app, shows 30 pictures
 a second, records and takes photos; pairing again closes the code by itself
 once the headset says it has locked, and a restarted phone app pairs again
-from the code alone. Next is step 6, one take together. Nothing in `spikes/` is
-product code.
+from the code alone. Step 6 (one take together) is under way: the first
+take (2026-12-13) passed the frame rate and pairing, failed on hands (drawn
+about 51 ms after the camera image under them) and on skipped poses, and
+did not reach 2 m for the re-scan. The fix is built: a picture carries the
+moment it shows, the headset draws one for each of the phone's key images,
+and the phone matches by that moment and undoes its own turn (DESIGN.md,
+"How one frame travels"). Two takes with it the same evening: 30 pictures a
+second, none lost or skipped, no hand over 2 cm by the times, pairing in
+5 s. Open: a steady 2 to 3 cm between the drawn hand and the real one, at
+rest too, cause not known (DESIGN.md, "Step 6's takes with the fix"); the
+re-scan at 2 m; the hand mark, not yet agreed. Nothing in `spikes/` is product code.
 
 ## Read before working
 

@@ -46,11 +46,12 @@ enum class Take { Packet, Nothing, Failed };
 class Encoder {
 public:
     virtual ~Encoder() = default;
-    // Hands in one packed frame of the settings' size, with the phone time of
-    // the pose it was rendered from. Never waits: NoRoom if the encoder has no
-    // free input buffer, and the frame is left out. Failed means the encoder
-    // is broken; make a new one.
-    virtual Submit submit(const uint8_t* packed, double timestamp) = 0;
+    // Hands in one packed frame of the settings' size, with the two times
+    // its packet's header will carry (phone clock): the moment its content
+    // stands for, and the time of the phone pose it was drawn from. Never
+    // waits: NoRoom if the encoder has no free input buffer, and the frame
+    // is left out. Failed means the encoder is broken; make a new one.
+    virtual Submit submit(const uint8_t* packed, double timestamp, double pose_time) = 0;
     // The next packet, header included, waiting up to `wait` seconds for one.
     // `data` stays valid until the next call on this encoder.
     virtual Take next_packet(double wait, const uint8_t*& data, size_t& size) = 0;

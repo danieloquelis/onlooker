@@ -85,15 +85,35 @@ TEST(pose_history, poses_out_of_order_and_in_bursts) {
     CHECK_NEAR(p.x, 0.03, 1e-9);
 }
 
-TEST(pose_history, newest_key_pose) {
+TEST(pose_history, newest_pose_is_the_latest_in_time) {
     PoseHistory h;
-    h.add(pose(1.00, {0, 0, 0}, 1, true, true));
-    h.add(pose(1.02, {0, 0, 0}, 1, true, false));
-    h.add(pose(1.04, {0, 0, 0}, 1, false, true));   // not tracking
-    PhonePose k;
-    CHECK(h.newest_key(0.5, k));
-    CHECK_NEAR(k.time, 1.00, 1e-12);
-    CHECK(!h.newest_key(1.00, k));   // only later than `after`
+    PhonePose p;
+    CHECK(!h.newest(p));
+    h.add(pose(1.00, {0, 0, 0}));
+    h.add(pose(1.04, {0.04, 0, 0}));
+    h.add(pose(1.02, {0.02, 0, 0}));   // late
+    CHECK(h.newest(p));
+    CHECK_NEAR(p.time, 1.04, 1e-12);
+    h.add(pose(1.06, {0, 0, 0}, 1, false));   // the phone lost its tracking
+    CHECK(!h.newest(p));
+}
+
+TEST(pose_history, key_rhythm_from_the_key_poses) {
+    PoseHistory h;
+    double newest, period;
+    h.add(pose(1.0, {0, 0, 0}, 1, true, true));
+    CHECK(!h.key_rhythm(newest, period));   // one key pose is no rhythm
+    // 60 poses a second, every second one key; the key at 1.2 is skipped,
+    // as when the phone's key frame thread was busy.
+    for (int i = 1; i <= 18; i++) {
+        bool key = i % 2 == 0 && i != 12;
+        h.add(pose(1.0 + i / 60.0, {0, 0, 0}, 1, true, key));
+    }
+    CHECK(h.key_rhythm(newest, period));
+    CHECK_NEAR(newest, 1.3, 1e-9);
+    CHECK_NEAR(period, 1.0 / 30, 1e-9);     // the skipped one does not stretch it
+    h.add(pose(2.0, {0, 0, 0}, 2, true, true));   // a new epoch starts afresh
+    CHECK(!h.key_rhythm(newest, period));
 }
 
 TEST(pose_history, keeps_a_bounded_history) {

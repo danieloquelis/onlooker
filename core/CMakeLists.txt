@@ -31,6 +31,7 @@ add_library(onlooker STATIC
     src/link/packet_queue.cpp
     src/link/phone_link.cpp
     src/link_api.cpp
+    src/picture.cpp
     src/pose_history.cpp
     src/protocol.cpp
     src/video/annexb.cpp

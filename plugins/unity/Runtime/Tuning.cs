@@ -23,6 +23,22 @@ namespace Onlooker
         public const int DepthBits = 24;
         public const int Msaa = 4;
 
+        // The moment a frame is drawn for, when the runtime does not give
+        // it: how far ahead of the end of the frame's drawing it lies, and
+        // the frames a second. On a Quest 3 at 72 frames a second a tracked
+        // hand's pose is for a moment 21.0 ms after the frame's drawing ends
+        // (median of 1122 frames, 18.4 to 24.2 ms; desk run, 2026-12-13). A
+        // lead outside the two limits is taken as no answer (a frame is
+        // never shown before it is drawn, nor a fifth of a second after).
+        public const double DisplayLead = 0.021;
+        public const double MinDisplayLead = 0.0;
+        public const double MaxDisplayLead = 0.2;
+        public const float DisplayHz = 72f;
+        // How fast the gap between the hand's time and the head's follows
+        // what is seen: a tenth of the way each picture with a hand in
+        // view, so in a third of a second. Chosen.
+        public const double HandGapBlend = 0.1;
+
         // How long the room anchor may take to localize before the package
         // goes on without it (spike 5's 10 s).
         public const double AnchorTimeout = 10.0;

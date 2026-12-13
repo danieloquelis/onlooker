@@ -2,16 +2,25 @@
 
 What the headset and the phone say to each other.
 
-**Version 0** is described here. It is exactly what the spike 5 apps speak, and
-it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1 is version 0
-plus the changes listed at the end. Nothing in version 1 is built yet.
+**Version 0** is described here. It is what the spike 5 apps speak, with one
+change, and it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1
+is version 0 plus the changes listed at the end. Nothing in version 1 is built
+yet.
+
+The one change (2026-12-13) is what a video frame's timestamp means, and two
+bytes of the packet's header that say which pose the frame was drawn from
+("The timestamp and the pose age", below). It was made after step 6's first
+take (DESIGN.md, "Step 6's first take"). The spike 5 apps leave the two bytes
+at zero and stamp a frame with its pose's time; a receiver reads that as
+before.
 
 The two spike apps are throwaway code, but they are the truth for any detail
 this page leaves out. The two stand-ins are test tools built on the core's
 link, so their messages and timers are the core's. They leave out what a
 test does not need: the stand-in phone sends 30 poses a second, every one a
 key pose, with a fixed epoch, and never resets its tracking; the stand-in
-headset plays a recorded stream and never pairs again.
+headset plays a recorded stream, one packet for each picture the core asks
+for from made-up frames at 72 a second, and never pairs again.
 
 | Side | File |
 |---|---|
@@ -192,7 +201,7 @@ A header of 24 bytes, little-endian, then the payload.
 | 0 | 4 | The characters `OLV1` |
 | 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame |
 | 5 | 1 | Codec: 0 H.264, 1 HEVC |
-| 6 | 2 | Unused, zero |
+| 6 | 2 | Pose age: unsigned, in tenths of a millisecond. 0: not said |
 | 8 | 2 | Width of the picture in pixels |
 | 10 | 2 | Height of the picture in pixels (the colour half, see below) |
 | 12 | 4 | Payload length in bytes |
@@ -206,18 +215,49 @@ second. There are no frames that depend on later ones.
 The phone refuses payloads over 8 MiB and closes the connection on a bad
 header.
 
-### The timestamp is the whole synchronisation
+### The timestamp and the pose age
 
-The timestamp of a frame is the `pt` of the key pose it was rendered from. The
-headset passes it through the encoder as the frame's presentation time in
-whole microseconds, so it comes back equal to within a microsecond, not bit
-for bit.
+A frame's timestamp is the moment its content stands for, in the phone's
+clock: where things were, or were expected to be, at that moment. The phone
+lays the frame over the camera image it took nearest that moment.
 
-The phone keeps its last 24 key images (0.8 s) under their timestamps. When a
-frame arrives it looks for the image whose timestamp is within 2 ms and draws
-the two together. A frame with no match is dropped. No clock sync is involved,
-and delay in the network or the encoder cannot misalign the picture; it only
-makes it later.
+The headset does not draw from old tracking. It draws each of its frames
+for a moment a little ahead, when the frame is shown, and its hands are
+where it expects them then. So the headset picks, for each of the phone's
+key images, the one of its frames whose moment is nearest (DESIGN.md, "How
+one frame travels"), draws the extra view in it, and stamps the picture
+with that frame's moment: the headset's time for it plus the clock offset
+("Clocks"). The stamp is within half a headset frame of the key image's
+`pt`: 6.9 ms at 72 frames a second (measured: 2.9 ms median, 6.9 ms at
+most, desk run, 2026-12-13). The headset sends one picture for each key
+image and never two for the same one.
+
+The key image's time is not known when its picture is drawn: the phone's
+camera hands an image over some 41 ms after taking it. The headset works
+out the key images' rhythm from the key poses it has, and looks ahead.
+
+The pose age says which of the phone's poses the picture was drawn from:
+that pose's `pt` is the timestamp minus the age. It is the newest pose the
+headset had, some 70 to 90 ms before the timestamp (measured on the desk),
+and it need not be a key pose. The phone knows how its camera was turned
+then and how it is turned in the key image, and moves the picture by the
+difference before drawing it. An age of 0 means the headset does not say:
+the picture was drawn from the pose taken at the timestamp, and is drawn
+as it is. That is what spike 5's apps send. The longest age the field
+holds is 6.5 s; the headset draws nothing from a pose older than 0.5 s.
+
+The headset passes the timestamp through the encoder as the frame's
+presentation time in whole microseconds, so it comes back equal to within
+a microsecond, not bit for bit. The pose age does not go through the
+encoder; the sender keeps it beside the timestamp.
+
+The phone keeps its last 24 key images (0.8 s) under their times. When a
+frame arrives it looks for the image taken nearest the timestamp, within
+half the time between two key images. If that image is still to come,
+which is usual, the frame waits for it. A frame with no image is dropped.
+Delay in the network or the encoder cannot misalign the picture; it only
+makes it later. The clock offset now matters: an error in it moves every
+picture's moment by as much ("Clocks": it is good to a millisecond or two).
 
 ### The frame
 

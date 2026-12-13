@@ -31,8 +31,15 @@ public:
     // pose either side of the window is missing.
     bool speed(double t, double& metres_per_second) const;
 
-    // The newest tracking key pose later than phone time `after`.
-    bool newest_key(double after, PhonePose& pose) const;
+    // The newest pose, if the phone was tracking normally then. Poses can
+    // come out of order; the newest is the one with the latest time.
+    bool newest(PhonePose& pose) const;
+
+    // The rhythm of the phone's key images: the time of the newest key pose,
+    // and the time from one key image to the next. The period is taken from
+    // the last kKeysWatched key poses so that a key image the phone skipped
+    // does not stretch it. False until two key poses of this epoch have come.
+    bool key_rhythm(double& newest_key, double& period) const;
 
     const PhonePose* latest() const { return poses_.empty() ? nullptr : &poses_.back(); }
     int epoch() const { return epoch_; }

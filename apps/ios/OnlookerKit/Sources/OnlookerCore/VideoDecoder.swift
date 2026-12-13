@@ -3,7 +3,8 @@ import CoreVideo
 
 /// A decoded frame: colour on top, alpha below, each the picture's size.
 public struct DecodedFrame: @unchecked Sendable {
-    /// The phone time of the key pose the frame was rendered from.
+    /// The moment the picture's content stands for, phone clock, as its
+    /// packet's header gave it.
     public let timestamp: Double
     /// 4:2:0 bi-planar, video range. Twice the picture's height.
     public let pixelBuffer: CVPixelBuffer
@@ -37,6 +38,7 @@ public final class VideoDecoder {
         h.height = Int32(header.height)
         h.payload_size = UInt32(payload.count)
         h.timestamp = header.timestamp
+        h.pose_time = header.poseTime
         guard let base = payload.baseAddress else { return false }
         return try onlooker_decoder_decode(handle, &h, base).check()
     }

@@ -67,7 +67,8 @@ final class AppModel {
         guard let library else { startError = String(localized: "The app could not make its media folder."); return }
         guard let profile else { return }   // the pair screen says why
         do {
-            let session = try LiveSession(profile: profile, camera: ARCameraSource(), library: library, sink: display)
+            let session = try LiveSession(profile: profile, camera: ARCameraSource(), library: library, sink: display,
+                                          take: TakeLog())
             camera = CameraModel(session: session, library: library)
             session.start()
         } catch {

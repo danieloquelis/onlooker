@@ -1,13 +1,16 @@
 import AVFoundation
 import CoreImage
 import CoreVideo
+import OnlookerCore
+import simd
 import Testing
 @testable import OnlookerKit
 
 /// A decoded frame as the decoder gives it: 4:2:0 video range, colour (top)
 /// above alpha (bottom). Here: white content, solid on the left half of the
-/// picture and absent on the right.
-private func decodedFrame(width: Int, height: Int) throws -> CVPixelBuffer {
+/// picture and absent on the right; or, with `topHalf`, solid on the top
+/// half and absent below.
+private func decodedFrame(width: Int, height: Int, topHalf: Bool = false) throws -> CVPixelBuffer {
     var made: CVPixelBuffer?
     let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
     CVPixelBufferCreate(nil, width, 2 * height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &made)
@@ -19,7 +22,8 @@ private func decodedFrame(width: Int, height: Int) throws -> CVPixelBuffer {
     for y in 0..<(2 * height) {
         for x in 0..<width {
             // Colour: premultiplied, so black where alpha is 0. Alpha: 235 is 1, 16 is 0.
-            luma[y * lumaStride + x] = x < width / 2 ? 235 : 16
+            let solid = topHalf ? y % height < height / 2 : x < width / 2
+            luma[y * lumaStride + x] = solid ? 235 : 16
         }
     }
     let chroma = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!.assumingMemoryBound(to: UInt8.self)
@@ -51,6 +55,50 @@ private func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UIn
         #expect(right.r > 250 && right.g < 5 && right.b < 5)
         // Alpha one everywhere: adding images must not leave it at two.
         #expect(left.a == 255 && right.a == 255)
+    }
+
+    /// A correction that moves the picture 8 of its pixels to the right
+    /// moves the content's edge with it, and leaves the camera where the
+    /// moved picture no longer covers the image.
+    @Test func correctionMovesTheContentSideways() throws {
+        let video = try decodedFrame(width: 64, height: 48)
+        let camera = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 96))
+        let right = simd_float3x3(rows: [SIMD3(1, 0, 8), SIMD3(0, 1, 0), SIMD3(0, 0, 1)])
+        let out = try #require(PictureRenderer().render(Compositor.compose(video: video, over: camera, correction: right)))
+        // The edge was at 32 of the picture's pixels, 64 of the camera's; now at 40 and 80.
+        let before = pixel(out, x: 72, y: 48), after = pixel(out, x: 88, y: 48)
+        #expect(before.r > 250 && before.g > 250 && before.b > 250)
+        #expect(after.r > 250 && after.g < 5 && after.b < 5)
+        // The strip the picture moved away from has no content: the camera.
+        let uncovered = pixel(out, x: 6, y: 48)
+        #expect(uncovered.r > 250 && uncovered.g < 5 && uncovered.b < 5 && uncovered.a == 255)
+    }
+
+    /// Down in the picture (v counts from the top) is down on the screen.
+    @Test func correctionMovesTheContentDown() throws {
+        let video = try decodedFrame(width: 64, height: 48, topHalf: true)
+        let camera = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 96))
+        let renderer = PictureRenderer()
+        let plain = try #require(renderer.render(Compositor.compose(video: video, over: camera)))
+        // Rows of the buffer count from the top: content above row 48, camera below.
+        #expect(pixel(plain, x: 64, y: 40).g > 250 && pixel(plain, x: 64, y: 56).g < 5)
+        let down = simd_float3x3(rows: [SIMD3(1, 0, 0), SIMD3(0, 1, 6), SIMD3(0, 0, 1)])
+        let out = try #require(renderer.render(Compositor.compose(video: video, over: camera, correction: down)))
+        // 6 of the picture's pixels down is 12 of the camera's: the edge is at row 60.
+        #expect(pixel(out, x: 64, y: 56).g > 250 && pixel(out, x: 64, y: 64).g < 5)
+    }
+
+    /// The matrix from the core, for a phone that turned to its left: far
+    /// content belongs further right in the image.
+    @Test func correctionFromTwoRotations() throws {
+        let lens = Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440])
+        let left = simd_quatf(angle: 0.01, axis: [0, 1, 0])   // 0.57 degrees
+        let matrix = try #require(PictureCorrection.matrix(lens: lens, scale: 0.75, drawn: simd_quatf(angle: 0, axis: [0, 1, 0]),
+                                                           image: left))
+        let centre = matrix * SIMD3<Float>(720, 540, 1)
+        // 1500 * 0.75 pixels of focal length, times tan(0.01).
+        #expect(abs(centre.x / centre.z - (720 + 1125 * tan(0.01))) < 0.05)
+        #expect(abs(centre.y / centre.z - 540) < 0.05)
     }
 
     @Test func uprightTurnsAQuarter() {

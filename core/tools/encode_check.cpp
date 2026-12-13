@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
         }
         double before = now();
         status = onlooker_encoder_submit(encoder, source[size_t(i)].data(), source[size_t(i)].size(),
-                                         pattern::timestamp(i, s.fps));
+                                         pattern::timestamp(i, s.fps), pattern::timestamp(i, s.fps));
         if (status == ONLOOKER_OK) {
             submitted_at[size_t(i)] = before;
             copy.push_back(now() - before);

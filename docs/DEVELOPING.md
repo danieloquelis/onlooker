@@ -194,6 +194,34 @@ builds that. `TestAppSetup.Build` keeps whatever the project has. Either
 way the scene has two holes that show passthrough, one of each kind Meta
 documents.
 
+`TestAppMixed.Build` builds a second scene instead, for the take together
+(PLAN.md, step 6): what a real mixed reality app has, made only of Meta's
+parts. Interaction SDK's rig draws the wearer's hands and gives rays, poke,
+grab and distance grab; Meta's sample props (chess piece, key, doll) and
+six physics cubes fall onto the table nearest the wearer, found by MRUK
+from the headset's room scan; one dialog from Meta's UI set, whose first
+button drops the things again. Grabs, releases, knocks, the buttons and the
+drop play Interaction SDK's sample sounds. It needs Interaction SDK in the
+test project, TextMesh Pro's resources (the dialog's text; without them
+every frame throws), and three more files copied:
+
+```sh
+# in Packages/manifest.json: "com.meta.xr.sdk.interaction.ovr": "210.0.0"
+# once per project; ImportPackage from a script does nothing in batch mode
+"$UNITY" -batchmode -nographics -projectPath "$PWD" -quit \
+    -importPackage "$(ls -d Library/PackageCache/com.unity.ugui@*)/Package Resources/TMP Essential Resources.unitypackage"
+cp $T/TestAppMixed.cs Assets/Editor/ && cp $T/TestAppRoom.cs $T/TestAppSounds.cs Assets/
+"$UNITY" -batchmode -nographics -projectPath "$PWD" \
+    -executeMethod TestAppMixed.Build -logFile Logs/mixed.log
+grep -E "TESTAPP|error CS|Onlooker:" Logs/mixed.log
+```
+
+On first start the app asks for spatial data (the room's scan); the wearer
+answers. Without a scan, or refused, a table of the scene's own stands in
+front of the wearer after 20 s. Hand tracking must be on in the headset's
+settings. The other builds leave hands and the room off, as before, so the
+bench is unchanged. The app's log lines start with `TESTAPP`.
+
 A build that has a material on URP's Lit shader takes about 25 minutes:
 with the template's settings Unity enumerates some 36 billion variants of
 it, on every build, not only the first. The test app's objects use URP's
@@ -202,6 +230,17 @@ asset, so the app renders with Unity's built-in pipeline even though URP is
 installed; the test app's setup picks an unlit shader of whichever pipeline
 is in use and logs it (`TESTAPP_PIPELINE`). The URP build's bench load is
 on Simple Lit for the same reason.
+
+Meta's own assets reach URP Lit too, by shaders that borrow its passes
+(`UsePass`): Meta/Lit on the controller models, MRUKLit on the sample rooms
+inside MRUK's prefab. One of them in the mixed scene meant 72 to 108 billion
+variants, over an hour (2026-12-13). The mixed scene's setup loads the room
+from the device only, swaps those materials for Standard copies, and stops
+before the long part of the build if anything in the scene still reaches
+URP Lit (`TESTAPP_MIXED nothing in the scene reaches URP Lit`). Built so,
+the whole build takes about 2 minutes 30 seconds on this Mac (2026-12-13).
+The three errors Unity counts at the end are IL2CPP notes about TextMesh
+Pro, not failures.
 
 A Unity build for Android stops the Mac's adb server. When it starts again
 the headset asks the wearer to allow this computer once more, unless "Always
@@ -283,7 +322,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 19 tests, about 5 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 28 tests, about 5 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -347,19 +386,32 @@ core's link:
 ```sh
 # Phone stand-in: answers hellos and pings, sends a fixed pose 30 times a
 # second, receives the video and decodes it, prints rates and ages.
-core/build/onlooker_fake_phone [--seconds n] [--save stream.olv]
-# then start the headset app with:  --es debug <this computer's address>
+# --camera-delay: each pose is of a camera image taken that many ms before
+# it is sent, as a real phone's is (41 ms on the iPhone 15 Pro).
+core/build/onlooker_fake_phone [--seconds n] [--camera-delay ms] [--save stream.olv]
+# then start the headset app with:  --es onlooker_debug <this computer's address>
 
-# Headset stand-in: says hello, pings, and answers each key pose with the
-# next packet of a recorded stream, stamped with the pose's time.
-core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n]
+# Headset stand-in: says hello, pings, and makes up frames (--hz, 72 a
+# second) that are shown --lead ms after they are drawn (40). It asks the
+# core which frame to draw each picture in, as the Unity package does, and
+# sends the next packet of a recorded stream as that picture.
+core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n] [--hz n] [--lead ms]
 
 # The two against each other on this Mac:
-core/build/onlooker_fake_phone --seconds 24 &
+core/build/onlooker_fake_phone --seconds 24 --camera-delay 41 &
 core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv --seconds 20
 ```
 
 Both print a summary at the end. `--control` and `--video` change the ports.
+The phone stand-in's summary judges the pictures' times (PROTOCOL.md, "The
+timestamp and the pose age"): how far each picture's moment is from its key
+image, key images that got two pictures or none, and whether each picture
+names a pose the stand-in sent. Run on this Mac, 2026-12-13: 3.3 ms
+(median), 6.2 ms at most, none with two, none without.
+
+The headset stand-in also runs against the app on the phone: start the app,
+leave it in front and unlocked, and give the phone's address. The phone's
+take log then says what the app did with each picture (below).
 The spike's Python stand-ins in `spikes/05-hardware-encode/` are what these
 replace.
 
@@ -399,9 +451,85 @@ exactly what to do in it. What has worked:
 5. For a measurement of the alignment: at the end, somewhere else in the
    room, turn the screen back to the headset for a few seconds.
 
-Then pull the headset's log and the phone's recording and look at both. Take
-frames out of the recording and look at them: fast movement (does content lag
-the camera image?), the last position (is content still on its spots?).
+Step 6's take (2026-12-13) asked for this, word for word: sit where you
+film; the phone held still about 1 m in front, screen to the headset, until
+the code closes by itself; phone onto the tripod, start recording; for about
+30 s pick up a cube and wave that hand side to side fast, the same with both
+hands empty, press the dialog's button once; stop recording; then take the
+phone about 2 m (two big steps) from where it paired, tap the headset chip
+at the top to show the code, and look at it for 3 to 4 s. In that take the
+re-scan was done 0.5 m away, not 2 m: say the distance more plainly next
+time (for example, "across the room, by the door").
+
+The second take adds one thing, before the phone goes on the tripod: with
+the code closed, hold the phone in one hand, in view of the headset, the
+fingers visible to it, and wave it side to side for about 10 s, as fast as
+is comfortable. The phone knows where it was at every moment, so the hand
+carrying it is a hand whose true path is known: `take.py` sets the drawn
+hand against it and says how many milliseconds the headset's hands run
+ahead of or behind the moment each picture carries. Nothing else measures
+that.
+
+Before the take: clear the headset's old take logs (`a shell rm -rf
+/sdcard/Android/data/dev.onlooker.testapp/files/onlooker`), so the take's
+is the only one. The wearer unplugs the headset to wear it; it must be
+plugged in again before its log can be fetched.
+
+Then fetch both take logs and the recording, as below, and look at the
+stills `take.py` writes: fast movement (does content lag the camera image?),
+the last position (is content still on its spots?).
+
+### The take logs and the four numbers
+
+Both apps write a take log, one JSON line for each thing that happened:
+the headset to `/sdcard/Android/data/<package>/files/onlooker/`, the phone
+to its Documents/Logs, one file each time the app starts. The headset's
+lines the core's replay reads keep the spike's format, so a take also
+replays through the aligner. After a take, fetch the logs and the video:
+
+```sh
+adb -s <headset serial> pull /sdcard/Android/data/dev.onlooker.testapp/files/onlooker <out>/
+xcrun devicectl device copy from --device <phone identifier> \
+    --domain-type appDataContainer --domain-identifier dev.onlooker.app \
+    --source Documents --destination <out>/phone
+tools/take.py --headset <out>/onlooker/take-<...>.jsonl --phone <out>/phone/Logs/take-<...>.jsonl \
+    --video <out>/phone/Media/Onlooker-<...>.mov --stills <out>/stills
+core/build/onlooker_replay <out>/onlooker/take-<...>.jsonl
+```
+
+`take.py` gives step 6's four numbers against their marks (PLAN.md), for
+the one recording named by `--video` (each recording is judged on its own),
+and writes out the video frames where a hand missed most, to be looked at.
+The hand figure is the hand's speed times the gap between the moment the
+picture carries and the camera image under it, plus the hands' own timing
+when the take has the phone waved in a hand (above). Without that stretch
+the figure is from the times alone. For the first take's logs (2026-12-13,
+no `key` in a frame's line) it is the old one: how much later the picture
+was drawn than its camera image.
+
+What the lines of a picture say, the ones the judging reads:
+
+| Log | Line | Fields |
+|---|---|---|
+| Headset | `frame` | `ht` when its drawing ended (headset clock); `pt` the moment it carries and `key` the key image it was drawn for (phone clock); `from` the time of the phone pose it was drawn from; `dt` the moment in the headset's clock; `off` the clock offset; `lh`, `rh` the hands, in the core's axes; `lt`, `rt` the two times the headset states for each hand (asked for, seen) |
+| Phone | `picture` | `pt` when it was shown; `for` the moment it carries; `image` the time of the camera image under it; `from` its pose's time; `turn` how far the phone turned between the two, in degrees, and `turned` whether the picture was moved for it; `waited` how long it waited for its camera image |
+| Phone | `unmatched` | `for` the moment; `why` |
+
+Take logs from a test app built before the fix of 2026-12-13 (the one on
+the headset then, and the take's) have the aligner's lines (`fit`, `lock`,
+`check`) in the core's axes, and replay as some 54 degrees out. Build and
+install the test app again before the next take.
+Turn them into Unity's axes first: heading negated, z of `offset`,
+`centre`, `c` and `pred` negated. The take of 2026-12-13 is kept so
+converted, next to the original, on this Mac only (`build/takes/`, not
+committed: the logs carry the phone's address and the videos show the
+user).
+The headset's system log is no record of a take: other services fill its
+buffer, and a take's start had left it within minutes (2026-12-13).
+
+A desk run against the stand-in: a headset that has just woken may not
+start the app (no process, the shell takes over after some 15 s). Wake it,
+wait a few seconds, then start the app; check `pidof` before relying on it.
 
 Batch the questions. Each take costs the user a few minutes; a run on the desk
 costs nothing.

@@ -4,6 +4,7 @@ import Foundation
 import OnlookerCore
 import os
 import Synchronization
+import simd
 
 /// Where the pictures go to be seen: the camera screen.
 public protocol PictureSink: AnyObject, Sendable {
@@ -18,13 +19,18 @@ public protocol PictureSink: AnyObject, Sendable {
 ///   for anything else: the headset's pairing needs them all (60 a second;
 ///   21 a second stalled it, 2026-12-13).
 /// - Key frames (a render thread): every second frame's image is scaled and
-///   kept. If the thread is still busy, that frame is not a key frame and the
-///   next one is tried: a pose is never held back for an image.
+///   kept, with how the camera was turned. If the thread is still busy, that
+///   frame is not a key frame and the next one is tried: a pose is never
+///   held back for an image.
 /// - Video (a thread of its own): the headset's packets are decoded, every
 ///   one, in order.
-/// - Pictures (a render thread): each decoded frame is laid over the key
-///   frame it was rendered for, and the result is shown, recorded and, when
-///   asked, saved as a photo. Until pictures arrive, the plain camera is shown.
+/// - Pictures (a render thread): each decoded frame stands for a moment
+///   (DESIGN.md, "How one frame travels"). It is laid over the key frame
+///   taken nearest that moment, turned by as much as the phone turned since
+///   the pose it was drawn from, and the result is shown, recorded and, when
+///   asked, saved as a photo. A picture mostly gets here before its camera
+///   image does, and waits for it. Until pictures arrive, the plain camera
+///   is shown.
 public final class LiveSession: @unchecked Sendable {
     public let statuses: AsyncStream<LiveStatus>
 
@@ -35,7 +41,8 @@ public final class LiveSession: @unchecked Sendable {
     private let link: PhoneLink
     private let key = SessionKey.make()
     private let renderer = PictureRenderer()
-    private let keyFrames = KeyFrameStore<FrozenPixelBuffer>()
+    private let keyFrames = KeyFrameStore<KeyImage>()
+    private let poses = PoseStore()
     private let frameThread = WorkThread(name: "dev.onlooker.frames")
     private let keyFrameThread = WorkThread(name: "dev.onlooker.key-frames")
     private let pictureThread = WorkThread(name: "dev.onlooker.pictures")
@@ -43,7 +50,30 @@ public final class LiveSession: @unchecked Sendable {
     private let continuation: AsyncStream<LiveStatus>.Continuation
     private let running = Atomic<Bool>(false)
     private let log = Logger(subsystem: "dev.onlooker.app", category: "session")
+    private let take: TakeLog?
     private var statusTimer: DispatchSourceTimer?
+
+    /// A kept camera image, with the camera's rotation and lens when it was taken.
+    private struct KeyImage: Sendable {
+        let image: FrozenPixelBuffer
+        let rotation: simd_quatf
+        let lens: Lens
+    }
+
+    /// A decoded picture on its way to the screen.
+    private struct Arrival: @unchecked Sendable {
+        let frame: DecodedFrame
+        /// The time of the phone pose it was drawn from; the frame's own
+        /// time if the headset did not say.
+        let poseTime: Double
+        let since: Double
+    }
+
+    /// What the take log says of a picture shown.
+    private struct Shown {
+        let moment, poseTime, turn, waited: Double
+        let turned: Bool
+    }
 
     /// Everything the queues share.
     private struct Shared {
@@ -61,6 +91,8 @@ public final class LiveSession: @unchecked Sendable {
         var pairings = 0
         var aligned = false
         var headsetPairing: HeadsetPairing?
+        var pairingURL: String?
+        var linkState: PhoneLinkState?
         /// Counted since the last report (`Tuning.reportInterval`).
         var counts = Counts()
     }
@@ -76,14 +108,16 @@ public final class LiveSession: @unchecked Sendable {
     private let shared = Mutex(Shared())
 
     /// Only on the picture thread.
+    private var held: [Arrival] = []
     private var recorder: TakeRecorder?
     private var recordingStart: Double?
     private var photoRequests: [CheckedContinuation<MediaItem?, Never>] = []
 
-    /// Ports 0 are the protocol's; tests pass others.
+    /// Ports 0 are the protocol's; tests pass others. `take` nil: no take log.
     public init(profile: PhoneProfile, camera: CameraSource, library: MediaLibrary, sink: PictureSink,
-                controlPort: Int = 0, videoPort: Int = 0) throws {
+                take: TakeLog? = nil, controlPort: Int = 0, videoPort: Int = 0) throws {
         self.profile = profile
+        self.take = take
         self.camera = camera
         self.library = library
         self.sink = sink
@@ -99,6 +133,7 @@ public final class LiveSession: @unchecked Sendable {
     public func start() {
         guard !running.exchange(true, ordering: .relaxed) else { return }
         log.info("core \(Core.version, privacy: .public), \(self.profile.name, privacy: .public)")
+        take?.write("start", ["core": Core.version, "model": profile.identifier])
         camera.start { [weak self] frame in self?.handOver(frame) }
         let thread = Thread { [weak self] in self?.videoLoop() }
         thread.name = "dev.onlooker.video"
@@ -129,8 +164,10 @@ public final class LiveSession: @unchecked Sendable {
     public func startRecording(settings: TakeRecorder.Settings = .init()) {
         pictureThread.run { [self] in
             guard recorder == nil else { return }
-            recorder = TakeRecorder(url: library.newVideoURL(), settings: settings)
+            let url = library.newVideoURL()
+            recorder = TakeRecorder(url: url, settings: settings)
             recordingStart = PhoneClock.now
+            take?.write("record", ["file": url.lastPathComponent])
         }
     }
 
@@ -139,6 +176,7 @@ public final class LiveSession: @unchecked Sendable {
         let done: TakeRecorder? = await withCheckedContinuation { result in
             pictureThread.run { [self] in
                 result.resume(returning: recorder)
+                take?.write("recordEnd", ["dropped": recorder?.dropped ?? 0])
                 recorder = nil
                 recordingStart = nil
             }
@@ -207,6 +245,7 @@ public final class LiveSession: @unchecked Sendable {
             width = s.pictureWidth
         }
         if newLens { try? sendDetails(lens: frame.lens) }
+        poses.add(frame.rotation, at: frame.timestamp)
         switch broke {
         case let .jump(size)?: log.notice("tracking jumped \(Int(size * 1000)) mm, epoch \(epoch)")
         case .resumed?: log.notice("tracking back after a spell, epoch \(epoch)")
@@ -218,9 +257,10 @@ public final class LiveSession: @unchecked Sendable {
         var isKey = false
         if keyDue {
             let image = FrozenPixelBuffer(frame.image), time = frame.timestamp
+            let rotation = frame.rotation, lens = frame.lens
             let keyWidth = width, plainCamera = showCamera
             isKey = keyFrameThread.tryRun(limit: 1) { [self] in
-                keepKeyFrame(image, at: time, width: keyWidth, showCamera: plainCamera)
+                keepKeyFrame(image, at: time, rotation: rotation, lens: lens, width: keyWidth, showCamera: plainCamera)
             }
             let accepted = isKey
             shared.withLock { s in
@@ -236,15 +276,21 @@ public final class LiveSession: @unchecked Sendable {
     }
 
     /// On the key frame thread.
-    private func keepKeyFrame(_ image: FrozenPixelBuffer, at time: Double, width: Int, showCamera: Bool) {
+    private func keepKeyFrame(_ image: FrozenPixelBuffer, at time: Double, rotation: simd_quatf, lens: Lens,
+                              width: Int, showCamera: Bool) {
         guard let buffer = renderer.keyFrame(from: image.buffer, width: width) else { return }
         let kept = FrozenPixelBuffer(buffer)
-        keyFrames.add(kept, at: time)
-        // Until the headset's pictures come, the plain camera is the picture.
-        guard showCamera else { return }
+        keyFrames.add(KeyImage(image: kept, rotation: rotation, lens: lens), at: time)
         pictureThread.run { [self] in
-            if let picture = renderer.render(Compositor.upright(CIImage(cvPixelBuffer: kept.buffer))) {
-                present(picture, time: time, composited: false)
+            // Pictures that were waiting for this image.
+            if !held.isEmpty {
+                let waiting = held
+                held.removeAll()
+                waiting.forEach(place)
+            }
+            // Until the headset's pictures come, the plain camera is the picture.
+            if showCamera, let picture = renderer.render(Compositor.upright(CIImage(cvPixelBuffer: kept.buffer))) {
+                present(picture, time: time, shown: nil)
             }
         }
     }
@@ -254,10 +300,13 @@ public final class LiveSession: @unchecked Sendable {
             switch event {
             case let .hello(address, reset, _):
                 log.info("hello from the headset\(reset ? ", a new pairing" : "", privacy: .public)")
+                take?.write("hello", at: now, ["reset": reset])
                 if reset {
                     // A new pairing starts from a clean map, with nothing kept from before.
                     camera.restartTracking()
                     keyFrames.removeAll()
+                    poses.removeAll()
+                    pictureThread.run { [self] in held.removeAll() }
                     shared.withLock { s in
                         s.epoch.restart()
                         s.lostPlace = false
@@ -270,8 +319,10 @@ public final class LiveSession: @unchecked Sendable {
                 _ = address
             case .videoOpened:
                 log.info("video opened")
+                take?.write("videoOpen", at: now)
             case .videoClosed:
                 log.info("video closed")
+                take?.write("videoClose", at: now)
             }
         }
     }
@@ -289,13 +340,24 @@ public final class LiveSession: @unchecked Sendable {
             log.fault("no decoder: \(String(describing: error), privacy: .public)")
             return
         }
+        // The decoder carries one time through; the pose's waits here for
+        // the frame to come out.
+        var poseTimes: [(moment: Double, pose: Double)] = []
         while running.load(ordering: .relaxed) {
             var any = false
             do {
                 while try link.takeVideoPacket({ header, payload in
                     shared.withLock { $0.pictureWidth = header.width }
+                    if header.kind != .settings {
+                        poseTimes.append((header.timestamp, header.poseTime))
+                        if poseTimes.count > Tuning.picturesHeld { poseTimes.removeFirst() }
+                    }
                     try decoder.decode(header, payload: payload)
-                    while let frame = try decoder.nextFrame() { arrived(frame) }
+                    while let frame = try decoder.nextFrame() {
+                        let pose = poseTimes.first { $0.moment == frame.timestamp }?.pose ?? frame.timestamp
+                        poseTimes.removeAll { $0.moment <= frame.timestamp }
+                        arrived(frame, poseTime: pose)
+                    }
                 }) { any = true }
             } catch {
                 log.error("video: \(String(describing: error), privacy: .public)")
@@ -306,31 +368,72 @@ public final class LiveSession: @unchecked Sendable {
     }
 
     /// A decoded frame. Drawing may be skipped when it falls behind; decoding may not.
-    private func arrived(_ frame: DecodedFrame) {
+    private func arrived(_ frame: DecodedFrame, poseTime: Double) {
         let busy = shared.withLock { s -> Bool in
             if s.waiting >= Tuning.framesWaiting { s.skipped += 1; return true }
             s.waiting += 1
             return false
         }
         guard !busy else { return }
+        let arrival = Arrival(frame: frame, poseTime: poseTime, since: PhoneClock.now)
         pictureThread.run { [self] in
             defer { shared.withLock { $0.waiting -= 1 } }
-            guard let camera = keyFrames.image(at: frame.timestamp) else {
-                shared.withLock { $0.unmatched += 1; $0.counts.unmatched += 1 }
-                return
-            }
-            let composed = Compositor.compose(video: frame.pixelBuffer, over: CIImage(cvPixelBuffer: camera.buffer))
-            if let picture = renderer.render(Compositor.upright(composed)) {
-                present(picture, time: frame.timestamp, composited: true)
-            }
+            place(arrival)
         }
     }
 
     // MARK: pictures (picture thread only)
 
-    private func present(_ picture: CVPixelBuffer, time: Double, composited: Bool) {
+    /// Draws a picture over its camera image, holds it until that image
+    /// comes, or gives it up.
+    private func place(_ arrival: Arrival) {
+        switch keyFrames.match(arrival.frame.timestamp) {
+        case let .found(key, time):
+            draw(arrival, over: key, takenAt: time)
+        case .wait:
+            held.append(arrival)
+            if held.count > Tuning.picturesHeld { giveUp(held.removeFirst(), why: "its camera image never came") }
+        case .none:
+            giveUp(arrival, why: "no camera image kept for its moment")
+        }
+    }
+
+    private func giveUp(_ arrival: Arrival, why: String) {
+        shared.withLock { $0.unmatched += 1; $0.counts.unmatched += 1 }
+        take?.write("unmatched", ["for": arrival.frame.timestamp, "why": why])
+    }
+
+    private func draw(_ arrival: Arrival, over key: KeyImage, takenAt time: Double) {
+        let frame = arrival.frame
+        // How far the phone turned between the pose the picture was drawn
+        // from and this image; undone if it is worth undoing.
+        var correction: simd_float3x3?
+        var turn = 0.0
+        if arrival.poseTime != frame.timestamp, let drawn = poses.rotation(at: arrival.poseTime) {
+            let between = key.rotation.inverse * drawn
+            turn = Double(2 * atan2(simd_length(between.imag), abs(between.real))) * 180 / .pi
+            if turn >= Tuning.turnWorthUndoing {
+                let scale = Float(CVPixelBufferGetWidth(frame.pixelBuffer)) / key.lens.imageSize.x
+                correction = PictureCorrection.matrix(lens: key.lens, scale: scale, drawn: drawn, image: key.rotation)
+            }
+        }
+        let composed = Compositor.compose(video: frame.pixelBuffer, over: CIImage(cvPixelBuffer: key.image.buffer),
+                                          correction: correction)
+        guard let picture = renderer.render(Compositor.upright(composed)) else { return }
+        present(picture, time: time, shown: Shown(
+            moment: frame.timestamp, poseTime: arrival.poseTime, turn: turn, waited: PhoneClock.now - arrival.since,
+            turned: correction != nil))
+    }
+
+    /// `time`: when the camera image in the picture was taken. `shown`: nil
+    /// for the plain camera.
+    private func present(_ picture: CVPixelBuffer, time: Double, shown: Shown?) {
         let now = PhoneClock.now
-        if composited {
+        if let shown {
+            take?.write("picture", at: now, [
+                "for": shown.moment, "image": time, "from": shown.poseTime, "turn": shown.turn, "turned": shown.turned,
+                "waited": shown.waited, "recording": recorder != nil,
+            ])
             shared.withLock { s in
                 s.lastPicture = now
                 s.aligned = true
@@ -352,6 +455,7 @@ public final class LiveSession: @unchecked Sendable {
             let requests = photoRequests
             photoRequests.removeAll()
             let item = renderer.heif(of: picture).flatMap { try? library.savePhoto($0) }
+            take?.write("photo", at: now, ["for": time, "file": item?.url.lastPathComponent ?? "none"])
             requests.forEach { $0.resume(returning: item) }
         }
     }
@@ -406,13 +510,32 @@ public final class LiveSession: @unchecked Sendable {
             s.pictures = 0
             s.delaySum = 0
             s.delayCount = 0
+            if let linkState, linkState != s.linkState {
+                s.linkState = linkState
+                take?.write("link", at: now, [
+                    "headset": linkState.headset != nil, "video": linkState.videoOpen,
+                    "pairing": linkState.headsetPairing.map { String(describing: $0.stage) } ?? "unknown",
+                    "locks": linkState.headsetPairing?.locks ?? 0,
+                    "hellos": linkState.hellos, "pings": linkState.pings, "poses": linkState.posesSent,
+                    "packets": linkState.videoPackets, "dropped": linkState.videoDropped,
+                ])
+            }
             if now - s.counts.since >= Tuning.reportInterval {
+                let c = s.counts
+                take?.write("counts", at: now, [
+                    "since": c.since, "frames": c.frames, "framesBusy": c.framesBusy, "keyFrames": c.keyFrames,
+                    "keyFramesBusy": c.keyFramesBusy, "pictures": c.pictures, "unmatched": c.unmatched, "breaks": c.breaks,
+                ])
                 report(s.counts, until: now)
                 s.counts = Counts()
             }
         }
         if let address {
             status.pairingURL = try? PairingCode(host: address, key: key, sizeMillimetres: Tuning.qrMillimetres).url()
+        }
+        let url = status.pairingURL.map { String(describing: $0) }
+        if shared.withLock({ s in defer { s.pairingURL = url }; return s.pairingURL != url }) {
+            take?.write("code", at: now, ["shown": url != nil])
         }
         let report = status
         pictureThread.run { [self] in

@@ -12,9 +12,26 @@ public enum Tuning {
     /// How many key frames are kept: 24, 1.6 s at 15 a second (spike 5).
     /// The longest a picture has taken to arrive is 263 ms (DESIGN.md, "Link").
     public static let keyFramesKept = 24
-    /// A decoded frame belongs to the key frame whose time is within this.
-    /// The wire carries times to five decimals (PROTOCOL.md, `pose`).
-    public static let keyFrameMatch: Double = 0.002
+    /// The time from one key frame to the next, until two are kept to read
+    /// it from: every second frame of a camera at 60 a second.
+    public static let keyFrameSpacing: Double = 1.0 / 30
+    /// At most this many pictures wait for their camera image; with more,
+    /// the oldest is dropped. A picture gets here some 40 ms before its
+    /// image does (worked out from step 6's first take: the camera hands a
+    /// frame over 41 ms after taking it), so one or two wait at a time.
+    public static let picturesHeld = 4
+    /// The camera's rotation is kept for this many frames: 2 s at 60 a
+    /// second. A picture says which pose it was drawn from; that pose was
+    /// some 90 ms before the picture's moment, 195 ms at most on the desk.
+    public static let posesKept = 120
+    /// A turn of the phone smaller than this, between the pose a picture was
+    /// drawn from and its camera image, is left alone: 0.005 degrees is a
+    /// tenth of a pixel in a picture 1440 wide, and a tripod stays under it.
+    public static let turnWorthUndoing: Double = 0.005
+    /// A picture's pose is the kept one whose time is within this. The
+    /// header carries the time to a tenth of a millisecond (PROTOCOL.md,
+    /// "Packet"); frames are 16.7 ms apart.
+    public static let poseMatch: Double = 0.001
 
     /// The picture's width when the headset has not said yet (spike 5's 1440).
     public static let defaultPictureWidth = 1440

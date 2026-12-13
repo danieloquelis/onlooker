@@ -68,12 +68,13 @@ onlooker_status onlooker_encoder_create(const onlooker_encoder_settings* s, onlo
 
 void onlooker_encoder_destroy(onlooker_encoder* encoder) { delete encoder; }
 
-onlooker_status onlooker_encoder_submit(onlooker_encoder* e, const uint8_t* frame, size_t size, double timestamp) {
-    if (!e || !frame || !std::isfinite(timestamp) || timestamp < 0 ||
+onlooker_status onlooker_encoder_submit(onlooker_encoder* e, const uint8_t* frame, size_t size, double timestamp,
+                                        double pose_time) {
+    if (!e || !frame || !std::isfinite(timestamp) || timestamp < 0 || !std::isfinite(pose_time) ||
         size != onlooker::video::packed_frame_bytes(e->settings.width, e->settings.height))
         return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        switch (e->encoder->submit(frame, timestamp)) {
+        switch (e->encoder->submit(frame, timestamp, pose_time)) {
             case onlooker::video::Submit::Taken: return ONLOOKER_OK;
             case onlooker::video::Submit::NoRoom: return ONLOOKER_NO_RESULT;
             case onlooker::video::Submit::Failed: break;

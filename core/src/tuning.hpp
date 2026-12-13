@@ -28,6 +28,25 @@ constexpr double kSpeedHalfWindow = 0.05;      // seconds
 constexpr int kPosesKept = 900;
 constexpr int kPosesDropped = 300;
 
+// ---- Pictures (DESIGN.md "How one frame travels")
+
+// The newest pose is looked for among this many of the last to arrive: over
+// UDP a pose can overtake another by a place or two. Chosen, not measured.
+constexpr int kNewestWindow = 8;
+// The rhythm of the phone's key images is read from this many key poses.
+// Chosen, not measured: a quarter of a second at 30 a second.
+constexpr int kKeysWatched = 8;
+// Key images closer together or further apart than this are no rhythm.
+// Chosen: 240 a second is faster than any phone camera, 2 a second slower
+// than any picture worth sending.
+constexpr double kMinKeyPeriod = 1.0 / 240;    // seconds
+constexpr double kMaxKeyPeriod = 0.5;          // seconds
+// No picture is drawn from a pose older than this at the moment the
+// picture stands for: the phone has stopped sending. In step 6's first take
+// the newest pose was 50 ms old when the headset rendered (median; 80 ms at
+// most), and a picture stands for a moment some 40 ms after that. Chosen.
+constexpr double kMaxPoseAge = 0.5;            // seconds
+
 // ---- QR readings (DESIGN.md "Inputs")
 
 // The head's speed limits (in the tracker's profile) look this far back.

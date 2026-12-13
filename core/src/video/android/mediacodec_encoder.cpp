@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <vector>
 
 #include "../encoder.hpp"
@@ -134,7 +135,7 @@ public:
         return true;
     }
 
-    Submit submit(const uint8_t* packed, double timestamp) override {
+    Submit submit(const uint8_t* packed, double timestamp, double pose_time) override {
         if (failed_) return Submit::Failed;
         ssize_t index = AMediaCodec_dequeueInputBuffer(codec_, 0);
         if (index == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
@@ -147,12 +148,16 @@ public:
         if (!buffer || !copy_packed(packed, settings_.width, settings_.height, info_.layout, buffer, capacity))
             return fail();
         // Whole microseconds: the timestamp comes back within a microsecond
-        // (PROTOCOL.md, "The timestamp is the whole synchronisation").
+        // (PROTOCOL.md, "The timestamp and the pose age").
         auto micros = static_cast<uint64_t>(std::llround(timestamp * 1e6));
         // The whole buffer, as the Java class queued it: the encoder's own
         // padding included.
         if (AMediaCodec_queueInputBuffer(codec_, static_cast<size_t>(index), 0, capacity, micros, 0) != AMEDIA_OK)
             return fail();
+        // The encoder carries one time through. The pose's waits here for
+        // the frame to come out.
+        waiting_.push_back({static_cast<int64_t>(micros), pose_time});
+        if (waiting_.size() > kWaitingKept) waiting_.pop_front();
         info_.submitted++;
         return Submit::Taken;
     }
@@ -202,6 +207,16 @@ private:
         h.height = settings_.height;
         h.payload_size = static_cast<uint32_t>(size);
         h.timestamp = static_cast<double>(out.presentationTimeUs) / 1e6;
+        h.pose_time = h.timestamp;   // not said, unless the frame's is found
+        if (!settings) {
+            // Frames come out in the order they went in; the ones before
+            // this one are done with.
+            while (!waiting_.empty() && waiting_.front().micros < out.presentationTimeUs) waiting_.pop_front();
+            if (!waiting_.empty() && waiting_.front().micros == out.presentationTimeUs) {
+                h.pose_time = waiting_.front().pose_time;
+                waiting_.pop_front();
+            }
+        }
         packet_.resize(ONLOOKER_VIDEO_HEADER_SIZE + size);
         onlooker_video_header_write(&h, packet_.data());
         std::memcpy(packet_.data() + ONLOOKER_VIDEO_HEADER_SIZE, payload, size);
@@ -216,6 +231,15 @@ private:
     AMediaCodec* codec_;
     EncoderInfo info_;
     std::vector<uint8_t> packet_;
+    // The pose times of frames still inside the encoder, under the
+    // presentation times they went in with. A hardware encoder holds a
+    // frame or two; 16 is room to spare.
+    struct Waiting {
+        int64_t micros;
+        double pose_time;
+    };
+    static constexpr size_t kWaitingKept = 16;
+    std::deque<Waiting> waiting_;
     bool failed_ = false;
 };
 

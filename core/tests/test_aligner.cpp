@@ -303,18 +303,95 @@ TEST(aligner, a_jump_refits_the_offset_at_once) {
     }
 }
 
-TEST(aligner, key_pose_in_headset_coordinates) {
+// The headset's frames as the Quest draws them: 72 a second, each for a
+// display time some 40 ms ahead.
+struct Frames {
+    double period = 1.0 / 72;
+    double lead = 0.04;
+    double after = 0;
+    std::vector<Aligner::Picture> drawn;
+    std::vector<double> content;
+
+    // Runs the session a frame at a time and asks for a picture in each.
+    void run(Session& s, double seconds, double least_gap = 1.0 / 30) {
+        double end = s.now + seconds;
+        while (s.now < end) {
+            s.run(period);
+            double at = s.now + lead + s.clock_offset;
+            Aligner::Picture p;
+            if (!s.aligner.picture(at, period, after, least_gap, p)) continue;
+            after = p.key_time;
+            drawn.push_back(p);
+            content.push_back(at);
+        }
+    }
+};
+
+TEST(aligner, one_picture_for_each_key_image) {
+    Session s;
+    s.path = [](double t) { return Vec3{0.1 * t, 1.2, 0.5}; };   // the phone moves, 10 cm a second
+    s.run(1);
+    Frames f;
+    f.run(s, 0.5);
+    CHECK(f.drawn.empty());   // no alignment yet
+    s.aligner.force(s.truth, s.now);
+    f.run(s, 2);
+    // 30 key images a second: 60 pictures in 2 s, give or take the ends.
+    CHECK(f.drawn.size() >= 59 && f.drawn.size() <= 61);
+    for (size_t i = 0; i < f.drawn.size(); i++) {
+        const Aligner::Picture& p = f.drawn[i];
+        // Each is drawn in the frame nearest its key image: within half a
+        // frame. The first may be later: no earlier frame could draw it.
+        CHECK_NEAR(f.content[i], p.key_time, (i > 0 ? f.period / 2 : 1.0 / 60) + 1e-9);
+        // A key time is one of the phone's: a whole number of 30ths in its clock.
+        double steps = (p.key_time - s.clock_offset) * 30;
+        CHECK_NEAR(steps, std::round(steps), 1e-6);
+        if (i > 0) CHECK_NEAR(p.key_time - f.drawn[i - 1].key_time, 1.0 / 30, 1e-9);   // none twice, none skipped
+        // The pose is one the phone sent, the newest then, in headset coordinates.
+        CHECK(p.pose_time < f.content[i] - f.lead + 1e-9 && p.pose_time > f.content[i] - f.lead - 1.0 / 60 - f.period);
+        CHECK_NEAR(length(p.position - s.truth.apply(s.path(p.pose_time))), 0, 1e-9);
+        CHECK_NEAR(angle_between(p.rotation, s.truth.apply(s.rotation)), 0, 1e-4);
+    }
+}
+
+TEST(aligner, pictures_keep_to_the_least_gap) {
     Session s;
     s.run(1);
-    double t;
-    Vec3 p;
-    Quat q;
-    CHECK(!s.aligner.key_pose(0, t, p, q));   // no alignment yet
     s.aligner.force(s.truth, s.now);
-    CHECK(s.aligner.key_pose(0, t, p, q));
-    CHECK_NEAR(length(p - s.truth.apply(s.path(t))), 0, 1e-9);
-    CHECK_NEAR(angle_between(q, s.truth.apply(s.rotation)), 0, 1e-4);
-    CHECK(!s.aligner.key_pose(t, t, p, q));   // nothing newer
+    Frames f;
+    f.run(s, 2, 1.0 / 15);   // at most 15 a second from 30 key images
+    CHECK(f.drawn.size() >= 29 && f.drawn.size() <= 31);
+    for (size_t i = 1; i < f.drawn.size(); i++)
+        CHECK_NEAR(f.drawn[i].key_time - f.drawn[i - 1].key_time, 2.0 / 30, 1e-9);
+}
+
+TEST(aligner, a_late_frame_draws_for_the_key_image_nearest_it) {
+    Session s;
+    s.run(1);
+    s.aligner.force(s.truth, s.now);
+    Frames f;
+    f.run(s, 0.5);
+    size_t before = f.drawn.size();
+    double last = f.after;
+    s.run(0.1);          // the app stalls for a tenth of a second: three key images pass
+    f.run(s, 0.5);
+    CHECK(f.drawn.size() > before);
+    // The first picture after the stall is for the key image nearest its
+    // own moment, not for one of those that passed.
+    CHECK_NEAR(f.content[before], f.drawn[before].key_time, 1.0 / 60 + 1e-9);
+    CHECK(f.drawn[before].key_time - last > 3.5 / 30);
+}
+
+TEST(aligner, no_picture_from_a_silent_phone) {
+    Session s;
+    s.run(1);
+    s.aligner.force(s.truth, s.now);
+    Aligner::Picture p;
+    double at = s.now + 0.04 + s.clock_offset;
+    CHECK(s.aligner.picture(at, 1.0 / 72, 0, 0, p) || s.aligner.picture(at + 1.0 / 72, 1.0 / 72, 0, 0, p));
+    // The same question a second later, with no pose since.
+    CHECK(!s.aligner.picture(at + 1, 1.0 / 72, 0, 0, p));
+    CHECK(!s.aligner.picture(at + 1 + 1.0 / 72, 1.0 / 72, 0, 0, p));
 }
 
 TEST(aligner, readings_before_the_clock_is_known_find_no_pose) {

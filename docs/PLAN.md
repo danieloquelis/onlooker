@@ -66,7 +66,7 @@ shows QR (address + session key)  --->   plugin reads QR: connects, then matches
 camera pose, 60 Hz, timestamped   --->   extra camera placed at that pose
                                          renders colour + alpha (depth later)
 composited with the camera frame  <---   hardware-encoded video, each frame
-that has the same timestamp              tagged with the pose timestamp
+taken nearest that moment                tagged with the moment it shows
         |
         +--> preview, recording, AirPlay / HDMI to a screen
 ```
@@ -111,10 +111,14 @@ app shows that camera view with the 3D content drawn into it.
 The options considered, and the plan for proving this one, are in
 [ALIGNMENT.md](ALIGNMENT.md).
 
-Pairing each virtual frame with the camera frame of the same timestamp is what
-keeps a moving, handheld camera registered. The preview runs slightly behind
-real life, which viewers do not notice. Spike 5 measured about 60 ms from the
-pose to the frame arriving, before decoding and drawing.
+Pairing each virtual frame with the camera frame of the same moment is what
+keeps a moving, handheld camera registered, and moving hands on their
+content. The headset draws each picture for a moment and says which; the
+phone lays it over the camera image taken nearest that moment, and undoes
+its own turn since the pose the picture was drawn from (changed after step
+6's first take; DESIGN.md, "How one frame travels"). The preview runs
+slightly behind real life, which viewers do not notice: about 44 ms on the
+desk, 109 ms before the change.
 
 ## Components
 
@@ -212,8 +216,8 @@ from a tripod or by hand around that spot, scan again to re-sync. Live
 preview and recording on the phone. Content always drawn in front of the
 camera image.
 
-Not in: depth, the moving mode, encoding without a copy, output to a screen,
-other engines, headsets or phones.
+Not in: depth, sound, the moving mode, encoding without a copy, output to a
+screen, other engines, headsets or phones.
 
 The steps. Each ends with a check that can be shown, and the next one starts
 when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
@@ -225,7 +229,7 @@ when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
 | 3 | **Core, the link, and stand-ins built on it.** A stand-in phone and a stand-in headset as command line tools, replacing the Python ones | The two talk to each other on the Mac. Each also talks to the spike 5 app on the real other device | Each device on the desk |
 | 4 | **Unity package.** First the unknowns listed in DESIGN.md, then the package | A new, empty project with the package added and no scene changes builds an app that pairs with the spike 5 phone app and sends the picture. The bench is no worse than spike 5's table | Headset; the user for one pairing |
 | 5 | **iPhone app.** Mockups of its screens first, then the app, with photos as well as video | It pairs with the Unity package's test app (the spike 5 headset app is off the headset since 2026-12-08), shows 30 pictures a second, its recording plays and a photo saves | Phone; the user for one pairing |
-| 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame. Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm | The user |
+| 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame (proposed 2026-12-13, to be confirmed: within 2 cm at 1 m/s or faster). Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm. Judged by `tools/take.py` from both devices' take logs | The user |
 | 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A second phone on the network cannot join | Both devices |
 | 8 | **Installed, not coded.** | The package added by Git URL to a project that is not ours (one of Meta's samples) works with no edits. The README's three steps are true | The user |
 
@@ -240,15 +244,45 @@ other device.
 
 Step 5's check passed on 2026-12-13 (DESIGN.md, "iPhone app").
 
+Step 6 is under way. Its first take (2026-12-13) passed two marks of four:
+30 pictures a second and pairing in 6.8 s. It failed two: the hands were
+drawn about 51 ms after the camera image under them, so a fast hand was
+5 to 25 cm off, and the headset skipped drawing 11 of the phone's key
+poses. The re-scan was done at 0.5 m, not 2 m, so it was not judged.
+DESIGN.md, "Step 6's first take", has the numbers and the causes.
+
+The fix for both is built (2026-12-13): a picture carries the moment it
+shows, the headset draws one for each of the phone's key images, and the
+phone matches by that moment and undoes its own turn. On the desk, with a
+stand-in on the other side each time: 30 pictures a second, one for every
+key image, each within 6.9 ms of its image.
+
+Two takes with the fix followed the same evening (DESIGN.md, "Step 6's
+takes with the fix"). In the last one, both recordings: 30.00 pictures a
+second, none lost, none skipped; by the times, no hand over 2 cm at up to
+3.7 m/s; pairing in 5.0 s. Three marks of four; the re-scan at 2 m is
+still not done. The user's verdict: the hands are better and still off.
+What is left is a steady 2 to 3 cm between the drawn hand and the real
+one, there when the hand is at rest, so it is position, not time. Its
+cause is not known: the lens-to-code distance for this phone, the heading
+taken at pairing, or the headset's hand tracking. Next: the two re-scans
+that tell them apart (phone on its side; from a metre away), then the fix
+for whichever it is. Still to agree: the hand mark (matching leaves up to
+half a headset frame, 6.9 ms, so 2 cm is reached at 2.9 m/s in the worst
+frame).
+
 ### 2. Quality
 
 In this order:
 
 1. Depth: the wearer and the room in front of content that is behind them.
    Today content is always in front, and that is the flaw a viewer sees first.
-2. The moving mode: correcting the phone's pose while it is carried.
-3. Encoding on the headset without the copy through memory.
-4. Saved layers for post-production, output to a screen.
+2. Sound: the recording is silent today. Asked for by the user on
+   2026-12-13, with depth, for after step 6. Not designed; which sound (the
+   app's, the room's, both) is to be settled first.
+3. The moving mode: correcting the phone's pose while it is carried.
+4. Encoding on the headset without the copy through memory.
+5. Saved layers for post-production, output to a screen.
 
 Open measurement, to run at some point: one pairing, five minutes of walking
 the phone round the whole room, the QR shown again at the end. It says how

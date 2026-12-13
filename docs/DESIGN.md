@@ -63,25 +63,70 @@ in its own folder, compiled only for its OS.
 
 ## How one frame travels
 
-Proven in spike 5; this is the flow to rebuild.
+Steps 1, 2, 4 and 5 are spike 5's, proven there. Steps 3 and 6 were
+changed after step 6's first take (2026-12-13, "Step 6's first take"
+below): built, run on the desk on both devices, not yet in a take.
 
 1. The phone's tracking delivers a camera frame with a pose, 60 times a
    second. The phone sends every pose. Every second frame is a key frame: the
-   phone keeps a copy of its camera image under the frame's timestamp.
+   phone keeps a copy of its camera image under the frame's timestamp, with
+   how the camera was turned.
 2. The headset converts the pose into its own coordinates (alignment, below).
-3. Up to 30 times a second the headset takes the newest key pose it has not
-   used, places the extra camera there with the phone's lens as projection,
-   and renders the app's content with a transparent background.
+3. The headset draws one picture for each key image, in the one of its own
+   frames that is drawn for the moment nearest that image. It places the
+   extra camera at the phone's newest pose, as it is, with the phone's lens
+   as projection, and renders the app's content with a transparent
+   background.
 4. A shader packs colour and alpha into one frame in the encoder's pixel
    layout. The frame is read back from the GPU without blocking.
-5. A worker thread hands the frame to the hardware encoder with the pose's
-   timestamp as presentation time. The encoder's output goes out over TCP.
-6. The phone decodes each frame, finds the kept camera image with the same
-   timestamp, composites, shows the result and appends it to the recording.
+5. A worker thread hands the frame to the hardware encoder with the frame's
+   moment, in the phone's clock, as presentation time. The encoder's output
+   goes out over TCP, with the time of the pose the picture was drawn from.
+6. The phone decodes each frame, finds the kept camera image taken nearest
+   its moment (waiting for it if it is still to come), moves the picture by
+   as much as the phone turned since the pose it was drawn from, composites,
+   shows the result and appends it to the recording.
 
-Measured: 30 frames a second end to end, none lost in a three minute take;
-about 60 ms from pose to frame arriving (median, to a stand-in on a Mac);
-content stays on a fast-moving hand in every frame.
+**Why step 3 is this way.** The app draws its hands where the headset
+expects them a little ahead, when the frame is shown. A picture can only be
+right over a camera image of that same moment. The headset's frames (72 a
+second) and the phone's key images (30 a second) do not line up, so each
+key image gets the frame nearest to it: half a frame away at most, 6.9 ms
+at 72 a second. The camera hands an image over some 41 ms after taking it,
+so the headset cannot wait for a key pose and then draw: it reads the key
+images' rhythm from the key poses it has and looks ahead
+(`onlooker_aligner_picture`).
+
+**Why the newest pose as it is.** The newest pose the headset has is some
+70 to 90 ms older than the picture's moment. Carrying it forward by its
+speed does not help where it matters: measured on the first take's and
+spike 5's poses, 100 ms ahead, a phone held by hand (4 degrees a second)
+is 0.4 degrees off if the pose is held and 0.6 degrees off if it is
+carried forward (median; 95% within 2.0 and 2.8 degrees). So the headset
+does not guess. It says which pose it used, and the phone, which knows how
+it was turned then and at the key image, undoes the turn in the picture
+(`onlooker_picture_correction`: the picture seen through the lens from the
+other direction). That is exact for far content and for a phone that only
+turns. What the phone moved sideways in those 90 ms is not undone: 2 to
+4 mm by hand (median, 10 mm at 95%), nothing on a tripod.
+
+Measured, spike 5: 30 frames a second end to end, none lost in a three
+minute take; about 60 ms from pose to frame arriving (median, to a stand-in
+on a Mac).
+
+Measured with the new steps, on the desk, 2026-12-13:
+
+| Run | Result |
+|---|---|
+| The two stand-ins on the Mac, 10 s | 299 pictures, each 3.3 ms from its key image (median), 6.2 ms at most; no key image with two or with none |
+| The test app on the Quest 3 against the stand-in phone, 51 s | 30.00 pictures a second, one for every key image; each 2.9 ms from its key image (median), 6.9 ms at most; a picture reaches the phone 40 ms after its moment, about when the camera would hand over that image |
+| The stand-in headset against the app on the iPhone 15 Pro, 24 s | 717 pictures, 30.0 a second, every one over the image nearest its moment (3.3 ms median, 6.5 ms at most), none without an image, no image used twice; each drawn from a pose 87 ms old and turned by what the phone turned since (0.22 degrees median, 4.1 at most; the phone was being handled). Shown 44 ms after its camera image was taken (median); in the first take it was 109 ms |
+
+Not yet seen: the turned picture on the phone's screen with real content.
+The matrix is tested in the core, and the way it is applied in the
+phone's compositor (which way is right, which is down); that the two agree
+with ARKit's axes on the phone is worked out, not watched. A take with the
+phone panned by hand shows it: content must stay on its spot.
 
 ## Core
 
@@ -101,8 +146,20 @@ shortest round trip. **Proven**: 5 ms round trip, about 2 ms a minute of drift.
 - The phone's speed at a time is the distance between the poses 0.05 s before
   and after it, divided by 0.1 s.
 
+- The newest pose is the one with the latest time among the last few to
+  arrive, not the last to arrive: a burst can come out of order.
+- The key images' rhythm: from the last 8 key poses, the usual step between
+  them (the middle one of the steps) and, from that, the time between two
+  key images as the whole span divided by the number of steps in it. A
+  skipped key image then counts as two steps and does not bend the figure.
+
 **Proven** detail: poses come in bursts over Wi-Fi when the headset is sending
 little itself. Never assume one pose per frame.
+
+**Built** (step 6): the last two, for `onlooker_aligner_picture`. An
+earlier version took the shortest step as the rhythm; times that waver by
+a millisecond pulled it short, and pictures drifted up to 13 ms from their
+key images and doubled.
 
 ### Alignment
 
@@ -577,7 +634,12 @@ camera frame's pose, and feeds `onlooker_phone_link_next_video` into the
 decoder. A port in use or an unusable address gives
 `ONLOOKER_ERROR_NETWORK`.
 
-What the wrappers will need beyond this is not known until they are written.
+**Built** (step 6): `onlooker_aligner_picture`, which tells the headset
+whether to draw a picture in the frame it is building, and from where
+("How one frame travels"); `onlooker_picture_correction`, the matrix the
+phone moves a picture by; and a `pose_time` next to the timestamp in the
+video header and in the encoder's `submit`. These replace
+`onlooker_aligner_key_pose`.
 
 Ground rules for the build. **Built** (step 1) unless marked:
 
@@ -601,7 +663,11 @@ The promise: installing the package is the whole integration.
 
 ### What it does each frame
 
-As in "How one frame travels". The details that matter, all **proven**:
+As in "How one frame travels". Which frame a picture is drawn in is asked
+of the core every frame, with the moment the frame is drawn for (the Quest
+adapter, below) and the frame's length; most frames get the answer no.
+**Built**, run on the desk (2026-12-13). The details that matter, all
+**proven**:
 
 - The extra camera is a normal camera, disabled, and enabled for one frame at
   a time. Not stereo (`stereoTargetEye` none, `allowXRRendering` off).
@@ -748,6 +814,22 @@ For the Quest 3:
 - Permissions: `com.oculus.permission.USE_ANCHOR_API` and
   `com.oculus.permission.USE_SCENE` (Spatial Data, required for QR readings).
   The prompt is the wearer's to answer.
+- The moment a frame is drawn for (`FrameClock.cs`). The runtime states it
+  twice and the two differ. The head's render pose carries a time
+  (`OVRPlugin.GetNodePoseStateRaw(Head, Render).Time`), and a tracked
+  hand's state carries the time its pose was asked for
+  (`HandState.RequestedTimeStamp`). **Measured** on the desk (2026-12-13,
+  72 frames a second, 1122 frames with a hand in view): the head's time is
+  7.4 ms after the end of the frame's drawing (median), the hand's 21.0 ms
+  after it (18.4 to 24.2), and the hand's is 13.88 ms after the head's:
+  one frame. The hand's time is the frame's moment, since the hands are
+  what a viewer checks against the camera image. With no hand in view it
+  is the head's time plus the gap last seen. **Built, not yet run**: the
+  desk run used the head's time alone. `SampleTimeStamp`, when the cameras
+  saw the hand, came back equal to the asked time in every frame, so it
+  says nothing about how far the pose is carried forward. Whether the hand
+  is drawn truly for the moment it states is **not known**; a take with
+  the phone waved in a hand measures it (DEVELOPING.md, "A real take").
 
 ### Not proven, and the first things to find out
 
@@ -890,7 +972,18 @@ All **proven** in spike 5 unless marked.
   it is in `Model.swift`; listing interfaces does not show Wi-Fi on current
   iOS). It is redrawn when the address changes.
 - Key images: every second camera frame is scaled to the picture's width and
-  kept, 24 deep.
+  kept, 24 deep, each with the camera's rotation and lens.
+- A picture goes over the key image taken nearest its moment, within half
+  the time between two key images (read from the images kept). A picture
+  whose image has not come yet waits for it, four at most; the image's
+  arrival draws it. **Built**, 2026-12-13.
+- The camera's rotation is kept for every frame, 2 s deep. A picture that
+  says which pose it was drawn from is moved by the turn between that pose
+  and its key image before compositing, colour and alpha alike, with Core
+  Image's perspective filter. Where the moved picture no longer covers the
+  image there is no content. A turn under 0.005 degrees (a tenth of a
+  pixel) is left alone. **Built**, 2026-12-13; numbers under "How one frame
+  travels".
 - Compositing: `colour + camera * (1 - alpha)` in linear light. The spike
   does it with Core Image; the traps are in the next section. **Proposed**:
   Metal, when depth is added. Core Image is fast enough for now.
@@ -944,6 +1037,147 @@ Three restarts of the phone's app each paired again from the code alone, in
 one before it within one phone session (16:50, the phone's log not kept),
 most likely ARKit relocalising.
 
+## Step 6's first take
+
+One take with the user on 2026-12-13, Quest 3 and iPhone 15 Pro, the test
+app's mixed scene (DEVELOPING.md, "A real take", has what was asked and how
+it was judged). The phone on a tripod about 1 m from the wearer, two
+recordings, 79 s and 57 s. Both devices wrote take logs; `tools/take.py`
+judged them, and the core's replay gave the live alignment back to
+0.00006 degrees and 0.001 mm.
+
+| Mark (PLAN.md) | Measured | |
+|---|---|---|
+| 30 pictures a second | 29.9 a second in both; worst whole second 28 | Pass |
+| None lost | Every picture drawn reached the phone and was shown (2374 of 2374, 1710 of 1710). But the headset drew none for 6 and 5 of the phone's key poses (a 67 ms step in the picture) | Fail |
+| Content stays on a fast hand | 51 ms between camera image and drawing (median); 36 and 51 frames with the hand at 1 m/s or faster, all over 2 cm; worst 25 cm at 4.1 m/s | Fail |
+| Pairing within 8 s | 6.8 s from the first reading of the code to the lock, fit 0.9 mm | Pass |
+| Re-scan 2 m away within 5 cm | Done 0.5 m from the pairing spot, not 2 m: 17 mm there. Pairing again took 3 s and then read 0.5 mm | Not judged |
+
+The hand mark's number (2 cm at 1 m/s or faster) is proposed, not yet
+agreed with the user. The other three are PLAN.md's.
+
+**Why the hands are off (proven, from the logs).** The headset drew for
+the phone pose's time `pt` and stamped the picture with it, and the phone
+laid it over the camera image of that `pt`. The phone's own position is
+right for that instant. But the wearer's hands, and anything they hold, are
+drawn as the headset tracks them at render time, which is later: 51 ms
+(median). The miss is the hand's speed times that delay.
+
+Where the 51 ms go, checked against the logs after the take (an earlier
+version of this page put them down to Wi-Fi and rendering): 41 ms pass
+before the pose reaches the headset at all (median, 32 at least, 95%
+within 50), nearly all of it the phone's camera handing the frame over;
+the network's round trip is 6 ms. Then 11 ms until the next render ends
+(median, 95% within 23). And the figure is too small: the headset draws
+its hands not where they are at render time but where it expects them
+some 21 ms later ("The Quest adapter"), so the hands were about 70 ms
+ahead of the camera image, by the times the headset states.
+
+The user also said the hands look "a bit off" when they move slowly;
+whether there is a fixed offset on top was not checked, and the stills of
+the take are no help (the hand is a blur at speed).
+
+**The fix (built 2026-12-13, run on the desk, not yet in a take).** A
+picture now carries the moment its content stands for, and the phone lays
+it over the camera image of that moment: "How one frame travels", steps 3
+and 6, and PROTOCOL.md, "The timestamp and the pose age". It differs from
+what this page first proposed in one thing. The proposal had the headset
+carry the phone's pose forward to the moment of drawing. Measured on the
+take's own poses, that is fine on a tripod and wrong by half a degree,
+often by two, for a phone held by hand, so all content would swim. The
+phone undoes its own turn instead, exactly, since it knows it.
+
+What is left for a hand, by design: half a headset frame between the
+picture's moment and its camera image (6.9 ms at most, 2.9 ms median, so
+2 cm is reached at 2.9 m/s and 0.6 cm at 2 m/s in the middle case); the
+clock offset's error, a millisecond or two; and how well the headset
+places a moving hand at the moment it states, which is Meta's and not
+measured yet.
+
+**Why poses were skipped (proven, from the logs).** The phone's poses
+reach the headset in bursts: in each of the 11 cases two or three key poses
+arrived within a millisecond, between two renders. The headset took the
+newest key pose it had not used, so the one before it was never drawn, and
+the picture stepped 67 ms. The trap was known from spike 5 ("Poses arriving
+in bursts", below) but not as a loss. With the fix, a picture is drawn for
+each key image from the rhythm of the key poses, not when a pose arrives,
+so a burst skips nothing: on the desk, one picture for every key image
+over 51 s. A key image is still skipped if the headset stalls for longer
+than the time between two.
+
+**Bugs found and fixed in the take (on the headset since 2026-12-13).** The
+headset's take log wrote the aligner's lines in the core's axes while its
+`qr` lines are in Unity's, so the replay read 54 degrees out; it now writes
+them in Unity's. `take.py` judged both recordings as one span; it now
+judges the one named.
+
+**What was not tested.** The re-scan at 2 m. Occlusion (the wearer's body
+in front of content: not in the first release, PLAN.md; the user noticed
+it and wants it next, and sound with it). Photos during the take. Holding
+the phone by hand while filming.
+
+## Step 6's takes with the fix
+
+Two more takes with the user on the evening of 2026-12-13, same devices and
+scene, the phone on a tripod about 0.5 m from the hands. Three recordings:
+110 s in the second take, 45 s and 38 s in the third. The test app had the
+hand's time as the frame's moment ("The Quest adapter"); a check with the
+headset worn, against the stand-in phone, came first: 30.00 pictures a
+second over 46 s, each within 6.6 ms of its key image, and the hand's
+stated time 0.01 ms from the picture's moment in 1121 frames.
+
+| Mark (PLAN.md) | Second take | Third take, both recordings | |
+|---|---|---|---|
+| 30 pictures a second | 29.97 | 30.00 and 30.00 | Pass |
+| None lost | No key image without a picture. 3 of 3306 pictures drawn were not shown | None lost, none skipped (1352 and 1136) | Fail, then pass |
+| Content stays on a fast hand | By the times: moment to camera image 3.4 ms (median), 6.9 ms at most; 28 hand-frames at 1 m/s or faster, worst 2.2 cm at 4.1 m/s, 1 over 2 cm | 59 and 64 hand-frames, worst 1.8 cm at 2.8 and at 3.7 m/s, none over 2 cm | By the times, pass. By eye, see below |
+| Pairing within 8 s | 5.6 s, fit 0.4 mm | 5.0 s from the code the lock came from, fit 0.9 mm | Pass |
+| Re-scan 2 m away within 5 cm | Not done | Not done at 2 m | Not judged |
+
+The hand mark's number is still proposed, not agreed.
+
+**What the user saw, and the videos show.** The hands are much better and
+still off. In frames where a hand is held still the drawn hand sits up and
+to the left of the real one by 2 to 3 cm (judged by eye in a few frames:
+30 to 45 pixels at 810 across, the hand about 0.5 m from the phone). It
+is there at rest, so it is not the timing. It has the same direction and
+size in both takes, which had different pairings, so it is not a pairing's
+chance error either. The user had said after the first take that slow
+hands look "a bit off"; this is that, now that the 5 to 25 cm of timing
+no longer hides it.
+
+**What is known about it.** In the third take the phone was paired on the
+tripod's spot, turned round to film, and turned back to show the code
+again: the check read 5.0 to 5.7 mm, 1 to 2 mm from the pairing spot. So
+the phone's tracking held over the turn. That check cannot see more: taken
+from the pairing spot and the same way round, an error in the heading or
+in the distance from the lens to the code's centre (`lever`) cancels in
+it. The test was badly chosen; the take's instructions should have had
+the code shown from somewhere else, or with the phone on its side.
+
+**Not known: which of three.** (1) `lever` for this phone, `[47, -21, 8]`
+mm, solved from a log in spike 3 and never measured another way; an error
+in it is fixed in the camera's own frame, which fits the same direction
+in both takes. (2) The heading: both pairings took it from the code's
+orientation, with the phone held still (spans 3.6 and 0.9 mm), the less
+exact way. (3) The headset's hand tracking, which nothing here measures.
+To tell them apart, with the checks the headset already logs: show the
+code again from the pairing spot with the phone turned on its side (an
+error in `lever` shows, doubled or nearly), and from a metre to one side
+(an error in the heading shows). If both read a few millimetres, it is
+the hands.
+
+**Also seen.** The 3 pictures not shown in the second take: twice the
+pictures reached the phone up to 0.25 s late and in a burst, and the
+phone draws at most two that wait (`Tuning.framesWaiting`). Where the
+stall was is not known. `take.py` timed the third take's pairing from an
+older code (the phone's app had been started again) and said 18.9 s; it
+now times from the last new code. The phone wave for the hands' own
+timing and the slow pan by hand were not done in either take, so the
+turned picture has still not been watched with real content: on the
+tripod the turns undone were 0.012 degrees (median).
+
 ## Traps already paid for
 
 Each of these cost time in the spikes.
@@ -953,6 +1187,10 @@ Each of these cost time in the spikes.
 - Readback gives the frame in the order the shader wrote it; whether the
   first row in memory is the top row depends on the graphics API. The spike
   has a `flip` option. On Quest with Vulkan no flip was needed.
+- The runtime gives two times for a frame, the head pose's and the hand's,
+  one frame apart ("The Quest adapter"). Log both before trusting either.
+- A hand's `SampleTimeStamp` equals its `RequestedTimeStamp` in every frame
+  on a Quest 3 (2026-12-13): it does not say when the cameras saw the hand.
 - Poses arriving in bursts starve a render loop that waits for a new pose:
   16 to 26 frames a second instead of 30 against a stand-in. In the real take
   it reached 30. Measure with the real phone before optimising.
@@ -962,6 +1200,12 @@ Each of these cost time in the spikes.
   app from starting, with no error in the app's log.
 - The first seconds after launch have hitches; the bench leaves out its
   first cycle.
+- The headset's system log is no record of a take: other services fill its
+  buffer and a take's start was gone within minutes (2026-12-13). Both apps
+  write a take log to a file instead.
+- A headset just woken may not start an app with the wear sensor overridden:
+  no process, and after some 15 s the shell takes over again. Wait a few
+  seconds after waking, then start it, and check `pidof`.
 - In the first frames the head's pose is a default, not tracked. A room
   anchor made then lands somewhere else once tracking starts: a stand-in
   run, which pairs on the first frame, filmed from above and too far away
@@ -1004,6 +1248,15 @@ Each of these cost time in the spikes.
 
 **Measuring**
 
+- The angle between two nearly equal rotations from `acos` of their dot
+  product is wrong: with six decimals it never goes below 0.05 degrees.
+  Take `asin` of the vector part of the rotation between them.
+- A rhythm taken as the shortest step between times that waver comes out
+  short. Take the middle step, then divide the whole span by its count.
+- A re-scan from the pairing spot, the phone the same way round, proves
+  only that the phone's tracking held. An error in the heading or in
+  `lever` cancels there. Check from another place or with the phone
+  turned.
 - The start of a phone move looks like drift if a still stretch is cut too
   generously.
 - A test video for the decoder must be premultiplied in RGB, before the
@@ -1021,12 +1274,18 @@ In order. None of it is designed.
    front of them. The phone has depth and person segmentation; the headset
    can send the depth of its content. This is the first feature after the
    release, and the flaw viewers will notice first.
-2. **The moving mode.** Correcting the phone's pose while it is carried. The
+2. **Sound.** The recording is silent: the phone records no microphone, and
+   the app's own sound (the test app has some) never leaves the headset.
+   The protocol has no channel for it. Asked for by the user on 2026-12-13,
+   with depth, for after step 6. Which sound is meant (the app's, the
+   room's, both) and how the app's would be taken from a developer's app
+   without code are open.
+3. **The moving mode.** Correcting the phone's pose while it is carried. The
    open test from spike 4 (one pairing, five minutes of walking, QR at the
    end) is the measurement that says how much it is needed.
-3. **No copy on the headset.** Hand the GPU image to the encoder directly.
+4. **No copy on the headset.** Hand the GPU image to the encoder directly.
    Removes most of the 10 to 15 points of CPU the extra view costs.
-4. A tighter quick heading: wait for a steadier set of readings.
-5. **The phone's extras the mockups show.** Recording the headset's layer and
+5. A tighter quick heading: wait for a steadier set of readings.
+6. **The phone's extras the mockups show.** Recording the headset's layer and
    the camera apart (for editing afterwards), and sending the picture to
    AirPlay or HDMI (`apps/ios/DESIGN.md`).

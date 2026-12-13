@@ -322,6 +322,9 @@ static void put16(uint8_t* p, uint32_t v) {
     p[0] = static_cast<uint8_t>(v);
     p[1] = static_cast<uint8_t>(v >> 8);
 }
+// The unit of a header's pose age. Protocol.
+static constexpr double kPoseAgeUnit = 0.0001;   // seconds
+
 static void put32(uint8_t* p, uint32_t v) {
     for (int i = 0; i < 4; i++) p[i] = static_cast<uint8_t>(v >> (8 * i));
 }
@@ -341,7 +344,11 @@ onlooker_status onlooker_video_header_write(const onlooker_video_header* h, uint
     std::memcpy(out, "OLV1", 4);
     out[4] = static_cast<uint8_t>(h->kind);
     out[5] = static_cast<uint8_t>(h->codec);
-    put16(out + 6, 0);
+    // How long before the timestamp the pose was taken, in tenths of a
+    // millisecond; zero says nothing (PROTOCOL.md, "Packet").
+    double age = (h->timestamp - h->pose_time) / kPoseAgeUnit;
+    uint32_t units = std::isfinite(age) && age >= 0.5 && age < 65535.5 ? static_cast<uint32_t>(std::llround(age)) : 0;
+    put16(out + 6, units);
     put16(out + 8, static_cast<uint32_t>(h->width));
     put16(out + 10, static_cast<uint32_t>(h->height));
     put32(out + 12, h->payload_size);
@@ -369,6 +376,7 @@ onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADE
     out->height = static_cast<int>(get16(in + 10));
     out->payload_size = size;
     out->timestamp = timestamp;
+    out->pose_time = timestamp - get16(in + 6) * kPoseAgeUnit;
     return ONLOOKER_OK;
 }
 

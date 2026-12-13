@@ -5,6 +5,7 @@
 
 #include "aligner.hpp"
 #include "head_motion.hpp"
+#include "picture.hpp"
 #include "onlooker/onlooker.h"
 
 struct onlooker_head_motion {
@@ -292,16 +293,31 @@ onlooker_status onlooker_aligner_get_state(const onlooker_aligner* a, onlooker_a
     return ONLOOKER_OK;
 }
 
-onlooker_status onlooker_aligner_key_pose(const onlooker_aligner* a, double after, double* time, float position[3],
-                                          float rotation[4]) {
-    if (!a || !time || !position || !rotation) return ONLOOKER_ERROR_ARGUMENT;
-    double t;
-    Vec3 p;
-    Quat q;
-    if (!a->aligner.key_pose(after, t, p, q)) return ONLOOKER_NO_RESULT;
-    *time = t;
-    put(position, p);
-    put(rotation, q);
+onlooker_status onlooker_aligner_picture(const onlooker_aligner* a, double content_time, double frame_period,
+                                         double after, double least_gap, onlooker_picture* out) {
+    if (!a || !out || !std::isfinite(content_time) || !std::isfinite(frame_period) || frame_period <= 0 ||
+        !std::isfinite(after) || !std::isfinite(least_gap) || least_gap < 0)
+        return ONLOOKER_ERROR_ARGUMENT;
+    onlooker::Aligner::Picture p;
+    if (!a->aligner.picture(content_time, frame_period, after, least_gap, p)) return ONLOOKER_NO_RESULT;
+    out->key_time = p.key_time;
+    out->pose_time = p.pose_time;
+    put(out->position, p.position);
+    put(out->rotation, p.rotation);
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_picture_correction(const float intr[6], const float drawn[4], const float image[4],
+                                            float out[9]) {
+    if (!intr || !drawn || !image || !out || !usable(drawn) || !usable(image)) return ONLOOKER_ERROR_ARGUMENT;
+    for (int i = 0; i < 6; i++)
+        if (!std::isfinite(intr[i])) return ONLOOKER_ERROR_ARGUMENT;
+    if (intr[0] <= 0 || intr[1] <= 0) return ONLOOKER_ERROR_ARGUMENT;
+    double m[9];
+    if (!onlooker::picture_correction(intr[0], intr[1], intr[2], intr[3], onlooker::normalised(quat(drawn)),
+                                      onlooker::normalised(quat(image)), m))
+        return ONLOOKER_ERROR_ARGUMENT;
+    for (int i = 0; i < 9; i++) out[i] = static_cast<float>(m[i]);
     return ONLOOKER_OK;
 }
 

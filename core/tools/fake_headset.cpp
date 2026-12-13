@@ -1,12 +1,18 @@
 // onlooker_fake_headset: stands in for the headset, to test a phone alone.
 // Replaces spike 5's fake_headset.py, on the core's link.
 //
-//   onlooker_fake_headset <phone address> <stream.olv> [--seconds n] [--control port] [--video port]
+//   onlooker_fake_headset <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms]
+//                         [--control port] [--video port]
 //
 // Says hello as after reading the QR, pings, and takes the phone's poses.
-// For each key pose it sends the next packet of a recorded stream, stamped
-// with that pose's time; the stream plays over and over. Once a second it
-// prints the poses that came and the frames that went. At the end, a summary.
+// It keeps frames as a headset does: `--hz` a second (72), each for a moment
+// `--lead` ms ahead (40: what the Quest 3 gave on the desk, DESIGN.md "How
+// one frame travels"). For each frame it asks the core's aligner, with a
+// made-up alignment, whether to draw a picture, as the Unity package does;
+// when it says yes, the next packet of a recorded stream goes out, stamped
+// with the frame's moment and the time of the pose the aligner gave. The
+// stream plays over and over. Once a second it prints the poses that came
+// and the frames that went. At the end, a summary.
 //
 // It never sends `reset` again or anything the stand-in does not need
 // (PROTOCOL.md: the stand-ins speak a cut-down version).
@@ -56,22 +62,30 @@ bool load(const char* path, std::vector<std::vector<uint8_t>>& packets) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <phone address> <stream.olv> [--seconds n] [--control port] [--video port]\n",
+        std::fprintf(stderr,
+                     "usage: %s <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms] [--control port] "
+                     "[--video port]\n",
                      argv[0]);
         return 2;
     }
-    double seconds = 20;
+    double seconds = 20, hz = 72, lead = 0.040;
     int control_port = ONLOOKER_CONTROL_PORT, video_port = 0;
     for (int i = 3; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
         if (a == "--seconds" && more) seconds = std::atof(argv[++i]);
+        else if (a == "--hz" && more) hz = std::atof(argv[++i]);
+        else if (a == "--lead" && more) lead = std::atof(argv[++i]) / 1000;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;
         }
+    }
+    if (!(hz > 0)) {
+        std::fprintf(stderr, "--hz must be more than 0\n");
+        return 2;
     }
     std::vector<std::vector<uint8_t>> packets;
     if (!load(argv[2], packets)) {
@@ -92,17 +106,29 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // The aligner, as in the package, with an alignment made up: the phone's
+    // space is the headset's.
+    onlooker_tracker_profile profile;
+    onlooker_tracker_profile_quest3(&profile);
+    onlooker_aligner* aligner = nullptr;
+    onlooker_aligner_create(&profile, &aligner);
+    const float no_offset[3] = {0, 0, 0};
+    onlooker_aligner_force(aligner, 0, 1, no_offset, clock_now());
+
     size_t next = 0;
     bool told_info = false, was_open = false;
     double tick = clock_now(), end = clock_now() + seconds, first_pose = -1;
+    double next_frame = clock_now(), last_key = 0;
     int poses = 0, key_poses = 0, sent = 0;
     uint64_t total_poses = 0, total_keys = 0, total_sent = 0, left_out = 0, tracking = 0;
+    std::vector<double> off_key, pose_ages;
     int last_epoch = -1;
     while (!stop && clock_now() < end) {
         double now = clock_now();
         onlooker_message m;
         double arrival;
         while (onlooker_headset_link_next_message(link, now, &m, &arrival) == ONLOOKER_OK) {
+            onlooker_aligner_add_message(aligner, &m, arrival);
             if (m.type == ONLOOKER_MESSAGE_INFO && m.has_lever && m.has_intr && !told_info) {
                 told_info = true;
                 std::printf("phone: %s, code %.0f mm, lever [%.0f, %.0f, %.0f] mm, lens %.1f %.1f %.1f %.1f, image %.0fx%.0f\n",
@@ -121,23 +147,46 @@ int main(int argc, char** argv) {
             if (!m.key) continue;
             key_poses++;
             total_keys++;
-            // The next packet, stamped with this pose's time.
-            std::vector<uint8_t>& p = packets[next];
-            onlooker_video_header h;
-            onlooker_video_header_read(p.data(), &h);
-            h.timestamp = m.pt;
-            onlooker_video_header_write(&h, p.data());
-            if (onlooker_headset_link_send_video(link, p.data(), p.size()) == ONLOOKER_OK) {
-                sent++;
-                total_sent++;
-                next = (next + 1) % packets.size();
-            } else {
-                left_out++;
-            }
         }
 
         onlooker_headset_link_state s{};
         onlooker_headset_link_get_state(link, &s);
+        // One of the headset's frames: a picture, if the aligner says this
+        // is the frame for the phone's next key image.
+        if (now >= next_frame) {
+            double frame = next_frame;
+            next_frame = std::max(next_frame + 1 / hz, now - 0.1);
+            onlooker_picture picture;
+            double moment = frame + lead + s.clock_offset;   // the frame's display time, phone clock
+            if (s.clock_known && s.video_open &&
+                onlooker_aligner_picture(aligner, moment, 1 / hz, last_key, 0, &picture) == ONLOOKER_OK) {
+                last_key = picture.key_time;
+                off_key.push_back(std::fabs(moment - picture.key_time));
+                pose_ages.push_back(moment - picture.pose_time);
+                // The next frame of the stream, with any stream settings in
+                // front of it, stamped with the frame's moment and the
+                // pose's time.
+                for (bool frame_sent = false; !frame_sent;) {
+                    std::vector<uint8_t>& p = packets[next];
+                    onlooker_video_header h;
+                    onlooker_video_header_read(p.data(), &h);
+                    h.timestamp = moment;
+                    h.pose_time = picture.pose_time;
+                    onlooker_video_header_write(&h, p.data());
+                    if (onlooker_headset_link_send_video(link, p.data(), p.size()) != ONLOOKER_OK) {
+                        left_out++;
+                        break;
+                    }
+                    next = (next + 1) % packets.size();
+                    frame_sent = h.kind != ONLOOKER_VIDEO_SETTINGS;
+                    if (frame_sent) {
+                        sent++;
+                        total_sent++;
+                    }
+                }
+            }
+        }
+
         if (s.video_open != was_open) {
             std::printf(s.video_open ? "video connected\n" : "video not connected\n");
             was_open = s.video_open;
@@ -151,7 +200,7 @@ int main(int argc, char** argv) {
             tick = now;
         }
         std::fflush(stdout);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     onlooker_headset_link_state s{};
@@ -168,6 +217,15 @@ int main(int argc, char** argv) {
     std::printf("  video: %llu connections, %llu frames handed over, %llu written, %llu left out\n",
                 (unsigned long long)s.video_connections, (unsigned long long)total_sent,
                 (unsigned long long)s.video_sent, (unsigned long long)left_out);
+    if (!off_key.empty()) {
+        std::sort(off_key.begin(), off_key.end());
+        std::sort(pose_ages.begin(), pose_ages.end());
+        std::printf("  pictures: each drawn %.1f ms from its key image (median; %.1f ms at most), from a pose "
+                    "%.0f ms old (median; %.0f ms at most)\n",
+                    off_key[off_key.size() / 2] * 1000, off_key.back() * 1000,
+                    pose_ages[pose_ages.size() / 2] * 1000, pose_ages.back() * 1000);
+    }
+    onlooker_aligner_destroy(aligner);
     onlooker_headset_link_destroy(link);
     return 0;
 }
