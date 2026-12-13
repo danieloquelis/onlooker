@@ -4,7 +4,7 @@ A phone films someone wearing an XR headset, and the video shows the headset's
 digital content in the shot, from the phone's point of view, live. Open source
 (MIT). First target: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
 
-**State, 2026-12-12:** the five spikes are done and the gate is passed. The
+**State, 2026-12-13:** the five spikes are done and the gate is passed. The
 product is being built. Step 1 of the first release is done: `core/` has the
 portable part (clock, pose history, alignment, control messages, video
 packets) behind its C API, tested on the Mac. Step 2 (video) is done: the
@@ -19,8 +19,11 @@ picture (one take, 2026-12-08), and its bench is no worse than spike 5's
 (2026-12-12; DESIGN.md, "The extra view"). Its unknowns are measured
 (2026-12-12): a URP app with HDR, post-processing and a renderer feature
 gives a correct picture, passthrough holes work, 90 Hz holds; 120 Hz costs
-about 4 late frames a second, from the readback, not yet fixed. Step 5 (the iPhone app): its screens and look
-are decided (`apps/ios/DESIGN.md`); no app code yet. Nothing in `spikes/` is
+about 4 late frames a second, from the readback, not yet fixed. Step 5 (the iPhone app) passes its check
+(2026-12-13): it pairs with the Unity package's test app, shows 30 pictures
+a second, records and takes photos; pairing again closes the code by itself
+once the headset says it has locked, and a restarted phone app pairs again
+from the code alone. Next is step 6, one take together. Nothing in `spikes/` is
 product code.
 
 ## Read before working

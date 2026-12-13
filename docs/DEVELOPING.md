@@ -275,6 +275,55 @@ xcrun devicectl device copy from --device <phone identifier> \
 
 The Xcode project is generated from `project.yml` and is not committed.
 
+### The iPhone app
+
+In `apps/ios`. The core goes in as an XCFramework, built by a script; the
+rest is a Swift package (`OnlookerKit`) and the app.
+
+```sh
+cd apps/ios
+scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 19 tests, about 5 s
+xcodegen generate
+xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
+    -destination "id=<phone identifier>" -derivedDataPath build \
+    DEVELOPMENT_TEAM=<team> -allowProvisioningUpdates build
+xcrun devicectl device install app --device <phone identifier> \
+    build/Build/Products/Debug-iphoneos/Onlooker.app
+```
+
+The app's own tests (permissions, where onboarding resumes) run in a
+simulator, with the system's answers made up:
+
+```sh
+xcodebuild test -project Onlooker.xcodeproj -scheme Onlooker \
+    -destination "platform=iOS Simulator,name=iPhone 17 Pro"
+```
+
+Bundle `dev.onlooker.app`. Run `scripts/build_core.sh` again after any change
+to `core/`. The tests include a whole session over loopback: a made-up
+camera, the recorded headset stream, pictures shown, a recording that plays.
+
+The app logs with `os.Logger`, subsystem `dev.onlooker.app`. To watch them,
+open Console on the Mac with the phone selected and filter on that
+subsystem.
+
+After a change to the glyphs in `mockups/gen/lineicon.py`, run
+`python3 scripts/make_glyphs.py`. The app icon is `swift scripts/make_app_icon.swift`.
+
+The simulator has no camera to track and its models have no profile, so on
+its own it stops at the first screens. Debug builds take `-demo <screen>`,
+which opens one screen with made-up state and the iPhone 15 Pro's figures:
+`welcome`, `permissions`, `refused`, `unsupported`, `pair`, `pairCantSee`,
+`camera`, `photo`, `recording`, `lostPlace`, `library`, `settings`. A made-up
+camera picture goes through the real display layer, so the blur and the
+layout are what the phone shows.
+
+```sh
+xcrun simctl launch --terminate-running-process <simulator> dev.onlooker.app -demo camera
+xcrun simctl io <simulator> screenshot camera.png
+```
+
 ## Testing without the other device
 
 Most work can be checked with one device, or none.

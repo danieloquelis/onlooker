@@ -224,7 +224,7 @@ when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
 | 2 | **Core, video.** The decoder for Apple, the encoder for Android, behind one interface each | On the Mac, all 90 frames of `spikes/05-hardware-encode/Captures/headset-stream.olv` decode. The Android library builds for arm64 | Nothing |
 | 3 | **Core, the link, and stand-ins built on it.** A stand-in phone and a stand-in headset as command line tools, replacing the Python ones | The two talk to each other on the Mac. Each also talks to the spike 5 app on the real other device | Each device on the desk |
 | 4 | **Unity package.** First the unknowns listed in DESIGN.md, then the package | A new, empty project with the package added and no scene changes builds an app that pairs with the spike 5 phone app and sends the picture. The bench is no worse than spike 5's table | Headset; the user for one pairing |
-| 5 | **iPhone app.** Mockups of its screens first, then the app | It pairs with the spike 5 headset app, shows 30 pictures a second and its recording plays | Phone; the user for one pairing |
+| 5 | **iPhone app.** Mockups of its screens first, then the app, with photos as well as video | It pairs with the Unity package's test app (the spike 5 headset app is off the headset since 2026-12-08), shows 30 pictures a second, its recording plays and a photo saves | Phone; the user for one pairing |
 | 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame. Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm | The user |
 | 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A second phone on the network cannot join | Both devices |
 | 8 | **Installed, not coded.** | The package added by Git URL to a project that is not ours (one of Meta's samples) works with no edits. The README's three steps are true | The user |
@@ -233,8 +233,12 @@ Steps 4 and 5 do not depend on each other. Their parts that need no core
 (the extra camera, packing and readback on one side; capture, the QR,
 compositing and recording on the other) can be built while steps 1 to 3 are
 under way, and bound to the core when its C API exists. The contract between
-them is PROTOCOL.md, version 0, unchanged until step 7: that is what lets
-each new part be tested against the spike 5 app on the other device.
+them is PROTOCOL.md, version 0, unchanged until step 7 except for optional
+fields both sides ignore when unknown (the pairing in `ping`, 2026-12-13):
+that is what lets each new part be tested against the spike 5 app on the
+other device.
+
+Step 5's check passed on 2026-12-13 (DESIGN.md, "iPhone app").
 
 ### 2. Quality
 

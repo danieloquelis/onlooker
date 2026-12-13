@@ -894,21 +894,55 @@ All **proven** in spike 5 unless marked.
 - Compositing: `colour + camera * (1 - alpha)` in linear light. The spike
   does it with Core Image; the traps are in the next section. **Proposed**:
   Metal, when depth is added. Core Image is fast enough for now.
-- The composite is drawn once, into a buffer that goes both to the screen and
-  to the recording. Recording is fragmented, so the file plays even if the
-  app is killed. A new file per pairing.
+- The composite is drawn once, into a buffer that goes to the screen, to the
+  recording and, when asked, to a photo. Recording is fragmented, so the file
+  plays even if the app is killed. A new file each time recording starts.
+  Until the headset's pictures arrive, the plain camera is shown.
 - The picture is landscape in memory and rotated upright for the screen and
   the file: 1080 by 1440.
-- A jump in tracking during a take raises the epoch and shows a red warning
-  telling the user to pair again.
+- A jump in tracking during a take raises the epoch and shows a warning
+  telling the user to pair again (amber, `apps/ios/DESIGN.md`). **Proposed**,
+  2026-12-13: while ARKit says tracking is limited, positions are not judged
+  at all, and tracking coming back is one new epoch. Spike 5 judged every
+  frame; in one launch on the iPhone 15 Pro ARKit's settling made 19 epochs,
+  and each one throws away the headset's pairing readings.
+- Every camera frame's pose goes out at once, on the camera's thread. Key
+  frames and pictures are rendered on threads of their own, and a frame is
+  only a key frame if its thread is free. A pose never waits for an image:
+  when it did, the phone sent 21 poses a second instead of 60, and the
+  headset stayed "aligning" with 64 readings and never locked (2026-12-13).
+  The app logs its rates every 5 s.
+- Pairing again: the phone shows the code; the headset's pings say where
+  its pairing stands and how many times it has locked (PROTOCOL.md,
+  `ping`). The pairing screen shows "Lining up", then "Lined up", and the
+  code closes by itself a second later. Closing it matters: a code left in
+  view makes the headset pair again and again (three pairings in 32 s of a
+  take, 2026-12-13, the last one cut off unfinished). Done stays for a
+  headset that does not send its pairing. **Not yet checked on the
+  devices.**
 - `lever`, from the lens to the QR's centre, per phone model. Only
   `iPhone16,1` is measured: `[47, -21, 8]` mm. `spikes/03-phone-pose/analyse.py`
   solves it from a log. **Proposed** for unknown models: work it out from the
   screen's size and the camera's position, and refine it from pairing data.
-- Local network and camera permission texts are in the spike's `project.yml`.
+- Local network and camera permission texts are in `apps/ios/project.yml`.
 
-Not built: a real interface (the spike shows status text), output to a screen,
-choosing what to record, anything for the moving mode.
+**Built, 2026-12-12** (step 5): the app, from the spike's findings above,
+with the screens and look in `apps/ios/DESIGN.md`. Tested on the Mac against
+the recorded headset stream (`swift test` in `apps/ios/OnlookerKit`). Not in
+the first release: output to a screen, recording the layers apart, anything
+for the moving mode.
+
+**Checked on the devices, 2026-12-13** (step 5's check): the app paired with
+the Unity package's test app on the iPhone 15 Pro and the Quest 3. Over 5
+minutes of one run: 60 poses and 30 pictures a second, none without its key
+frame, stack flat. Pairing locked in 5 s; pairing again in 3 to 4 s, closing
+the code by itself; the code seen again 2 mm from where the alignment put
+it, 0.17 m from the pairing spot. A photo was taken and a video recorded and
+opened in the app's library; the files were not checked apart from that.
+Three restarts of the phone's app each paired again from the code alone, in
+4 to 5 s. Seen once and not explained: a pairing again 11.6 degrees from the
+one before it within one phone session (16:50, the phone's log not kept),
+most likely ARKit relocalising.
 
 ## Traps already paid for
 
@@ -948,6 +982,18 @@ Each of these cost time in the spikes.
   the user allows it.
 - Once, the phone app answered `info` on its first launch and then sent no
   poses until it was restarted. The cause was not found. Watch for it.
+- **A function kept in a `Mutex` goes one thunk deeper on every read.**
+  `withLock { $0 }` hands the value over `inout`, and a function comes back
+  rewrapped. The camera source read its frame handler that way on every
+  frame: about 80 bytes more stack per call (measured on the Mac, 3000
+  calls, with and without optimisation, 2026-12-13). On ARKit's queue
+  (544 KB) the app crashed about 25 s after launch, five times on the
+  iPhone 15 Pro, wherever the stack happened to run out: once in Core Image,
+  which was first blamed, once in a clock read. A log line showed the
+  stack left on that queue falling by about 21 KB a second. The handler is
+  now held in a class (`FrameHandler`), and a test checks the depth stays
+  flat. The session's work runs on threads of its own anyway (`WorkThread`),
+  so ARKit's queue only hands frames over.
 
 **Measuring**
 
@@ -974,3 +1020,6 @@ In order. None of it is designed.
 3. **No copy on the headset.** Hand the GPU image to the encoder directly.
    Removes most of the 10 to 15 points of CPU the extra view costs.
 4. A tighter quick heading: wait for a steadier set of readings.
+5. **The phone's extras the mockups show.** Recording the headset's layer and
+   the camera apart (for editing afterwards), and sending the picture to
+   AirPlay or HDMI (`apps/ios/DESIGN.md`).
