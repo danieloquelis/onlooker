@@ -178,6 +178,16 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             out->type = type == "ping" ? ONLOOKER_MESSAGE_PING : ONLOOKER_MESSAGE_PONG;
             if (!get_int(m, "id", out->id, true) || !get_number(m, "ts", out->ts)) return ONLOOKER_ERROR_FORMAT;
             if (type == "pong" && !get_number(m, "pt", out->pt)) return ONLOOKER_ERROR_FORMAT;
+            if (type == "ping" && m.find("pa")) {
+                // Optional; a value this version does not know is ignored.
+                int pairing = 0, pairings = 0;
+                if (get_int(m, "pa", pairing, false) && get_int(m, "pn", pairings, false) &&
+                    pairing >= ONLOOKER_PAIRING_WAITING && pairing <= ONLOOKER_PAIRING_LOCKED && pairings >= 0) {
+                    out->has_pairing = 1;
+                    out->pairing = pairing;
+                    out->pairings = pairings;
+                }
+            }
             return ONLOOKER_OK;
         }
         if (type == "pose") {
@@ -229,11 +239,14 @@ onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, 
     });
 }
 
-onlooker_status onlooker_encode_ping(int id, double ts, char* buffer, size_t capacity, size_t* written) {
-    if (!std::isfinite(ts)) return ONLOOKER_ERROR_ARGUMENT;
+onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, char* buffer, size_t capacity,
+                                     size_t* written) {
+    if (!std::isfinite(ts) || pairing > ONLOOKER_PAIRING_LOCKED || (pairing >= 0 && pairings < 0))
+        return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
         std::string s = "{\"t\":\"ping\",\"id\":" + std::to_string(id) + ",\"ts\":";
         onlooker::json::append_number(s, ts, 5);
+        if (pairing >= 0) s += ",\"pa\":" + std::to_string(pairing) + ",\"pn\":" + std::to_string(pairings);
         s += "}";
         return deliver(s, buffer, capacity, written);
     });

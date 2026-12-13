@@ -186,6 +186,46 @@ TEST(link, hello_info_ping_pong_and_poses) {
     onlooker_phone_link_destroy(phone);
 }
 
+// The headset's pairing reaches the phone in its pings, at once when it
+// changes (PROTOCOL.md, `ping`).
+TEST(link, the_pairing_rides_on_the_pings) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48810, 48811, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK && phone);
+    onlooker_phone_details d = details();
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48810);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48811, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK && headset);
+
+    onlooker_phone_link_state ps{};
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.pings >= 2;
+    }, 2));
+    CHECK(!ps.pairing_known);   // not said yet: pings leave it out
+
+    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LINING_UP, 0) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.pairing_known != 0;
+    }, 0.1));   // pings are 0.2 s apart: only one sent at once arrives this soon
+    CHECK(ps.pairing == ONLOOKER_PAIRING_LINING_UP && ps.pairings == 0);
+
+    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LOCKED, 1) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.pairing == ONLOOKER_PAIRING_LOCKED;
+    }, 0.1));
+    CHECK(ps.pairings == 1);
+
+    CHECK(onlooker_headset_link_set_pairing(headset, 3, 1) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_pairing(headset, 0, -1) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_pairing(nullptr, 0, 0) == ONLOOKER_ERROR_ARGUMENT);
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
 TEST(link, video_arrives_byte_for_byte) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48802, 48803, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);

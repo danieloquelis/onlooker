@@ -106,7 +106,17 @@ typedef struct onlooker_message {
     float lever[3];      /* info: lens to QR centre in the camera's frame, metres (sent in mm) */
     int has_intr;        /* info */
     float intr[6];       /* info: fx, fy, cx, cy, width, height in pixels */
+    int has_pairing;     /* ping: the headset said where its pairing stands */
+    int pairing;         /* ping: onlooker_pairing */
+    int pairings;        /* ping: locks since the link started */
 } onlooker_message;
+
+/* Where the headset's pairing stands (PROTOCOL.md, `ping`). */
+typedef enum onlooker_pairing {
+    ONLOOKER_PAIRING_WAITING = 0,   /* no readings of the code yet */
+    ONLOOKER_PAIRING_LINING_UP = 1, /* fitting readings; also while pairing again */
+    ONLOOKER_PAIRING_LOCKED = 2
+} onlooker_pairing;
 
 /* Decodes one datagram. ONLOOKER_NO_RESULT for a well-formed message of an
  * unknown type (to be ignored), ONLOOKER_ERROR_FORMAT for anything else that
@@ -119,7 +129,10 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
 
 /* Headset to phone. */
 onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, size_t* written);
-onlooker_status onlooker_encode_ping(int id, double ts, char* buffer, size_t capacity, size_t* written);
+/* `pairing` (onlooker_pairing) and `pairings` are sent as `pa` and `pn`;
+ * a negative `pairing` leaves both out. */
+onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, char* buffer, size_t capacity,
+                                     size_t* written);
 
 /* Phone to headset. Positions and rotations in phone space; `lever_mm` in
  * millimetres; `intr` may be null before the first camera frame. */
@@ -364,6 +377,13 @@ onlooker_status onlooker_headset_link_send_video(onlooker_headset_link* link, co
 
 onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onlooker_headset_link_state* out);
 
+/* Where the pairing stands (onlooker_pairing), and how many times the
+ * alignment has locked: carried by every ping, and a ping goes at once when
+ * either changes. Until this is called, pings carry neither. Call it once a
+ * frame with the aligner's state. ONLOOKER_ERROR_ARGUMENT for a pairing
+ * outside the enum or a negative count. */
+onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings);
+
 /* ---- the phone's side */
 
 typedef struct onlooker_phone_link onlooker_phone_link;
@@ -381,6 +401,9 @@ typedef struct onlooker_phone_link_state {
     int headset_known;      /* a headset has said hello; poses go to it */
     char headset[64];       /* its address */
     int video_open;
+    int pairing_known;      /* the headset's pings say where its pairing stands */
+    int pairing;            /* onlooker_pairing, from its latest ping */
+    int pairings;           /* locks since its link started, from its latest ping */
     uint64_t hellos, pings, poses_sent, bad_messages;
     uint64_t video_connections, video_packets, video_bytes;
     uint64_t video_dropped;     /* packets not taken in time, and the frames after them until a key frame */

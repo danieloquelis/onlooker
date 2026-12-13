@@ -65,11 +65,28 @@ Unknown fields must be ignored. Unknown messages must be ignored.
 | `t` | Fields | When |
 |---|---|---|
 | `hello` | `reset` (bool, optional) | First message after reading the QR, with `reset: true`. Repeated without `reset` every 0.5 s until an `info` with both `lever` and `intr` has arrived |
-| `ping` | `id` (int), `ts` (number: headset clock, seconds) | Every 0.2 s for the first 25, then every second |
+| `ping` | `id` (int), `ts` (number: headset clock, seconds), `pa` (int, optional), `pn` (int, optional) | Every 0.2 s for the first 25, then every second, and at once when `pa` or `pn` changes |
 
 `hello` with `reset: true` makes the phone restart its tracking with a clean
 map and count a new epoch (see `pose`). Pairing starts from a clean map so the
 phone has no older map to snap back to.
+
+`ping` says where the headset's pairing stands, so the phone can show it:
+
+- `pa`: 0 waiting for readings of the code, 1 lining up (readings are being
+  fitted; also while pairing again, with the old alignment still in use),
+  2 locked.
+- `pn`: how many times the alignment has locked since the link started. It
+  goes up by one at each lock, the first pairing and each pairing again.
+
+Both are absent from a headset that does not send them; the phone then
+knows nothing of the pairing and says so by not saying it. Added
+2026-12-13 to version 0 as optional fields, which both sides already
+ignore when unknown: the phone could not tell when pairing again had
+ended, and the person held the code up long enough for the headset to
+start a third pairing (DESIGN.md, "iPhone app"). When `pn` goes up while
+the phone shows the code again, it closes the code, which also stops the
+headset from seeing it and starting another pairing.
 
 ### Phone to headset
 
@@ -238,7 +255,7 @@ Needed before a release. Each is a change to this page first, then code.
 |---|---|
 | Version | `hello` carries `v: 1`; `info` answers with the versions the phone speaks. A side that does not understand the other says so on screen |
 | Key | `hello` carries the `k` from the QR. The phone ignores a `hello` with the wrong key and accepts video only from the address that sent the right one |
-| Losing the link | Neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan |
+| Losing the link | Neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan. Done so far (2026-12-13): the phone's app makes a new key each time it starts, and the headset treats a code with a new key as a fresh pairing, even from the same address. Before, a restarted phone app was never heard from again: the headset ignored its code and sent no hello, and the phone sends poses only to a headset that has said hello |
 | Ending | No goodbye. Add a `bye`, and close video cleanly |
 | Picture settings | The headset picks size, rate and codec on its own. Let the phone state what it wants in `info` and the headset confirm in the stream settings |
 | Where the code sits | `info` carries `lever`, the code's position in the camera's frame, but not its rotation; the headset assumes the upright code described under "Coordinates". Add the rotation to `info` as a quaternion next to `lever`, so a phone with another camera frame or another drawing can say so. Absent means the upright code. The core already takes it (`onlooker_aligner_set_qr_in_camera`) |

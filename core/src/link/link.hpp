@@ -89,6 +89,8 @@ public:
     // One packet, already checked. False if left out: no connection, or no room.
     bool send_video(int kind, const uint8_t* packet, size_t size);
     HeadsetState state();
+    // Carried by every ping from now on; a change sends one at once.
+    void set_pairing(int pairing, int pairings);
 
 private:
     HeadsetLink(Fd control, const sockaddr_in& video, double now);
@@ -110,6 +112,8 @@ private:
     PacketQueue video_queue_;
     HeadsetState state_;
     ClockSync clock_sync_;
+    int pairing_ = -1, pairings_ = 0;   // -1: not set, pings leave them out
+    bool ping_soon_ = false;
 
     // The thread's own.
     Fd video_;
@@ -140,6 +144,8 @@ struct PhoneState {
     bool headset_known = false;
     std::string headset;
     bool video_open = false;
+    bool pairing_known = false;   // from the headset's pings
+    int pairing = 0, pairings = 0;
     uint64_t hellos = 0, pings = 0, poses_sent = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_packets = 0, video_bytes = 0, video_dropped = 0, bad_packets = 0;
 };

@@ -138,6 +138,11 @@ void PhoneLink::receive_control() {
                                          details_.has_intr ? details_.intr : nullptr, now, reply, sizeof reply, &length);
             } else if (m.type == ONLOOKER_MESSAGE_PING) {
                 state_.pings++;
+                if (m.has_pairing) {
+                    state_.pairing_known = true;
+                    state_.pairing = m.pairing;
+                    state_.pairings = m.pairings;
+                }
                 onlooker_encode_pong(m.id, m.ts, now, reply, sizeof reply, &length);
             }
         }

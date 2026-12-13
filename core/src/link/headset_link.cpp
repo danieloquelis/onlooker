@@ -72,6 +72,17 @@ HeadsetState HeadsetLink::state() {
     return s;
 }
 
+void HeadsetLink::set_pairing(int pairing, int pairings) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (pairing == pairing_ && pairings == pairings_) return;
+        pairing_ = pairing;
+        pairings_ = pairings;
+        ping_soon_ = true;
+    }
+    waker_.wake();
+}
+
 void HeadsetLink::send_control(const char* text, size_t size) {
     // A refused or lost datagram is the protocol's to repeat, not ours.
     send_bytes(control_.get(), text, size);
@@ -83,10 +94,15 @@ void HeadsetLink::run() {
     while (running_) {
         double steady = steady_seconds();
 
-        bool has_details;
+        bool has_details, ping_now;
+        int pairing, pairings;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             has_details = state_.has_details;
+            ping_now = ping_soon_;
+            ping_soon_ = false;
+            pairing = pairing_;
+            pairings = pairings_;
         }
         if (!has_details && steady >= next_hello_) {
             bool first = next_hello_ == 0;
@@ -96,8 +112,8 @@ void HeadsetLink::run() {
             std::lock_guard<std::mutex> lock(mutex_);
             state_.hellos++;
         }
-        if (steady >= next_ping_) {
-            onlooker_encode_ping(ping_id_, clock_.at(steady), text, sizeof text, &n);
+        if (ping_now || steady >= next_ping_) {
+            onlooker_encode_ping(ping_id_, clock_.at(steady), pairing, pairings, text, sizeof text, &n);
             send_control(text, n);
             next_ping_ = steady + (ping_id_ < tuning::kPingFastCount ? tuning::kPingFastInterval : tuning::kPingInterval);
             ping_id_++;

@@ -87,8 +87,17 @@ TEST(protocol, encoders_round_trip) {
 
     CHECK(onlooker_encode_hello(1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) == R"({"t":"hello","reset":true})" && n == std::strlen(b));
-    CHECK(onlooker_encode_ping(3, 13.4364, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(onlooker_encode_ping(3, 13.4364, -1, 0, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) == R"({"t":"ping","id":3,"ts":13.43640})");
+    CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && !m.has_pairing);
+    CHECK(onlooker_encode_ping(4, 13.6, ONLOOKER_PAIRING_LOCKED, 2, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(std::string(b) == R"({"t":"ping","id":4,"ts":13.60000,"pa":2,"pn":2})");
+    CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK);
+    CHECK(m.has_pairing && m.pairing == ONLOOKER_PAIRING_LOCKED && m.pairings == 2);
+    // A pairing state this version does not know is ignored, not an error.
+    const char* later = R"({"t":"ping","id":5,"ts":1,"pa":7,"pn":1})";
+    CHECK(onlooker_message_decode(later, std::strlen(later), &m) == ONLOOKER_OK && !m.has_pairing);
+    CHECK(onlooker_encode_ping(4, 1, 3, 0, b, sizeof b, &n) == ONLOOKER_ERROR_ARGUMENT);
 
     // What the phone writes is what the headset reads.
     float p[3] = {-0.00646f, 0.01526f, -0.0413f}, q[4] = {-0.113457f, -0.068528f, -0.699324f, 0.702408f};

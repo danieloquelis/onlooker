@@ -196,6 +196,15 @@ onlooker_status onlooker_phone_link_next_video(onlooker_phone_link* link, onlook
     });
 }
 
+onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings) {
+    if (!link || pairing < ONLOOKER_PAIRING_WAITING || pairing > ONLOOKER_PAIRING_LOCKED || pairings < 0)
+        return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->set_pairing(pairing, pairings);
+        return ONLOOKER_OK;
+    });
+}
+
 onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooker_phone_link_state* out) {
     if (!link || !out) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
@@ -204,6 +213,9 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->headset_known = s.headset_known;
         copy_text(s.headset, out->headset, sizeof out->headset);
         out->video_open = s.video_open;
+        out->pairing_known = s.pairing_known;
+        out->pairing = s.pairing;
+        out->pairings = s.pairings;
         out->hellos = s.hellos;
         out->pings = s.pings;
         out->poses_sent = s.poses_sent;
