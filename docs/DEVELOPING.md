@@ -296,9 +296,13 @@ The app's own tests (permissions, where onboarding resumes) run in a
 simulator, with the system's answers made up:
 
 ```sh
+xcrun simctl privacy "iPhone 17 Pro" grant photos-add dev.onlooker.app
 xcodebuild test -project Onlooker.xcodeproj -scheme Onlooker \
     -destination "platform=iOS Simulator,name=iPhone 17 Pro"
 ```
+
+The first line lets the saving-to-Photos test run: a test cannot answer the
+system's prompt, and without the grant that test is skipped.
 
 Bundle `dev.onlooker.app`. Run `scripts/build_core.sh` again after any change
 to `core/`. The tests include a whole session over loopback: a made-up

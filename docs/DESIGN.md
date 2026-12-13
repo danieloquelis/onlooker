@@ -994,6 +994,13 @@ Each of these cost time in the spikes.
   now held in a class (`FrameHandler`), and a test checks the depth stays
   flat. The session's work runs on threads of its own anyway (`WorkThread`),
   so ARKit's queue only hands frames over.
+- **A block handed to a framework that runs it on its own queue must not
+  belong to the main actor.** The app's code is main-actor by default, so a
+  block written inline there belongs to it, and Swift 6 checks that when it
+  runs. Saving to Photos trapped that way on the phone, right after the
+  Photos prompt (2026-12-13): `performChanges` runs its block on Photos'
+  queue. The block is now made in a `nonisolated` function, and a test
+  saves a picture from the main actor in the simulator.
 
 **Measuring**
 
