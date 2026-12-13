@@ -79,6 +79,40 @@ files["V3Recording"] = page("Recording", f'''{scene()}
 </div>''')
 files["V3Recording"] = files["V3Recording"]
 
+# Pair, as built (2026-12-13), with the library and settings reachable from
+# it: the same two buttons, in the same places as on the camera bar. The
+# code is at the very centre of the screen and its size is set in
+# millimetres, so nothing else moves it.
+def pair_screen(again):
+    done = '<button type="button" class="glass" onClick="{{done}}" style="position: absolute; top: 56px; right: 16px; height: 44px; padding: 0 18px; border-radius: 22px; color: #FFFFFF; font: 600 16px ' + FONT + '; cursor: pointer">Done</button>' if again else ""
+    status = "Lining up · hold still" if again else "Looking for the headset"
+    colour = T["live"] if again else T["brand"]
+    return page("Pair again" if again else "Pair", f"""{scene(12, 0.7)}
+{done}
+<div style="position: absolute; top: 108px; left: 24px; right: 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center">
+  <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.5px; line-height: 30px">Look at this code with the headset</h1>
+  <p style="margin: 0; font-size: 15px; line-height: 20px; color: {T["ink2"]}">Hold the phone still, screen facing the headset.</p>
+</div>
+<div class="sq" style="position: absolute; left: 24px; top: 240px; width: 342px; height: 342px; border-radius: 44px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 30px 60px rgba(0,0,0,0.45)">
+  <svg width="290" height="290" viewBox="0 0 29 29" role="img" aria-label="Pairing code" shape-rendering="crispEdges"><path d="{{{{qrPath}}}}" fill="#000000"></path></svg>
+</div>
+<div style="position: absolute; top: 624px; left: 0; right: 0; display: flex; justify-content: center">
+  <div class="glass" style="height: 44px; padding: 0 18px 0 14px; border-radius: 22px; display: flex; align-items: center; gap: 12px">
+    <span style="position: relative; width: 10px; height: 10px; flex: none">
+      <span style="position: absolute; inset: 0; border-radius: 5px; background: {colour}; animation: ping 1.6s ease-out infinite"></span>
+      <span style="position: absolute; inset: 0; border-radius: 5px; background: {colour}"></span>
+    </span>
+    <span style="font-size: 15px; font-weight: 500">{status}</span>
+  </div>
+</div>
+<div style="position: absolute; top: 690px; left: 32px; right: 32px; height: 78px; display: flex; align-items: center; justify-content: space-between">
+  {thumb("V3Takes.dc.html")}
+  <span style="flex: 1; padding: 0 12px; text-align: center; font-size: 14px; line-height: 19px; color: {T["ink2"]}">Phone and headset on the same Wi-Fi</span>
+  {circle("V3Settings.dc.html", "sliders", "Settings", 54, 22)}
+</div>""", script=QR.replace("return {", "return {\n      done: () => {},", 1), css="@keyframes ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}")
+files["V3Pair"] = pair_screen(False)
+files["V3PairAgain"] = pair_screen(True)
+
 # Library: photos and videos.
 LIB_SCRIPT = '''class Component extends DCLogic {
   constructor(props) { super(props); this.state = { filter: 'all' }; }
@@ -127,9 +161,14 @@ files["V3Takes"] = page("Library", f'''{scene(40, 0.35)}
   </sc-for>
 </div>''', script=LIB_SCRIPT)
 
-for n in ["V3Live", "V3Recording", "V3Takes"]:
+for n in ["V3Live", "V3Recording", "V3Takes", "V3Pair", "V3PairAgain"]:
     open(OUT + n + ".dc.html", "w").write(files[n])
 c = json.load(open(OUT + "canvas.json"))
 c["boards"]["V3Takes.dc.html"]["title"] = "Library"
+c["boards"]["V3Pair.dc.html"]["title"] = "3 · Pair"
+c["boards"]["V3PairAgain.dc.html"] = {"x": 1410, "y": 0, "w": 390, "h": 844, "title": "Pair again", "is_interactive": True}
+c["boards"]["V3NoCamera.dc.html"]["x"] = 1880
+c["notes"]["v3title"]["maxW"] = 2270
+if "V3PairAgain.dc.html" not in c["order"]: c["order"].insert(c["order"].index("V3Pair.dc.html") + 1, "V3PairAgain.dc.html")
 json.dump(c, open(OUT + "canvas.json", "w"), indent=1)
 print("ok")

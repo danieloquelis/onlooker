@@ -2,8 +2,10 @@ import OnlookerKit
 import SwiftUI
 
 /// The code the headset reads to pair, and a line saying where things stand.
-/// Shown until a headset has read it, and again when asked.
-struct PairView: View {
+/// Shown until a headset has read it, and again when asked. `leading` and
+/// `trailing` sit at the bottom corners, where the camera bar has its side
+/// buttons: the library and settings stay in reach while pairing.
+struct PairView<Leading: View, Trailing: View>: View {
     let status: LiveStatus
     let profile: PhoneProfile
     let localNetwork: Permissions.State
@@ -15,6 +17,8 @@ struct PairView: View {
     var done: (() -> Void)?
     /// Pairing again has locked on the headset; the code is about to close.
     var linedUp = false
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         ZStack {
@@ -46,14 +50,31 @@ struct PairView: View {
                 Spacer()
 
                 statusLine
-                Text(cameraCantSee ? "Uncover the back camera, or add light" : "Phone and headset on the same Wi-Fi")
+                    .padding(.bottom, Metrics.barBottomInset + Metrics.shutterSize + Self.statusGap)
+            }
+            .padding([.top, .horizontal], Metrics.screenPadding)
+
+            // The hint takes the shutter's place, between the corners.
+            HStack(spacing: 0) {
+                leading.frame(width: Metrics.barButtonSize, height: Metrics.barButtonSize)
+                // Broken by hand: two even lines fit between the corners.
+                Text(cameraCantSee ? "Uncover the back camera,\nor add light" : "Phone and headset\non the same Wi-Fi")
                     .font(.detail)
                     .foregroundStyle(Palette.ink2)
-                    .padding(.top, 12)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                trailing.frame(width: Metrics.barButtonSize, height: Metrics.barButtonSize)
             }
-            .padding(Metrics.screenPadding)
+            .frame(height: Metrics.shutterSize)
+            .padding(.horizontal, Metrics.barSideInset)
+            .padding(.bottom, Metrics.barBottomInset)
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
+
+    /// Between the status line and the bottom row, as in the mockup.
+    private static var statusGap: CGFloat { 18 }
 
     /// The code at its stated size, on white with a quiet margin.
     @ViewBuilder private var code: some View {
@@ -121,6 +142,15 @@ struct PairView: View {
     }
 }
 
+extension PairView where Leading == EmptyView, Trailing == EmptyView {
+    /// Without the corner buttons (previews).
+    init(status: LiveStatus, profile: PhoneProfile, localNetwork: Permissions.State,
+         cameraCantSee: Bool = false, done: (() -> Void)? = nil, linedUp: Bool = false) {
+        self.init(status: status, profile: profile, localNetwork: localNetwork, cameraCantSee: cameraCantSee,
+                  done: done, linedUp: linedUp, leading: { EmptyView() }, trailing: { EmptyView() })
+    }
+}
+
 /// A dot with a ring that spreads out from it while something is awaited.
 struct PulsingDot: View {
     let colour: Color
@@ -156,7 +186,7 @@ struct PulsingDot: View {
 }
 
 #Preview("Pair again") {
-    PairView(status: .preview(), profile: PhoneProfile.known[0], localNetwork: .allowed) {}
+    PairView(status: .preview(), profile: PhoneProfile.known[0], localNetwork: .allowed, done: {})
         .foregroundStyle(Palette.ink)
         .background(Palette.background)
 }

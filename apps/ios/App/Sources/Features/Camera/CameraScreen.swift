@@ -33,11 +33,19 @@ struct CameraScreen: View {
                 .allowsHitTesting(false)
 
             if model.showsPairing {
+                // The library and settings stay in reach while pairing, at
+                // their places on the camera bar.
                 PairView(status: model.status, profile: profile, localNetwork: permissions.localNetwork,
                          cameraCantSee: model.cameraCantSee,
                          done: model.isPairingAgain && model.status.aligned ? { model.donePairingAgain() } : nil,
-                         linedUp: model.linedUp)
-                    .transition(.opacity)
+                         linedUp: model.linedUp) {
+                    LastItemButton(item: model.lastItem, library: model.library) { showsLibrary = true }
+                } trailing: {
+                    GlassCircleButton(glyph: .sliders, label: "Settings", size: Metrics.barButtonSize) {
+                        showsSettings = true
+                    }
+                }
+                .transition(.opacity)
             } else {
                 controls
             }
@@ -187,7 +195,7 @@ private struct CameraBar: View {
 
             HStack {
                 if model.isRecording {
-                    Color.clear.frame(width: 54, height: 54)
+                    Color.clear.frame(width: Metrics.barButtonSize, height: Metrics.barButtonSize)
                 } else {
                     LastItemButton(item: model.lastItem, library: model.library, action: openLibrary)
                 }
@@ -195,14 +203,14 @@ private struct CameraBar: View {
                 ShutterButton(mode: model.mode, isRecording: model.isRecording, action: shutter)
                 Spacer()
                 if model.isRecording {
-                    Color.clear.frame(width: 54, height: 54)
+                    Color.clear.frame(width: Metrics.barButtonSize, height: Metrics.barButtonSize)
                 } else {
-                    GlassCircleButton(glyph: .sliders, label: "Settings", size: 54, action: openSettings)
+                    GlassCircleButton(glyph: .sliders, label: "Settings", size: Metrics.barButtonSize, action: openSettings)
                 }
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, Metrics.barSideInset)
             .padding(.top, 12)
-            .padding(.bottom, 28)
+            .padding(.bottom, Metrics.barBottomInset)
         }
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.9))
@@ -250,7 +258,7 @@ private struct ShutterButton: View {
                     .fill(mode == .photo ? Color.white : Palette.recording)
                     .frame(width: isRecording ? 30 : 62, height: isRecording ? 30 : 62)
             }
-            .frame(width: 78, height: 78)
+            .frame(width: Metrics.shutterSize, height: Metrics.shutterSize)
             .animation(.spring(duration: 0.3), value: isRecording)
         }
         .buttonStyle(.plain)
@@ -283,7 +291,7 @@ private struct LastItemButton: View {
                     Glyph.photos.view(size: 22).foregroundStyle(Palette.ink2)
                 }
             }
-            .frame(width: 54, height: 54)
+            .frame(width: Metrics.barButtonSize, height: Metrics.barButtonSize)
             .clipShape(Superellipse())
         }
         .buttonStyle(.plain)

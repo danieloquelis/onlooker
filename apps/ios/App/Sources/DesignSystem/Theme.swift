@@ -39,4 +39,11 @@ enum Metrics {
     static let buttonHeight: CGFloat = 58
     static let buttonRadius: CGFloat = 24
     static let chipHeight: CGFloat = 44
+
+    /// The camera bar's row: the shutter, and the buttons either side of it.
+    /// The pairing screen puts the library and settings at the same places.
+    static let shutterSize: CGFloat = 78
+    static let barButtonSize: CGFloat = 54
+    static let barSideInset: CGFloat = 32
+    static let barBottomInset: CGFloat = 28
 }

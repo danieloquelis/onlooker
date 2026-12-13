@@ -31,11 +31,11 @@
    "y": 0,
    "w": 390,
    "h": 844,
-   "title": "3 \u00b7 Pair (also re-pair)",
+   "title": "3 \u00b7 Pair",
    "is_interactive": true
   },
   "V3NoCamera.dc.html": {
-   "x": 1410,
+   "x": 1880,
    "y": 0,
    "w": 390,
    "h": 844,
@@ -95,12 +95,21 @@
    "w": 112,
    "h": 112,
    "title": "Icon tile"
+  },
+  "V3PairAgain.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Pair again",
+   "is_interactive": true
   }
  },
  "order": [
   "V3Welcome.dc.html",
   "V3Permissions.dc.html",
   "V3Pair.dc.html",
+  "V3PairAgain.dc.html",
   "V3NoCamera.dc.html",
   "V3Live.dc.html",
   "V3Recording.dc.html",
@@ -116,7 +125,7 @@
    "y": -300,
    "text": "v3 \u00b7 First launch",
    "kind": "title1",
-   "maxW": 1800
+   "maxW": 2270
   },
   "v3filming": {
    "x": 0,

@@ -1,8 +1,8 @@
 # iPhone app: screens and look
 
 **Decided, 2026-12-11:** the look and the screens below, from the third round
-of mockups (v3). Rounds 1 and 2 are kept beside it on the canvas only as
-history: v1 had the right idea but every icon in its own colours; v2 was
+of mockups (v3). Rounds 1 and 2 were taken off the canvas on 2026-12-13:
+v1 had the right idea but every icon in its own colours; v2 was
 consistent but flat and grey.
 
 The mockups are a design canvas on claude.ai (private to the owner). Its
@@ -50,6 +50,9 @@ First launch, once:
    (it keeps track of where the phone is), and the person sees that it is.
    If tracking has not been normal for 2 seconds, the status line says "The
    camera can't see enough" (covered, dark, or facing something blank).
+   The library and settings stay in reach: the last item at bottom left and
+   settings at bottom right, at their places on the camera bar, with the
+   Wi-Fi hint between them where the shutter would be.
 
 **Camera refused:** what it means and a button to iOS Settings.
 
@@ -70,8 +73,8 @@ The camera, which is home from then on:
 - **Settings:** the headset (its state, pair again); quality; what was
   allowed; "Data collected: None"; versions and licences.
 
-Pairing again is reached three ways: the headset pill, the warning sheet, and
-Settings.
+Pairing again is reached three ways: the headset pill, the lost-place banner,
+and Settings.
 
 ## Decided since the mockups
 
@@ -85,6 +88,10 @@ Settings.
   than the mockup (12 points and 30 % darker, against 26 points at half
   brightness), so the room stays recognisable. No line explaining the
   camera's light: the picture shows it.
+
+**2026-12-13**, by the user: the pairing screen keeps the library and
+settings in reach (they could not be reached from the code before), at the
+same places as on the camera bar.
 
 Left out of the first release, though the mockups show them: recording the
 layers apart (video and layers), and output to AirPlay or HDMI. Both are in
