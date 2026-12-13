@@ -57,6 +57,9 @@ namespace Onlooker
         public fixed float lever[3];
         public int has_intr;
         public fixed float intr[6];
+        public int has_pairing;
+        public int pairing;
+        public int pairings;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -198,6 +201,7 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_headset_link_next_message(IntPtr link, double now, Message* message, double* arrival);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_video(IntPtr link, byte* packet, UIntPtr size);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_get_state(IntPtr link, HeadsetLinkState* state);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings);
 
         // The encoder.
         [DllImport(Lib)] public static extern Status onlooker_encoder_create(EncoderSettings* settings, IntPtr* encoder, byte* message, UIntPtr capacity);

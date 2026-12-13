@@ -63,6 +63,7 @@ namespace Onlooker
         bool broken;
         IntPtr link, aligner, motion;
         string pairedTo;   // host:port of the phone the link goes to
+        string pairedCode; // that and the code's key: a new key is a new start
         float qrSize;
         Transform room;
         OVRSpatialAnchor roomAnchor;
@@ -117,7 +118,7 @@ namespace Onlooker
             }
             var sizes = new (string name, int have, int want)[]
             {
-                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 184),
+                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 200),
                 ("link state", sizeof(HeadsetLinkState), 120), ("encoder settings", sizeof(EncoderSettings), 20),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
@@ -142,10 +143,17 @@ namespace Onlooker
                 if (Native.onlooker_pair_url_parse(u, &info) != Status.Ok) return;
             string host = Native.Text(info.host, 64);
             string to = $"{host}:{info.port}";
-            if (to == pairedTo) return;
+            // The phone's app makes a new key each time it starts. A code with
+            // a new key is a fresh start of the phone's side, even from the
+            // same address: the old link would wait for poses that never come
+            // (the restarted app knows no headset until it hears a hello).
+            string code = $"{to} {Native.Text(info.key, 32)}";
+            if (code == pairedCode) return;
 
-            // Another phone, or the first: start again from nothing.
-            if (link != IntPtr.Zero) Log.Info($"a different phone ({to}); pairing again from the start");
+            // Another phone, a restarted one, or the first: start again from nothing.
+            if (link != IntPtr.Zero)
+                Log.Info(to == pairedTo ? "the phone shows a new code (its app restarted); pairing again from the start"
+                                        : $"a different phone ({to}); pairing again from the start");
             Unpair();
 
             var message = new byte[256];
@@ -160,6 +168,7 @@ namespace Onlooker
             }
             link = made;
             pairedTo = to;
+            pairedCode = code;
             qrSize = info.size_mm;
 
             TrackerProfile profile;
@@ -186,6 +195,7 @@ namespace Onlooker
             if (motion != IntPtr.Zero) Native.onlooker_head_motion_destroy(motion);
             link = aligner = motion = IntPtr.Zero;
             pairedTo = null;
+            pairedCode = null;
             if (room != null) Destroy(room.gameObject);
             room = null;
             roomReady = false;
@@ -245,6 +255,7 @@ namespace Onlooker
             ReadPhone(now);
             Native.onlooker_aligner_update(aligner, now);
             TakeEvents();
+            TellPairing();
             if (view == null && intr != null && roomReady) StartView();
             bench?.Update(view);
             if (now >= nextReport)
@@ -338,6 +349,17 @@ namespace Onlooker
                         break;
                 }
             }
+        }
+
+        // The phone shows where the pairing stands and closes its code when
+        // pairing again has locked (PROTOCOL.md, `ping`). The link sends a
+        // ping only when this changes.
+        void TellPairing()
+        {
+            AlignerState a;
+            Native.onlooker_aligner_get_state(aligner, &a);
+            int pairing = a.locked != 0 ? 2 : a.aligned != 0 ? 1 : 0;
+            Native.onlooker_headset_link_set_pairing(link, pairing, a.pairings);
         }
 
         void StartView()
