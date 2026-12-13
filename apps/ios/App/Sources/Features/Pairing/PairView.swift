@@ -1,0 +1,162 @@
+import OnlookerKit
+import SwiftUI
+
+/// The code the headset reads to pair, and a line saying where things stand.
+/// Shown until a headset has read it, and again when asked.
+struct PairView: View {
+    let status: LiveStatus
+    let profile: PhoneProfile
+    let localNetwork: Permissions.State
+    /// The camera has not tracked normally for a while: covered, or seeing
+    /// too little to keep track of the phone.
+    var cameraCantSee = false
+    /// Closes the code when pairing again. Nil on first pairing: there is
+    /// nothing to go back to.
+    var done: (() -> Void)?
+    /// Pairing again has locked on the headset; the code is about to close.
+    var linedUp = false
+
+    var body: some View {
+        ZStack {
+            // At the very centre of the screen, not of the space left between
+            // the text: `lever` is measured to the screen's centre (DESIGN.md,
+            // "iPhone app").
+            code
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    if let done {
+                        GlassTextButton(title: "Done", action: done)
+                    }
+                }
+                .frame(height: 44)
+
+                Text("Look at this code with the headset")
+                    .font(.sectionTitle)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+                Text("Hold the phone still, screen facing the headset.")
+                    .font(.detail)
+                    .foregroundStyle(Palette.ink2)
+                    .padding(.top, 8)
+
+                Spacer()
+
+                statusLine
+                Text(cameraCantSee ? "Uncover the back camera, or add light" : "Phone and headset on the same Wi-Fi")
+                    .font(.detail)
+                    .foregroundStyle(Palette.ink2)
+                    .padding(.top, 12)
+            }
+            .padding(Metrics.screenPadding)
+        }
+    }
+
+    /// The code at its stated size, on white with a quiet margin.
+    @ViewBuilder private var code: some View {
+        let width = CGFloat(Double(Tuning.qrMillimetres) * profile.pointsPerMillimetre)
+        let margin = width * 0.12
+        ZStack {
+            if let url = status.pairingURL {
+                QRCodeView(text: url, width: width)
+            } else {
+                Glyph.qr.view(size: width * 0.4).foregroundStyle(.black.opacity(0.2))
+            }
+        }
+        .frame(width: width + 2 * margin, height: width + 2 * margin)
+        .background {
+            // The shadow on the card alone: on the code, each module would
+            // cast grey onto the white and lower its contrast.
+            RoundedRectangle(cornerRadius: 44, style: .continuous)
+                .fill(.white)
+                .shadow(color: .black.opacity(0.45), radius: 30, y: 30)
+        }
+    }
+
+    private var statusLine: some View {
+        HStack(spacing: 12) {
+            PulsingDot(colour: statusColour,
+                       pulses: (status.link == .waiting || status.headsetPairing?.stage == .liningUp)
+                           && !cameraCantSee && !linedUp)
+            Text(statusText).font(.outfit(15, .medium))
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 18)
+        .frame(height: Metrics.chipHeight)
+        .glassChip()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var statusText: LocalizedStringKey {
+        if localNetwork == .denied { return "Local network access is off" }
+        if status.link == .noNetwork { return "Join a Wi-Fi network" }
+        if linedUp { return "Lined up" }
+        if cameraCantSee { return "The camera can't see enough" }
+        if status.isPaired, let pairing = status.headsetPairing {
+            switch pairing.stage {
+            case .liningUp: return "Lining up · hold still"
+            // Pairing again, before the headset has seen the code enough.
+            case .locked where done != nil: return "Waiting for the headset to see the code"
+            case .waiting, .locked: return "Headset found · hold still"
+            }
+        }
+        return switch status.link {
+        case .noNetwork: "Join a Wi-Fi network"
+        case .waiting: "Looking for the headset"
+        case .connected: "Headset found · hold still"
+        case .receiving: "Headset found"
+        }
+    }
+
+    private var statusColour: Color {
+        if localNetwork == .denied || cameraCantSee { return Palette.warning }
+        return switch status.link {
+        case .noNetwork: Palette.warning
+        case .waiting: Palette.brand
+        case .connected, .receiving: Palette.live
+        }
+    }
+}
+
+/// A dot with a ring that spreads out from it while something is awaited.
+struct PulsingDot: View {
+    let colour: Color
+    let pulses: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spread = false
+
+    var body: some View {
+        ZStack {
+            if pulses && !reduceMotion {
+                Circle().fill(colour)
+                    .scaleEffect(spread ? 2.6 : 1)
+                    .opacity(spread ? 0 : 0.6)
+                    .animation(.easeOut(duration: 1.6).repeatForever(autoreverses: false), value: spread)
+            }
+            Circle().fill(colour)
+        }
+        .frame(width: 10, height: 10)
+        .onAppear { spread = true }
+    }
+}
+
+#Preview("First pairing") {
+    PairView(status: .preview(.waiting), profile: PhoneProfile.known[0], localNetwork: .allowed)
+        .foregroundStyle(Palette.ink)
+        .background(DemoScene().blur(radius: 12))
+}
+
+#Preview("Camera can't see") {
+    PairView(status: .preview(.waiting), profile: PhoneProfile.known[0], localNetwork: .allowed, cameraCantSee: true)
+        .foregroundStyle(Palette.ink)
+        .background(DemoScene().blur(radius: 12))
+}
+
+#Preview("Pair again") {
+    PairView(status: .preview(), profile: PhoneProfile.known[0], localNetwork: .allowed) {}
+        .foregroundStyle(Palette.ink)
+        .background(Palette.background)
+}

@@ -1,0 +1,72 @@
+# The iPhone app's Xcode project, generated: `xcodegen generate` in this
+# folder. The project itself is not committed. Build the core first
+# (scripts/build_core.sh); docs/DEVELOPING.md has the rest.
+name: Onlooker
+options:
+  bundleIdPrefix: dev.onlooker
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  OnlookerKit:
+    path: OnlookerKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Onlooker:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+      - App/Resources
+    dependencies:
+      - package: OnlookerKit
+        product: OnlookerKit
+      - package: OnlookerKit
+        product: OnlookerCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Onlooker
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiredDeviceCapabilities: [arkit]
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIAppFonts: [Outfit.ttf]
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: Films with the back camera and keeps track of where the phone is, so the headset's content lines up.
+        NSLocalNetworkUsageDescription: Talks to the headset on your Wi-Fi. Nothing leaves your network.
+        NSBonjourServices: [_onlooker._udp]
+        NSPhotoLibraryAddUsageDescription: Saves your photos and videos to Photos when you ask.
+    scheme:
+      testTargets: [OnlookerTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.onlooker.app
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+  OnlookerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [App/Tests]
+    dependencies:
+      - target: Onlooker
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.onlooker.app.tests
+        GENERATE_INFOPLIST_FILE: YES

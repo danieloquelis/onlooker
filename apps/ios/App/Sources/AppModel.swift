@@ -1,0 +1,79 @@
+import OnlookerKit
+import os
+import SwiftUI
+
+/// The app's state and services, made once at launch and handed down. The
+/// screens get what they need from here and nothing else, so each can be
+/// previewed with stand-ins.
+@Observable
+final class AppModel {
+    enum Stage: Equatable { case welcome, permissions, camera }
+
+    var stage: Stage
+    let permissions: Permissions
+    let library: MediaLibrary?
+    let profile: PhoneProfile?
+    /// Debug builds: the screen being shown with made-up state, if any.
+    let demo: Demo?
+    let display = PictureDisplay()
+    private(set) var camera: CameraModel?
+    private(set) var startError: String?
+
+    private let defaults: UserDefaults
+    private let log = Logger(subsystem: "dev.onlooker.app", category: "app")
+
+    init(defaults: UserDefaults = .standard, permissionSystem: PermissionSystem = LivePermissionSystem(),
+         library: MediaLibrary? = try? MediaLibrary(), demo: Demo? = Demo.current) {
+        self.defaults = defaults
+        permissions = Permissions(system: permissionSystem, defaults: defaults)
+        self.library = library
+        self.demo = demo
+        if let demo {
+            profile = demo == .unsupported ? nil : PhoneProfile.known.first
+            stage = demo.stage
+        } else {
+            profile = Device.profile
+            // Remembered step by step: iOS quits the app when a permission
+            // is changed in Settings, and the person comes back to where
+            // they were.
+            stage = if defaults.bool(forKey: PreferenceKey.onboarded) { .camera }
+                else if defaults.bool(forKey: PreferenceKey.welcomed) { .permissions }
+                else { .welcome }
+        }
+    }
+
+    func finishWelcome() {
+        defaults.set(true, forKey: PreferenceKey.welcomed)
+        stage = .permissions
+    }
+
+    func finishPermissions() {
+        defaults.set(true, forKey: PreferenceKey.onboarded)
+        stage = .camera
+    }
+
+    /// Starts the camera and the link, once the camera may be used.
+    func startCamera() {
+        if let demo, camera == nil, let library {
+            DemoFeed.start(display)
+            camera = CameraModel(session: PreviewCameraSession(demo.status), library: library,
+                                 mode: demo == .photo ? .photo : .video, isRecording: demo == .recording)
+            return
+        }
+        guard camera == nil, permissions.camera == .allowed else { return }
+        #if targetEnvironment(simulator)
+        startError = String(localized: "The simulator has no camera to track.")
+        #else
+        guard let library else { startError = String(localized: "The app could not make its media folder."); return }
+        guard let profile else { return }   // the pair screen says why
+        do {
+            let session = try LiveSession(profile: profile, camera: ARCameraSource(), library: library, sink: display)
+            camera = CameraModel(session: session, library: library)
+            session.start()
+        } catch {
+            log.error("could not start: \(String(describing: error), privacy: .public)")
+            startError = String(localized: "Could not listen for the headset. Another app may be using its ports.")
+        }
+        #endif
+    }
+}
