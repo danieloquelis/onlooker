@@ -15,13 +15,18 @@ public struct CameraFrame: @unchecked Sendable {
     public let transform: simd_float4x4
     public let lens: Lens
     public let tracking: TrackingState
+    /// Now and then, when the camera was asked for people or depth: what
+    /// this frame's said, in numbers (the depth experiment).
+    public let depth: DepthSample?
 
-    public init(timestamp: Double, image: CVPixelBuffer, transform: simd_float4x4, lens: Lens, tracking: TrackingState) {
+    public init(timestamp: Double, image: CVPixelBuffer, transform: simd_float4x4, lens: Lens, tracking: TrackingState,
+                depth: DepthSample? = nil) {
         self.timestamp = timestamp
         self.image = image
         self.transform = transform
         self.lens = lens
         self.tracking = tracking
+        self.depth = depth
     }
 
     public var position: SIMD3<Float> { SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z) }

@@ -15,6 +15,11 @@ public enum Tuning {
     /// a session (2026-12-14, cause not known), and counting frames then
     /// gave 15 pictures a second.
     public static let keyFrameDue: Double = 0.75 / 30
+
+    /// How often a frame's person mask and depth are put in numbers for the
+    /// log, in seconds (the depth experiment). Chosen: often enough to see
+    /// them move, seldom enough to cost nothing.
+    public static let depthSampleInterval: Double = 1.0
     /// How many key frames are kept: 24, 1.6 s at 15 a second (spike 5).
     /// The longest a picture has taken to arrive is 263 ms (DESIGN.md, "Link").
     public static let keyFramesKept = 24

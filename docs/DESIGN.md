@@ -1558,6 +1558,80 @@ sound comes after its picture: late, which is noticed less than early
   less often; against the phone's clock it is not measured.
 - More than two channels: only the first two are sent.
 
+## Depth
+
+**Proposed, nothing built but the first experiment.** Today the content is
+drawn over the camera image wherever it has any, so content behind the
+wearer covers them. To put the wearer and the room in front of content
+that is behind them, the phone needs two things for each pixel: how far
+the content is (the headset knows, and would send it with the picture) and
+how far the real thing is (the phone's part).
+
+### The first experiment: what the phone can give, and what it costs
+
+ARKit can add to each camera frame a mask of the people in it with an
+estimate of their distance, and the distance of the whole scene from the
+depth sensor. Not known for this app: what they cost on top of tracking at
+60 frames a second and the picture, and what they are like at filming
+distance (1.5 to 3 m).
+
+Built (2026-12-14): the app started with `-cameraExtras people`, `scene`
+or `both` asks ARKit for them and writes numbers about one frame a second
+to its log (`depth` lines; DEVELOPING.md). It draws nothing with them.
+
+The run: the phone on a desk, a person about 2 m in front of it, the app
+on the pairing screen, 40 s each with nothing, `people`, `scene` and
+`both`. The marks, written beforehand:
+
+- The camera still gives 60 frames a second and the app 30 key frames,
+  with each. Under 30 key frames a second and that way is out.
+- The processor use (`counts`) with each, beside the run with nothing.
+  No mark: it is the price, to be weighed.
+- The person mask and both depths come with every frame sampled, and
+  their sizes are noted.
+- The two distances for the person (the estimate, and the sensor's where
+  the mask says person) agree to 0.2 m. If they do not, one of them is
+  wrong and the next experiment is to find which.
+- The share of the scene the sensor is sure of, noted.
+
+Not in this experiment: how true the distances are (the person's place is
+not measured), how clean the mask's edge is (that needs a picture to look
+at), and anything from the headset.
+
+**Run 2026-12-14**, iPhone 15 Pro, one run of each (the plain one 168 s,
+the others 42 s), the phone cool at the start and "fair" by the end. The
+person sat about half a metre from the phone, not at 2 m, so nothing here
+is about filming distance.
+
+| Asked for | Camera frames a second | Key frames a second | Processor, of one core |
+|---|---|---|---|
+| Nothing | 60.0 | 30.0 | 0.58 (0.50 to 0.62) |
+| People | 60.0 | 30.0 | 0.67 (0.64 to 0.72) |
+| Scene | 60.0 | 30.0 | 0.67 (0.64 to 0.68) |
+| Both | 60.0 | 30.0 | 0.71 (0.66 to 0.72) |
+
+- The frame rate mark is met with each: no frame skipped, no key frame
+  refused. The price is 0.09 of a core for either and 0.13 for both, in
+  the app's own processor time (the graphics chip and the system's part
+  are not in it).
+- The mask and both depths are 256 by 192, against a camera image of
+  1920 by 1440: one value for a square of 7.5 pixels. They came with
+  every frame sampled but the first after the start.
+- The two distances for the person are the same number to the centimetre
+  in all 41 frames (0.41 m both). They are not two measures: on a phone
+  with the depth sensor, ARKit's distance for people is the sensor's. So
+  the mark of 0.2 m says nothing, and asking for people adds the mask,
+  not a second depth.
+- The sensor was sure of 0.34 to 0.39 of the image and half sure of
+  another 0.25 to 0.28, with a person filling 0.36 to 0.45 of it at half
+  a metre. Which parts it was unsure of is not known (the edges of the
+  person, or the room behind).
+
+**What it leaves open,** in the order to find out: how the mask's edge
+looks on the picture, at filming distance and while the person moves (it
+needs drawing, and eyes); whether the depth reaches a person at 2 to 3 m
+and how much of them it is sure of; how true it is.
+
 ## What comes after the first release
 
 In order. None of it is designed.

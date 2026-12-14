@@ -55,7 +55,12 @@ background); one run on the phone has it at rest. The video listener
 dies silently there, so the app now tells the link to make its sockets
 again when it is back in front: built, not yet run on the phone. Heat
 without that fault is not explained; the user left it there (2026-12-14)
-(DESIGN.md, "Traps already paid for").
+(DESIGN.md, "Traps already paid for"). Depth (the wearer in front of
+content behind them) is started: the first experiment (2026-12-14) shows
+the phone gives the person mask and the scene's depth with the camera
+still at 60 frames a second, for about a tenth of a processor core, at
+256 by 192. How the mask looks on the picture at filming distance is the
+next thing to find out (DESIGN.md, "Depth").
 Nothing in `spikes/` is product code.
 
 ## Read before working

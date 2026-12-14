@@ -18,13 +18,19 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
     public static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
 
     private let framesASecond: Int?
+    private let extras: CameraExtras
+    /// The time of the last frame whose depth was put in numbers. Only on `queue`.
+    private var lastSample = -Double.infinity
 
     /// `framesASecond`: nil for the camera's own choice (60 on the iPhone 15
     /// Pro). A number asks ARKit for a format at that rate, to try what the
     /// app does when the phone slows its camera (DEVELOPING.md); ignored if
-    /// the camera has none.
-    public init(framesASecond: Int? = nil) {
+    /// the camera has none. `extras`: the person mask and the scene's
+    /// depth, for the depth experiment; what the phone cannot give is left
+    /// out.
+    public init(framesASecond: Int? = nil, extras: CameraExtras = []) {
         self.framesASecond = framesASecond
+        self.extras = extras
         super.init()
         session.delegate = self
         session.delegateQueue = queue
@@ -54,6 +60,10 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
                 configuration.videoFormat = format
             }
         }
+        var semantics: ARConfiguration.FrameSemantics = []
+        if extras.contains(.people) { semantics.insert(.personSegmentationWithDepth) }
+        if extras.contains(.scene) { semantics.insert(.sceneDepth) }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(semantics) { configuration.frameSemantics = semantics }
         session.run(configuration, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
     }
 
@@ -66,11 +76,17 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
         case .limited: .limited
         case .notAvailable: .none
         }
+        var depth: DepthSample?
+        if !extras.isEmpty, frame.timestamp - lastSample >= Tuning.depthSampleInterval {
+            lastSample = frame.timestamp
+            depth = DepthSample(mask: frame.segmentationBuffer, peopleDepth: frame.estimatedDepthData,
+                                scene: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap)
+        }
         handler(CameraFrame(
             timestamp: frame.timestamp, image: frame.capturedImage, transform: frame.camera.transform,
             lens: Lens(focalLength: [k.columns.0.x, k.columns.1.y], principalPoint: [k.columns.2.x, k.columns.2.y],
                        imageSize: [Float(size.width), Float(size.height)]),
-            tracking: tracking))
+            tracking: tracking, depth: depth))
     }
 }
 #endif

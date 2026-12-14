@@ -366,6 +366,14 @@ public final class LiveSession: @unchecked Sendable {
             width = s.pictureWidth
         }
         if newLens { try? sendDetails() }
+        if let d = frame.depth {
+            take?.write("depth", at: now, [
+                "maskWidth": d.maskWidth, "maskHeight": d.maskHeight, "personShare": d.personShare ?? -1,
+                "personDepth": d.personDepth ?? -1, "sceneWidth": d.sceneWidth, "sceneHeight": d.sceneHeight,
+                "sceneCentre": d.sceneCentre ?? -1, "sceneSure": d.sceneSure ?? -1,
+                "sceneHalfSure": d.sceneHalfSure ?? -1, "sceneAtPeople": d.sceneAtPeople ?? -1,
+            ])
+        }
         poses.add(frame.rotation, at: frame.timestamp)
         switch broke {
         case let .jump(size)?: log.notice("tracking jumped \(Int(size * 1000)) mm, epoch \(epoch)")

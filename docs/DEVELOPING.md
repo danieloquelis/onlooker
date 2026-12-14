@@ -330,7 +330,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 34 tests, about 11 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 37 tests, about 11 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -370,6 +370,17 @@ second in `counts`. A hot phone gives 30 without being asked, so this
 option is proven only on a cool one; that has not been done yet
 (2026-12-14: the one run meant to try it started the app plain, for want
 of the `--`).
+
+For the depth experiment (DESIGN.md, "Depth"), start the app asking the
+camera for the person mask (`people`), the scene's depth (`scene`) or
+`both`, for that run only:
+
+```sh
+xcrun devicectl device process launch --terminate-existing \
+    --device <phone identifier> -- dev.onlooker.app -cameraExtras both
+```
+
+The log then has a `depth` line a second.
 
 Where the app's processor time goes, from the Mac, without stopping the
 app (it must be open and in front on the phone):
@@ -585,6 +596,7 @@ What the lines of a picture say, the ones the judging reads:
 | Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
 | Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
 | Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background) |
+| Phone | `depth` | Once a second, when the camera was asked for people or depth: the person mask's size (`maskWidth`, `maskHeight`), the share of it that is a person (`personShare`), the phone's estimate of the people's distance in metres (`personDepth`, median); the scene depth's size, its value at the middle (`sceneCentre`), the shares the sensor is sure and half sure of (`sceneSure`, `sceneHalfSure`), and the sensor's distance where the mask says person (`sceneAtPeople`). -1 where there is none |
 | Phone | `returned` | The app is in front again after the background; the link is told to make its sockets again |
 
 Take logs from a test app built before the fix of 2026-12-13 (the one on

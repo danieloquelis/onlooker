@@ -84,7 +84,9 @@ final class AppModel {
             // A test run may ask for a slower camera: `-cameraFramesASecond 30` at launch.
             let rate = defaults.object(forKey: "cameraFramesASecond") as? Int
                 ?? (defaults.string(forKey: "cameraFramesASecond")).flatMap(Int.init)
-            let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate),
+            // And for the person mask and depth: `-cameraExtras people`, `scene` or `both`.
+            let extras = defaults.string(forKey: "cameraExtras").flatMap(CameraExtras.init(name:)) ?? []
+            let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate, extras: extras),
                                           microphone: PhoneMicrophone(),
                                           library: library, sink: display, take: TakeLog())
             camera = CameraModel(session: session, library: library)
