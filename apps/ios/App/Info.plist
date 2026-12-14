@@ -30,6 +30,8 @@
 	<string>Films with the back camera and keeps track of where the phone is, so the headset's content lines up.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Talks to the headset on your Wi-Fi. Nothing leaves your network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Adds voices and the room to your videos. Without it, videos have the headset's sound only.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves your photos and videos to Photos when you ask.</string>
 	<key>UIAppFonts</key>

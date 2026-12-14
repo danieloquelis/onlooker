@@ -18,6 +18,8 @@ struct onlooker_phone_link {
     std::unique_ptr<onlooker::link::PhoneLink> link;
     std::mutex video_mutex;
     std::vector<uint8_t> video;   // the packet last given out
+    std::mutex sound_mutex;
+    std::vector<uint8_t> sound;   // the sound packet last given out
 };
 
 namespace {
@@ -114,6 +116,28 @@ onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onl
         out->video_sent = s.video_sent;
         out->video_bytes = s.video_bytes;
         out->video_dropped = s.video_dropped;
+        out->takes_sound = s.takes_sound;
+        out->sound_sent = s.sound_sent;
+        out->sound_dropped = s.sound_dropped;
+        return ONLOOKER_OK;
+    });
+}
+
+onlooker_status onlooker_headset_link_send_sound(onlooker_headset_link* link, double now, double sample_time, int rate,
+                                                 int channels, const float* samples, size_t frames) {
+    if (!link || !samples || !std::isfinite(now) || !std::isfinite(sample_time) || rate < 1 || channels < 1 ||
+        frames == 0 || frames > ONLOOKER_VIDEO_MAX_PAYLOAD / 4)
+        return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        return link->link->send_sound(now, sample_time, rate, channels, samples, frames) ? ONLOOKER_OK
+                                                                                         : ONLOOKER_NO_RESULT;
+    });
+}
+
+onlooker_status onlooker_headset_link_set_sound_delay(onlooker_headset_link* link, double seconds) {
+    if (!link || !std::isfinite(seconds) || seconds < 0 || seconds > 1) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->set_sound_delay(seconds);
         return ONLOOKER_OK;
     });
 }
@@ -155,6 +179,7 @@ onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const
         std::copy(d->lever_mm, d->lever_mm + 3, details.lever_mm);
         details.has_intr = d->has_intr != 0;
         if (details.has_intr) std::copy(d->intr, d->intr + 6, details.intr);
+        details.takes_sound = d->takes_sound != 0;
         link->link->set_details(details);
         return ONLOOKER_OK;
     });
@@ -196,6 +221,19 @@ onlooker_status onlooker_phone_link_next_video(onlooker_phone_link* link, onlook
     });
 }
 
+onlooker_status onlooker_phone_link_next_sound(onlooker_phone_link* link, onlooker_sound_header* header,
+                                               const uint8_t** payload) {
+    if (!link || !header || !payload) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        std::lock_guard<std::mutex> lock(link->sound_mutex);
+        if (!link->link->next_sound(link->sound)) return ONLOOKER_NO_RESULT;
+        // Checked when it arrived.
+        onlooker_sound_header_read(link->sound.data(), header);
+        *payload = link->sound.data() + ONLOOKER_VIDEO_HEADER_SIZE;
+        return ONLOOKER_OK;
+    });
+}
+
 onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings) {
     if (!link || pairing < ONLOOKER_PAIRING_WAITING || pairing > ONLOOKER_PAIRING_LOCKED || pairings < 0)
         return ONLOOKER_ERROR_ARGUMENT;
@@ -225,6 +263,8 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->video_bytes = s.video_bytes;
         out->video_dropped = s.video_dropped;
         out->bad_packets = s.bad_packets;
+        out->sound_packets = s.sound_packets;
+        out->sound_dropped = s.sound_dropped;
         return ONLOOKER_OK;
     });
 }

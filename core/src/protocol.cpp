@@ -227,6 +227,9 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
                 if (!get_floats(*intr, out->intr, 6)) return ONLOOKER_ERROR_FORMAT;
                 out->has_intr = 1;
             }
+            int sound = 0;
+            if (m.find("snd") && !get_int(m, "snd", sound, false)) return ONLOOKER_ERROR_FORMAT;
+            out->sound = sound != 0;
             return ONLOOKER_OK;
         }
         return ONLOOKER_NO_RESULT;   // a message this version does not know: ignore it
@@ -253,7 +256,7 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
 }
 
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3], const float intr[6],
-                                     double pt, char* buffer, size_t capacity, size_t* written) {
+                                     int sound, double pt, char* buffer, size_t capacity, size_t* written) {
     if (!model || !lever_mm || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
         std::string s = "{\"t\":\"info\",\"model\":";
@@ -274,6 +277,7 @@ onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float
             }
             s += ']';
         }
+        if (sound) s += ",\"snd\":1";
         s += ",\"pt\":";
         onlooker::json::append_number(s, pt);
         s += '}';
@@ -377,6 +381,43 @@ onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADE
     out->payload_size = size;
     out->timestamp = timestamp;
     out->pose_time = timestamp - get16(in + 6) * kPoseAgeUnit;
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_sound_header_write(const onlooker_sound_header* h, uint8_t out[ONLOOKER_VIDEO_HEADER_SIZE]) {
+    if (!h || !out) return ONLOOKER_ERROR_ARGUMENT;
+    if (h->channels < 1 || h->channels > 2 || h->rate < 1 || h->payload_size > ONLOOKER_VIDEO_MAX_PAYLOAD ||
+        h->payload_size % (2u * static_cast<uint32_t>(h->channels)) != 0 || !std::isfinite(h->timestamp))
+        return ONLOOKER_ERROR_ARGUMENT;
+    std::memcpy(out, "OLV1", 4);
+    out[4] = ONLOOKER_SOUND_KIND;
+    out[5] = 0;   // the format: 16 bits with a sign, little-endian
+    put16(out + 6, static_cast<uint32_t>(h->channels));
+    put32(out + 8, static_cast<uint32_t>(h->rate));
+    put32(out + 12, h->payload_size);
+    uint64_t bits;
+    std::memcpy(&bits, &h->timestamp, 8);
+    put32(out + 16, static_cast<uint32_t>(bits));
+    put32(out + 20, static_cast<uint32_t>(bits >> 32));
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_sound_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE], onlooker_sound_header* out) {
+    if (!in || !out) return ONLOOKER_ERROR_ARGUMENT;
+    *out = onlooker_sound_header{};
+    if (std::memcmp(in, "OLV1", 4) != 0 || in[4] != ONLOOKER_SOUND_KIND || in[5] != 0) return ONLOOKER_ERROR_FORMAT;
+    uint32_t channels = get16(in + 6), rate = get32(in + 8), size = get32(in + 12);
+    if (channels < 1 || channels > 2 || rate < 1 || rate > 0x7fffffffu || size > ONLOOKER_VIDEO_MAX_PAYLOAD ||
+        size % (2 * channels) != 0)
+        return ONLOOKER_ERROR_FORMAT;
+    uint64_t bits = get32(in + 16) | (static_cast<uint64_t>(get32(in + 20)) << 32);
+    double timestamp;
+    std::memcpy(&timestamp, &bits, 8);
+    if (!std::isfinite(timestamp)) return ONLOOKER_ERROR_FORMAT;
+    out->channels = static_cast<int>(channels);
+    out->rate = static_cast<int>(rate);
+    out->payload_size = size;
+    out->timestamp = timestamp;
     return ONLOOKER_OK;
 }
 

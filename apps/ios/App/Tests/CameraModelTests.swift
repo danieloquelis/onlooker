@@ -12,6 +12,8 @@ private final class SilentSession: CameraControlling, @unchecked Sendable {
     func takePhoto() async -> MediaItem? { nil }
     private(set) var dismissed = 0
     func dismissLostPlace() { dismissed += 1 }
+    private(set) var sound: [(SoundSources, Bool)] = []
+    func setSound(_ sources: SoundSources, microphoneAllowed: Bool) { sound.append((sources, microphoneAllowed)) }
 }
 
 struct CameraModelTests {

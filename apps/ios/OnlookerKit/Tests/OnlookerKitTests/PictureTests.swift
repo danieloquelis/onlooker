@@ -134,6 +134,216 @@ private func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UIn
         #expect(library.items().map(\.kind) == [.video])
     }
 
+    /// Two seconds of pictures with the headset's sound: a beep at each half
+    /// second of the phone's clock, in packets as the Quest 3 sends them.
+    /// The file has a sound track, and the beeps are where their times say.
+    @Test func recordingHasTheSoundWhereItsTimesSay() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = try MediaLibrary(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let renderer = PictureRenderer()
+        let format = SoundFormat(rate: 24000, channels: 2)
+        let recorder = TakeRecorder(url: library.newVideoURL(), sound: format)
+
+        // The first picture is at 100.2 s; sound starts before it, at 100.
+        let zero = 100.2, block = 512
+        func packet(_ index: Int) -> (Data, Double) {
+            var data = Data(capacity: block * 4)
+            for i in 0..<block {
+                let t = 100 + Double(index * block + i) / 24000
+                let into = t - (t * 2).rounded(.down) / 2   // since the last half second
+                let v = into < 0.05 ? Int16(8000 * sin(2 * Double.pi * 1000 * into)) : 0
+                for _ in 0..<2 { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+            }
+            return (data, 100 + Double(index * block) / 24000)
+        }
+        var sent = 0
+        func sound(until time: Double, losing lost: Int? = nil) {
+            while 100 + Double(sent * block) / 24000 < time {
+                let (data, at) = packet(sent)
+                if sent != lost { recorder.appendSound(data, format: format, at: at) }
+                sent += 1
+            }
+        }
+        sound(until: zero + 0.02)   // before the first picture: kept, and cut at the file's zero
+        for i in 0..<60 {
+            let image = CIImage(color: CIColor(red: Double(i) / 60, green: 0.5, blue: 0))
+                .cropped(to: CGRect(x: 0, y: 0, width: 540, height: 720))
+            let buffer = try #require(renderer.render(image))
+            let time = zero + Double(i) / 30
+            try recorder.append(buffer, at: time)
+            // The packet with the beep at 101.5 s in it never arrives.
+            sound(until: time + 0.03, losing: Int((101.5 - 100) * 24000) / block)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let url = try #require(try await recorder.finish())
+        #expect(recorder.appended == 60)
+        #expect(recorder.soundDropped == 0)
+        #expect(recorder.counts(from: .headset).breaks == 1)
+        #expect(recorder.counts(from: .headset).silence == block)
+        #expect(recorder.counts(from: .headset).late == 0)
+        // What was sent after the zero, give or take the packet across it.
+        #expect(abs(recorder.soundSamples - Int((2 - 1.0 / 30 + 0.03) * 24000)) <= 2 * block)
+
+        let starts = try await soundStarts(in: url, rate: 24000, channels: 2)
+        // Beeps at 100.5, 101.0 and 102.0 s. The packet in which the one
+        // at 101.5 s began was lost: silence stands for it, and the rest of
+        // that beep, from the next packet on, has not moved.
+        let lost = Int((101.5 - 100) * 24000) / block
+        let expected = [100.5 - zero, 101.0 - zero, 100 + Double((lost + 1) * block) / 24000 - zero, 102.0 - zero]
+        #expect(starts.count == expected.count)
+        for (start, wanted) in zip(starts, expected) {
+            // AAC is not exact to the sample, and a beep takes a few samples to rise.
+            #expect(abs(start - wanted) < 0.003)
+        }
+    }
+
+    /// Sound from one source: `beep` seconds of a 1 kHz tone every `every`
+    /// seconds of the phone's clock, the first `first` seconds after a whole
+    /// one, in packets of `block` samples.
+    private struct Beeper {
+        let format: SoundFormat
+        let block: Int
+        let first: Double
+        let every: Double
+        var sent = 0
+
+        mutating func packets(until time: Double) -> [(samples: Data, time: Double)] {
+            var out: [(Data, Double)] = []
+            let rate = Double(format.rate)
+            while 100 + Double(sent * block) / rate < time {
+                var data = Data(capacity: block * 2 * format.channels)
+                for i in 0..<block {
+                    let t = 100 + Double(sent * block + i) / rate - first
+                    let into = t - (t / every).rounded(.down) * every
+                    let v = into < 0.05 ? Int16(8000 * sin(2 * Double.pi * 1000 * into)) : 0
+                    for _ in 0..<format.channels { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+                }
+                out.append((data, 100 + Double(sent * block) / rate))
+                sent += 1
+            }
+            return out
+        }
+    }
+
+    /// Where each sound starts after a tenth of a second of quiet, in
+    /// seconds from the file's start; the file must have one sound track.
+    private func soundStarts(in url: URL, rate: Int, channels: Int) async throws -> [Double] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        #expect(tracks.count == 1)
+        let track = try #require(tracks.first)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            AVSampleRateKey: rate, AVNumberOfChannelsKey: channels,
+        ])
+        reader.add(output)
+        #expect(reader.startReading())
+        var starts: [Double] = []
+        var quiet = 0
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+            var data = Data(count: CMBlockBufferGetDataLength(block))
+            let length = data.count
+            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            data.withUnsafeBytes { bytes in
+                let values = bytes.bindMemory(to: Int16.self)
+                for i in 0..<(values.count / channels) {
+                    if abs(Int(values[i * channels])) < 1500 { quiet += 1; continue }
+                    if quiet >= rate / 10 { starts.append(time + Double(i) / Double(rate)) }
+                    quiet = 0
+                }
+            }
+        }
+        #expect(reader.status == .completed)
+        return starts
+    }
+
+    /// Two seconds of pictures with both sources: the headset's sound as the
+    /// Quest 3 sends it, beeping on the whole seconds, and the phone's
+    /// microphone at twice the rate with one channel, in blocks of a tenth
+    /// of a second, beeping on the half seconds. One track has them all,
+    /// each where its time says.
+    @Test func recordingAddsThePhonesMicrophoneToTheHeadsetsSound() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = try MediaLibrary(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let renderer = PictureRenderer()
+        var headset = Beeper(format: SoundFormat(rate: 24000, channels: 2), block: 512, first: 0, every: 1)
+        var phone = Beeper(format: SoundFormat(rate: 48000, channels: 1), block: 4800, first: 0.5, every: 1)
+        let recorder = TakeRecorder(url: library.newVideoURL(), sound: headset.format, origins: [.headset, .phone])
+
+        let zero = 100.2
+        func sound(until time: Double) {
+            for p in headset.packets(until: time) { recorder.appendSound(p.samples, format: headset.format, at: p.time, from: .headset) }
+            // A block from the microphone comes when its last sample has been heard.
+            for p in phone.packets(until: time - 0.1) { recorder.appendSound(p.samples, format: phone.format, at: p.time, from: .phone) }
+        }
+        sound(until: zero + 0.02)
+        for i in 0..<60 {
+            let image = CIImage(color: CIColor(red: Double(i) / 60, green: 0.5, blue: 0))
+                .cropped(to: CGRect(x: 0, y: 0, width: 540, height: 720))
+            let buffer = try #require(renderer.render(image))
+            let time = zero + Double(i) / 30
+            try recorder.append(buffer, at: time)
+            sound(until: time + 0.03)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let url = try #require(try await recorder.finish())
+        #expect(recorder.sound == headset.format)
+        #expect(recorder.soundDropped == 0)
+        for origin in SoundOrigin.allCases {
+            #expect(recorder.counts(from: origin).breaks == 0)
+            #expect(recorder.counts(from: origin).late == 0)
+        }
+        // Everything the headset sent after the zero is in the file.
+        #expect(abs(recorder.soundSamples - Int((2 - 1.0 / 30 + 0.03) * 24000)) <= 2 * 512)
+
+        let starts = try await soundStarts(in: url, rate: 24000, channels: 2)
+        let expected = [100.5, 101.0, 101.5, 102.0].map { $0 - zero }
+        #expect(starts.count == expected.count)
+        for (start, wanted) in zip(starts, expected) { #expect(abs(start - wanted) < 0.003) }
+    }
+
+    /// The phone's microphone alone: the file's sound is as the microphone gives it.
+    @Test func recordingTakesThePhonesMicrophoneAlone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = try MediaLibrary(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let renderer = PictureRenderer()
+        var headset = Beeper(format: SoundFormat(rate: 24000, channels: 2), block: 512, first: 0, every: 1)
+        var phone = Beeper(format: SoundFormat(rate: 48000, channels: 1), block: 4800, first: 0.5, every: 1)
+        // No format is known when the recording starts: the first packet's is taken.
+        let recorder = TakeRecorder(url: library.newVideoURL(), origins: [.phone])
+
+        let zero = 100.2
+        func sound(until time: Double) {
+            // The headset's is not asked for; what still comes is ignored.
+            for p in headset.packets(until: time) { recorder.appendSound(p.samples, format: headset.format, at: p.time, from: .headset) }
+            for p in phone.packets(until: time - 0.1) { recorder.appendSound(p.samples, format: phone.format, at: p.time, from: .phone) }
+        }
+        sound(until: zero + 0.02)
+        for i in 0..<60 {
+            let image = CIImage(color: CIColor(red: Double(i) / 60, green: 0.5, blue: 0))
+                .cropped(to: CGRect(x: 0, y: 0, width: 540, height: 720))
+            let buffer = try #require(renderer.render(image))
+            let time = zero + Double(i) / 30
+            try recorder.append(buffer, at: time)
+            sound(until: time + 0.03)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let url = try #require(try await recorder.finish())
+        #expect(recorder.sound == phone.format)
+        #expect(recorder.soundDropped == 0 && recorder.counts(from: .phone).breaks == 0)
+        let starts = try await soundStarts(in: url, rate: 48000, channels: 1)
+        let expected = [100.5, 101.5].map { $0 - zero }
+        #expect(starts.count == expected.count)
+        for (start, wanted) in zip(starts, expected) { #expect(abs(start - wanted) < 0.003) }
+    }
+
     @Test func photosSaveListAndDelete() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let library = try MediaLibrary(folder: folder)

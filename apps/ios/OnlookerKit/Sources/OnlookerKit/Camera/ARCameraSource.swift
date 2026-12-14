@@ -17,7 +17,14 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
 
     public static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
 
-    override public init() {
+    private let framesASecond: Int?
+
+    /// `framesASecond`: nil for the camera's own choice (60 on the iPhone 15
+    /// Pro). A number asks ARKit for a format at that rate, to try what the
+    /// app does when the phone slows its camera (DEVELOPING.md); ignored if
+    /// the camera has none.
+    public init(framesASecond: Int? = nil) {
+        self.framesASecond = framesASecond
         super.init()
         session.delegate = self
         session.delegateQueue = queue
@@ -38,6 +45,15 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
     private func run(reset: Bool) {
         let configuration = ARWorldTrackingConfiguration()
         configuration.worldAlignment = .gravity
+        if let framesASecond {
+            // The same picture size as the camera's own choice, at the rate asked for.
+            let size = configuration.videoFormat.imageResolution
+            let formats = ARWorldTrackingConfiguration.supportedVideoFormats
+            if let format = formats.first(where: { $0.framesPerSecond == framesASecond && $0.imageResolution == size })
+                ?? formats.first(where: { $0.framesPerSecond == framesASecond }) {
+                configuration.videoFormat = format
+            }
+        }
         session.run(configuration, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
     }
 

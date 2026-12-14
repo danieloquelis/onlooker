@@ -26,6 +26,7 @@
 #include "link/net.hpp"
 #include "onlooker/onlooker.h"
 #include "test.hpp"
+#include "tuning.hpp"
 
 namespace {
 
@@ -271,6 +272,212 @@ TEST(link, video_arrives_byte_for_byte) {
     std::vector<uint8_t> bad = sent[2];
     bad.pop_back();
     CHECK(onlooker_headset_link_send_video(headset, bad.data(), bad.size()) == ONLOOKER_ERROR_FORMAT);
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, sound_goes_between_the_pictures_with_its_time) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48814, 48815, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_details d = details();
+    d.takes_sound = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48814);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48815, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+
+    onlooker_headset_link_state hs{};
+    Inbox inbox;
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.video_open && hs.clock_known && hs.takes_sound;
+    }, 3));
+
+    // What the engine and the speakers take from a hand-over to the ear.
+    const double heard_after = 0.095;
+    CHECK(onlooker_headset_link_set_sound_delay(headset, -0.001) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_sound_delay(headset, 1.5) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_sound_delay(nullptr, heard_after) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_sound_delay(headset, heard_after) == ONLOOKER_OK);
+
+    // An engine whose clock began at its own zero, handing over three
+    // channels in blocks of 256 at 48,000 a second: 4 s of them at once. A
+    // ramp, so every sample can be told from the next.
+    const int rate = 48000, frames = 256, channels = 3;
+    const double length = frames / static_cast<double>(rate);
+    const double began = headset_now();   // when sample 0 is handed over
+    const int blocks = static_cast<int>(4.0 / length);
+    std::vector<float> block(frames * channels);
+    int left_out = 0, sent = 0;
+    int first_sent = -1;
+    std::vector<std::vector<uint8_t>> pictures;
+    for (int b = 0; b < blocks; b++) {
+        for (int f = 0; f < frames; f++) {
+            block[f * channels] = ((b * frames + f) % 1000) / 1000.0f;
+            block[f * channels + 1] = -block[f * channels];
+            block[f * channels + 2] = 0.9f;   // a third channel: not sent
+        }
+        // Handed over a little late, by turns, as a real engine does.
+        double sample_time = b * length, now = began + sample_time + (b % 3) * 0.004;
+        onlooker_status status =
+            onlooker_headset_link_send_sound(headset, now, sample_time, rate, channels, block.data(), frames);
+        CHECK(status == ONLOOKER_OK || status == ONLOOKER_NO_RESULT);
+        if (status == ONLOOKER_OK) {
+            if (first_sent < 0) first_sent = b;
+            sent++;
+            // The phone takes them as they come; here nobody does, so stop
+            // before the queue is full.
+            if (sent == 40) break;
+        } else {
+            left_out++;
+        }
+        if (sent == 20 && pictures.empty()) {
+            pictures.push_back(packet(ONLOOKER_VIDEO_KEY_FRAME, 300000, 10.0, 2));
+            CHECK(onlooker_headset_link_send_video(headset, pictures[0].data(), pictures[0].size()) == ONLOOKER_OK);
+        }
+    }
+    // Nothing goes before the engine's clock is known: a whole window.
+    CHECK(first_sent >= 0 && first_sent * length >= onlooker::tuning::kSoundClockWindow - 0.01);
+    CHECK(left_out == first_sent && sent == 40);
+
+    struct Got {
+        onlooker_sound_header h;
+        std::vector<uint8_t> samples;
+    };
+    std::vector<Got> got;
+    int video = 0;
+    CHECK(wait_for([&] {
+        onlooker_sound_header h;
+        onlooker_video_header v;
+        const uint8_t* payload;
+        while (onlooker_phone_link_next_sound(phone, &h, &payload) == ONLOOKER_OK)
+            got.push_back({h, std::vector<uint8_t>(payload, payload + h.payload_size)});
+        while (onlooker_phone_link_next_video(phone, &v, &payload) == ONLOOKER_OK) {
+            CHECK(v.payload_size == 300000 && std::memcmp(payload, pictures[0].data() + ONLOOKER_VIDEO_HEADER_SIZE, 300000) == 0);
+            video++;
+        }
+        return got.size() >= 40 && video == 1;
+    }, 3));
+    CHECK(got.size() == 40);
+
+    // The headset counts a packet once it is written, a moment after the
+    // phone has it.
+    CHECK(wait_for([&] {
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.sound_sent == 40 && hs.video_sent == 1;
+    }, 1));
+    for (size_t i = 0; i < got.size(); i++) {
+        const Got& g = got[i];
+        int b = first_sent + static_cast<int>(i);
+        CHECK(g.h.channels == 2 && g.h.rate == rate && g.h.payload_size == frames * 4u);
+        // The stamp: the sample's time, plus the earliest hand-over (began)
+        // and what passes until it is heard, in the phone's clock. No jitter
+        // from the hand-overs.
+        CHECK_NEAR(g.h.timestamp, b * length + began + heard_after + hs.clock_offset, 0.002);
+        if (i > 0) CHECK_NEAR(g.h.timestamp - got[i - 1].h.timestamp, length, 1e-4);
+        bool same = true;
+        for (int f = 0; f < frames && same; f++) {
+            float x = ((b * frames + f) % 1000) / 1000.0f;
+            auto at = [&](int n) {
+                return static_cast<int16_t>(static_cast<uint16_t>(g.samples[n * 2] | (g.samples[n * 2 + 1] << 8)));
+            };
+            same = std::abs(at(f * 2) - std::lround(x * 32767)) <= 1 && std::abs(at(f * 2 + 1) + std::lround(x * 32767)) <= 1;
+        }
+        CHECK(same);
+    }
+
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.sound_packets == 40 && ps.sound_dropped == 0 && ps.video_packets == 1 && ps.bad_packets == 0);
+    CHECK(hs.sound_sent == 40 && hs.video_sent == 1 && hs.sound_dropped == static_cast<uint64_t>(left_out));
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, a_phone_that_does_not_ask_gets_no_sound) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48816, 48817, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_details d = details();
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48816);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48817, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+
+    onlooker_headset_link_state hs{};
+    Inbox inbox;
+    CHECK(wait_for([&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+        return hs.video_open && hs.clock_known && hs.has_details;
+    }, 3));
+    CHECK(!hs.takes_sound);
+
+    std::vector<float> block(512 * 2, 0.25f);
+    double began = headset_now();
+    for (int b = 0; b < 200; b++)
+        CHECK(onlooker_headset_link_send_sound(headset, began + b * 512 / 24000.0, b * 512 / 24000.0, 24000, 2,
+                                               block.data(), 512) == ONLOOKER_NO_RESULT);
+    // A picture still goes through: nothing was put in its way.
+    std::vector<uint8_t> p = packet(ONLOOKER_VIDEO_KEY_FRAME, 1000, 10.0, 2);
+    CHECK(onlooker_headset_link_send_video(headset, p.data(), p.size()) == ONLOOKER_OK);
+    onlooker_video_header v;
+    const uint8_t* payload;
+    CHECK(wait_for([&] { return onlooker_phone_link_next_video(phone, &v, &payload) == ONLOOKER_OK; }, 3));
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    onlooker_headset_link_get_state(headset, &hs);
+    CHECK(ps.sound_packets == 0 && ps.bad_packets == 0 && hs.sound_sent == 0 && hs.sound_dropped == 0);
+
+    CHECK(onlooker_headset_link_send_sound(headset, 1, 1, 0, 2, block.data(), 512) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_send_sound(headset, 1, 1, 24000, 0, block.data(), 512) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_send_sound(headset, 1, 1, 24000, 2, nullptr, 512) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_send_sound(headset, 1, 1, 24000, 2, block.data(), 0) == ONLOOKER_ERROR_ARGUMENT);
+    onlooker_sound_header sh;
+    CHECK(onlooker_phone_link_next_sound(phone, &sh, &payload) == ONLOOKER_NO_RESULT);
+    CHECK(onlooker_phone_link_next_sound(nullptr, &sh, &payload) == ONLOOKER_ERROR_ARGUMENT);
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, a_phone_that_changes_its_mind_says_so) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48818, 48819, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_details d = details();
+    d.takes_sound = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48818);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48819, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+
+    onlooker_headset_link_state hs{};
+    Inbox inbox;
+    auto state = [&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+    };
+    CHECK(wait_for([&] { state(); return hs.has_details && hs.takes_sound; }, 3));
+    // The headset has what it asked for and says hello no more
+    // (PROTOCOL.md): only the phone can bring the news.
+    uint64_t infos = hs.infos;
+
+    // The same details again are no news.
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    d.takes_sound = 0;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return !hs.takes_sound; }, 3));
+    // At once, and after each of the next pings (tuning.hpp): no more.
+    CHECK(wait_for([&] { state(); return hs.infos == infos + 1 + onlooker::tuning::kInfoRepeats; }, 5));
+    uint64_t pongs = hs.pongs;
+    CHECK(wait_for([&] { state(); return hs.pongs >= pongs + 2; }, 5));
+    CHECK(hs.infos == infos + 1 + onlooker::tuning::kInfoRepeats && !hs.takes_sound);
+
+    d.takes_sound = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.takes_sound; }, 3));
 
     onlooker_headset_link_destroy(headset);
     onlooker_phone_link_destroy(phone);

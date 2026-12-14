@@ -67,6 +67,55 @@ private let repository = URL(fileURLWithPath: #filePath)
 
     /// Spike 5's recorded headset stream, sent over the link and decoded:
     /// every one of its 90 frames comes out (PLAN.md, step 2's check).
+    /// A phone that asks for sound gets the headset's blocks, each with its
+    /// time on the phone's clock, and they follow one another on a track.
+    @Test func soundArrivesWithItsTimes() throws {
+        let phone = try PhoneLink(controlPort: Self.control, videoPort: Self.video, now: now())
+        try phone.setDetails(PhoneDetails(
+            model: "Test1,1", qrMillimetres: 50, leverMillimetres: [47, -21, 8],
+            lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),
+            takesSound: true))
+        let code = PairingCode(host: "127.0.0.1", port: Self.control, key: "k", sizeMillimetres: 50)
+        let headset = try HeadsetLink(pairing: code, videoPort: Self.video, now: now())
+        _ = try wait(phone, headset) { try headset.state().takesSound && headset.state().videoOpen }
+        #expect(try headset.state().takesSound)
+
+        // Blocks as the Quest 3 gives them, 3 s of them handed over at once
+        // with the times they would have had: the link goes by those.
+        let rate = 24000, frames = 512, began = now()
+        var sent = 0
+        for block in 0..<(3 * rate / frames) {
+            let sampleTime = Double(block * frames) / Double(rate)
+            let samples = [Float](repeating: Float(block % 100) / 100, count: frames * 2)
+            if try headset.sendSound(samples, channels: 2, rate: rate, sampleTime: sampleTime, now: began + sampleTime) {
+                sent += 1
+            }
+            if sent == 30 { break }
+        }
+        #expect(sent == 30)
+
+        var packets: [(header: SoundPacketHeader, first: Int16)] = []
+        _ = try wait(phone, headset) {
+            while try phone.takeSoundPacket({ header, samples in
+                packets.append((header, Int16(littleEndian: UnsafeRawPointer(samples.baseAddress!).loadUnaligned(as: Int16.self))))
+            }) {}
+            return packets.count >= 30
+        }
+        #expect(packets.count == 30)
+        #expect(try phone.state().soundPackets == 30)
+        let first = try #require(packets.first).header
+        #expect(first.rate == rate && first.channels == 2 && first.samples == frames)
+        // The first block sent is the first after the link has learned the
+        // engine's clock, 2 s in.
+        let firstBlock = Int((Float(packets[0].first) / 32767 * 100).rounded())
+        #expect(firstBlock >= 2 * rate / frames - 1)
+        let track = try SoundTrack(zero: first.timestamp, rate: rate)
+        for (index, packet) in packets.enumerated() {
+            let place = try track.place(timestamp: packet.header.timestamp, samples: packet.header.samples)
+            #expect(place == SoundTrack.Place(position: Int64(index * frames), silence: 0, skip: 0))
+        }
+    }
+
     @Test func videoDecodes() throws {
         let file = repository.appendingPathComponent("spikes/05-hardware-encode/Captures/headset-stream.olv")
         let stream = try [UInt8](Data(contentsOf: file))

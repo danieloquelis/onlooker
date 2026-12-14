@@ -6,7 +6,7 @@ import Synchronization
 import Testing
 @testable import OnlookerKit
 
-/// A camera that makes up grey frames at 60 a second, standing in one
+/// A camera that makes up grey frames, 60 a second unless told, standing in one
 /// place and turning about the vertical at `turning` radians a second.
 private final class FakeCamera: CameraSource, @unchecked Sendable {
     let times = Mutex<[Double]>([])
@@ -14,9 +14,12 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
     private let running = Atomic<Bool>(false)
     private let image: CVPixelBuffer
     private let turning: Float
+    private let rate: Double
 
-    init(turning: Float = 0) {
+    /// `rate`: frames a second.
+    init(turning: Float = 0, rate: Double = 60) {
         self.turning = turning
+        self.rate = rate
         var made: CVPixelBuffer?
         CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
@@ -35,7 +38,7 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
                     timestamp: now, image: image.buffer, transform: simd_float4x4(turn),
                     lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),
                     tracking: .normal))
-                Thread.sleep(forTimeInterval: 1.0 / 60)
+                Thread.sleep(forTimeInterval: 1.0 / rate)
             }
         }
     }
@@ -43,8 +46,50 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
     func stop() { running.store(false, ordering: .relaxed) }
     func restartTracking() { restarts.add(1, ordering: .relaxed) }
 
-    /// The times of the key frames made so far (every second frame).
-    var keyTimes: [Double] { times.withLock { list in list.enumerated().filter { ($0.offset + 1) % 2 == 0 }.map(\.element) } }
+    /// The times of the key frames made so far: by the session's rule, a
+    /// frame at least `Tuning.keyFrameDue` after the last key frame.
+    var keyTimes: [Double] {
+        times.withLock { list in
+            var keys: [Double] = []
+            for time in list where time - (keys.last ?? -.infinity) >= Tuning.keyFrameDue { keys.append(time) }
+            return keys
+        }
+    }
+}
+
+/// A microphone that makes up a quiet tone: one channel, 48,000 samples a
+/// second, a block every tenth of a second, as the phone's gives them.
+private final class FakeMicrophone: MicrophoneSource, @unchecked Sendable {
+    let starts = Atomic<Int>(0), stops = Atomic<Int>(0)
+    private let running = Atomic<Bool>(false)
+    let inputLatency = 0.005
+
+    func start(_ handler: @escaping @Sendable (MicrophoneBlock) -> Void) {
+        // Asked again while it listens: nothing new starts.
+        guard !running.exchange(true, ordering: .relaxed) else { return }
+        starts.add(1, ordering: .relaxed)
+        Thread.detachNewThread { [self] in
+            let format = SoundFormat(rate: 48000, channels: 1)
+            var sent = 0
+            let began = PhoneClock.now
+            while running.load(ordering: .relaxed) {
+                var samples = Data(capacity: 9600)
+                for i in 0..<4800 {
+                    let v = Int16(4000 * sin(2 * Double.pi * 440 * Double(sent * 4800 + i) / 48000))
+                    withUnsafeBytes(of: v.littleEndian) { samples.append(contentsOf: $0) }
+                }
+                // Handed over once its last sample has been heard.
+                let time = began + Double(sent) * 0.1
+                Thread.sleep(forTimeInterval: max(time + 0.1 - PhoneClock.now, 0))
+                handler(MicrophoneBlock(samples: samples, format: format, time: time))
+                sent += 1
+            }
+        }
+    }
+
+    func stop() {
+        if running.exchange(false, ordering: .relaxed) { stops.add(1, ordering: .relaxed) }
+    }
 }
 
 private final class CountingSink: PictureSink, @unchecked Sendable {
@@ -176,6 +221,98 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         let item = try #require(video)
         let duration = try await AVURLAsset(url: item.url).load(.duration).seconds
         #expect(duration > 2.5)
+    }
+
+    /// The person's choice of sound: the headset is told whether its sound
+    /// is wanted, the microphone listens only when chosen and allowed, and
+    /// a recording with the phone's sound alone has it in the file.
+    @Test func theSoundChoiceReachesTheHeadsetAndTheMicrophone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let microphone = FakeMicrophone()
+        let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
+        let log = try #require(TakeLog(folder: folder.appending(path: "Logs")))
+        let session = try LiveSession(profile: profile, camera: FakeCamera(), microphone: microphone,
+                                      library: try MediaLibrary(folder: folder), sink: CountingSink(), take: log,
+                                      controlPort: 48_830, videoPort: 48_831)
+        session.start()
+        defer { session.stop() }
+        let code = PairingCode(host: "127.0.0.1", port: 48_830, key: "k", sizeMillimetres: 50)
+        let headset = try HeadsetLink(pairing: code, videoPort: 48_831, now: PhoneClock.now)
+        /// Waits up to three seconds for the headset's side to say so.
+        func headsetSays(_ wanted: @escaping (HeadsetLink.State) -> Bool) async throws -> Bool {
+            for _ in 0..<300 {
+                try headset.drainMessages(now: PhoneClock.now)
+                if try wanted(headset.state()) { return true }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+        // Both, by default; the microphone not allowed yet.
+        #expect(try await headsetSays { $0.hasDetails && $0.videoOpen && $0.takesSound })
+        #expect(microphone.starts.load(ordering: .relaxed) == 0)
+
+        session.setSound(.both, microphoneAllowed: true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(microphone.starts.load(ordering: .relaxed) == 1)
+
+        // The phone alone: the headset hears of it without a new pairing.
+        session.setSound(.phone, microphoneAllowed: true)
+        #expect(try await headsetSays { !$0.takesSound })
+        try await Task.sleep(for: .milliseconds(300))   // a block from the microphone, so its format is known
+        session.startRecording()
+        try await Task.sleep(for: .seconds(1))
+        let video = try #require(await session.stopRecording())
+        let asset = AVURLAsset(url: video.url)
+        let sound = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let description = try #require(try await sound.load(.formatDescriptions).first)
+        let basic = try #require(CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee)
+        #expect(basic.mSampleRate == 48000 && basic.mChannelsPerFrame == 1)
+        #expect(try await sound.load(.timeRange).duration.seconds > 0.7)
+        let record = try #require(try lines("record", in: log).first)
+        #expect(record["sources"] as? String == "phone" && record["microphone"] as? Bool == true)
+        #expect(record["soundRate"] as? Int == 48000)
+        #expect(microphone.starts.load(ordering: .relaxed) == 1)
+
+        // The headset alone: the microphone stops listening.
+        session.setSound(.headset, microphoneAllowed: true)
+        #expect(try await headsetSays { $0.takesSound })
+        #expect(microphone.stops.load(ordering: .relaxed) == 1)
+        // Chosen but not allowed: it stays off.
+        session.setSound(.both, microphoneAllowed: false)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(microphone.starts.load(ordering: .relaxed) == 1)
+    }
+
+    /// A camera slowed to 30 frames a second still gives a key frame every
+    /// thirtieth of a second: every frame. At 60, every second one.
+    @Test(arguments: [30.0, 60.0]) func keyFramesAreAThirtiethApart(rate: Double) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
+        let port = rate == 30 ? 48_840 : 48_842
+        let session = try LiveSession(profile: profile, camera: FakeCamera(rate: rate),
+                                      library: try MediaLibrary(folder: folder), sink: CountingSink(),
+                                      controlPort: port, videoPort: port + 1)
+        session.start()
+        defer { session.stop() }
+        let code = PairingCode(host: "127.0.0.1", port: port, key: "k", sizeMillimetres: 50)
+        let headset = try HeadsetLink(pairing: code, videoPort: port + 1, now: PhoneClock.now)
+        var poses = 0, keys = 0
+        let began = PhoneClock.now
+        while PhoneClock.now - began < 2 {
+            let got = try headset.drainPoses(now: PhoneClock.now)
+            poses += got.poses
+            keys += got.keys
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // The made-up camera sleeps between frames, so it is a little slow.
+        #expect(Double(poses) > rate * 1.5)
+        if rate == 30 {
+            #expect(keys == poses)
+        } else {
+            #expect(abs(Double(keys) - Double(poses) / 2) <= Double(poses) * 0.1)
+        }
     }
 
     @Test func photoOfThePicture() async throws {

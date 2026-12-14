@@ -2,13 +2,14 @@ import OnlookerCore
 import OnlookerKit
 import SwiftUI
 
-/// The headset, recording quality, what was allowed, and about.
+/// The headset, recording quality and sound, what was allowed, and about.
 struct SettingsView: View {
     let status: LiveStatus
     let permissions: Permissions
     let pairAgain: () -> Void
 
     @AppStorage(PreferenceKey.quality) private var quality = RecordingQuality.standard
+    @AppStorage(PreferenceKey.sound) private var sound = SoundSources.both
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -21,16 +22,30 @@ struct SettingsView: View {
                     }
                     Button("Pair again", action: pairAgain)
                 }
-                Section("Recording") {
+                Section {
                     Picker(selection: $quality) {
                         ForEach(RecordingQuality.allCases) { Text($0.title).tag($0) }
                     } label: {
                         Row(glyph: .video, title: "Quality") { EmptyView() }
                     }
+                    Picker(selection: $sound) {
+                        ForEach(SoundSources.allCases, id: \.self) { Text($0.title).tag($0) }
+                    } label: {
+                        Row(glyph: .sound, title: "Sound") { EmptyView() }
+                    }
+                } header: {
+                    Text("Recording")
+                } footer: {
+                    if sound.phone, permissions.microphone == .denied {
+                        Text("The microphone is off for Onlooker, so videos have no sound from this phone.")
+                    } else {
+                        Text("Sound comes from the headset's app, from this phone's microphone, or both.")
+                    }
                 }
                 Section {
                     Row(glyph: .camera, title: "Camera") { stateText(permissions.camera) }
                     Row(glyph: .network, title: "Local network") { stateText(permissions.localNetwork) }
+                    Row(glyph: .microphone, title: "Microphone") { stateText(permissions.microphone) }
                     Row(glyph: .photos, title: "Photos") { stateText(permissions.photos) }
                     Button("Change in Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -39,9 +54,6 @@ struct SettingsView: View {
                     Text("Allowed")
                 } footer: {
                     Text("Photos is asked for the first time you save something there.")
-                }
-                Section("Privacy") {
-                    Row(glyph: .shield, title: "Data collected") { Text("None").foregroundStyle(Palette.ink2) }
                 }
                 Section {
                     LabeledContent("Version", value: Device.appVersion)

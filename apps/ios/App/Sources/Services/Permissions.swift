@@ -3,9 +3,10 @@ import Network
 import Photos
 import SwiftUI
 
-/// The three things iOS asks the person for. The camera and the local
-/// network are needed to film at all; Photos only when something is saved
-/// there (apps/ios/DESIGN.md, "Screens").
+/// The four things iOS asks the person for. The camera and the local
+/// network are needed to film at all; the microphone only for recordings
+/// with the phone's own sound; Photos only when something is saved there
+/// (apps/ios/DESIGN.md, "Screens").
 @Observable
 final class Permissions {
     enum State: Equatable, Sendable { case notAsked, allowed, denied }
@@ -13,6 +14,7 @@ final class Permissions {
     private(set) var camera: State
     private(set) var localNetwork: State
     private(set) var photos: State
+    private(set) var microphone: State
 
     private let system: PermissionSystem
     private let defaults: UserDefaults
@@ -26,6 +28,7 @@ final class Permissions {
         self.defaults = defaults
         camera = system.camera()
         photos = system.photos()
+        microphone = system.microphone()
         // iOS has no way to ask whether local network access was given; the
         // answer is remembered from the last time it was found out, and
         // checked again each time the app comes back (`refresh`).
@@ -54,11 +57,17 @@ final class Permissions {
         photos = system.photos()
     }
 
+    func requestMicrophone() async {
+        if microphone == .notAsked { await system.requestMicrophone() }
+        microphone = system.microphone()
+    }
+
     /// On coming back to the app, from Settings or anywhere: everything the
     /// person may have changed meanwhile, the local network included.
     func refresh() async {
         camera = system.camera()
         photos = system.photos()
+        microphone = system.microphone()
         // Not asked yet means no prompt has been seen: checking would bring
         // it up unasked.
         guard localNetwork != .notAsked else { return }
@@ -77,6 +86,8 @@ protocol PermissionSystem: Sendable {
     func requestCamera() async
     func photos() -> Permissions.State
     func requestPhotos() async
+    func microphone() -> Permissions.State
+    func requestMicrophone() async
     /// True if the app may use the local network, false if not, nil if no
     /// answer came within `timeout`.
     func probeLocalNetwork(timeout: Duration?) async -> Bool?
@@ -102,6 +113,16 @@ struct LivePermissionSystem: PermissionSystem {
     }
 
     func requestPhotos() async { _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
+
+    func microphone() -> Permissions.State {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: .allowed
+        case .undetermined: .notAsked
+        default: .denied
+        }
+    }
+
+    func requestMicrophone() async { _ = await AVAudioApplication.requestRecordPermission() }
 
     func probeLocalNetwork(timeout: Duration?) async -> Bool? { await LocalNetworkProbe().run(timeout: timeout) }
 }

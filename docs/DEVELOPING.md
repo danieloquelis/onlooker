@@ -210,7 +210,7 @@ every frame throws), and three more files copied:
 # once per project; ImportPackage from a script does nothing in batch mode
 "$UNITY" -batchmode -nographics -projectPath "$PWD" -quit \
     -importPackage "$(ls -d Library/PackageCache/com.unity.ugui@*)/Package Resources/TMP Essential Resources.unitypackage"
-cp $T/TestAppMixed.cs Assets/Editor/ && cp $T/TestAppRoom.cs $T/TestAppSounds.cs Assets/
+cp $T/TestAppMixed.cs Assets/Editor/ && cp $T/TestAppRoom.cs $T/TestAppSounds.cs $T/TestAppAudioProbe.cs Assets/
 "$UNITY" -batchmode -nographics -projectPath "$PWD" \
     -executeMethod TestAppMixed.Build -logFile Logs/mixed.log
 grep -E "TESTAPP|error CS|Onlooker:" Logs/mixed.log
@@ -221,6 +221,14 @@ answers. Without a scan, or refused, a table of the scene's own stands in
 front of the wearer after 20 s. Hand tracking must be on in the headset's
 settings. The other builds leave hands and the room off, as before, so the
 bench is unchanged. The app's log lines start with `TESTAPP`.
+
+`TestAppAudioProbe.cs` is an experiment, not part of the package (DESIGN.md,
+"Sound"). Started with `--es onlooker_audio_probe on`, the app plays a short
+tone once a second and logs, in lines that begin `AUDIOPROBE`, what a tap on
+the audio listener is handed: the format, the level, the time between
+blocks, and where the tone began against the time it was set for. The
+package's own tap goes on working beside it, so the tone is also a sound to
+look for in a recording.
 
 A build that has a material on URP's Lit shader takes about 25 minutes:
 with the template's settings Unity enumerates some 36 billion variants of
@@ -322,7 +330,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 28 tests, about 5 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 34 tests, about 11 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -341,7 +349,22 @@ xcodebuild test -project Onlooker.xcodeproj -scheme Onlooker \
 ```
 
 The first line lets the saving-to-Photos test run: a test cannot answer the
-system's prompt, and without the grant that test is skipped.
+system's prompt, and without the grant that test is skipped. With two
+simulators of that name (one for each iOS installed), xcodebuild refuses to
+choose: add `,OS=<version>` to the destination.
+
+To try what the app does when the phone slows its camera, start it with
+the camera held at 30 frames a second (for that run only):
+
+```sh
+xcrun devicectl device process launch --terminate-existing \
+    --device <phone identifier> dev.onlooker.app -cameraFramesASecond 30
+```
+
+The phone's log should then show 30 camera frames and 30 key frames a
+second in `counts`. A hot phone gives 30 without being asked, so this
+option is proven only on a cool one; that has not been done yet
+(2026-12-14).
 
 Bundle `dev.onlooker.app`. Run `scripts/build_core.sh` again after any change
 to `core/`. The tests include a whole session over loopback: a made-up
@@ -388,18 +411,24 @@ core's link:
 # second, receives the video and decodes it, prints rates and ages.
 # --camera-delay: each pose is of a camera image taken that many ms before
 # it is sent, as a real phone's is (41 ms on the iPhone 15 Pro).
+# It asks for the app's sound and judges its times; --no-sound: it does not
+# ask, as an older phone. --save-sound: the sound as a recorder would write
+# it, to listen to. --beeps: look for the stand-in headset's beeps.
 core/build/onlooker_fake_phone [--seconds n] [--camera-delay ms] [--save stream.olv]
+                               [--no-sound] [--save-sound sound.wav] [--beeps]
 # then start the headset app with:  --es onlooker_debug <this computer's address>
 
 # Headset stand-in: says hello, pings, and makes up frames (--hz, 72 a
 # second) that are shown --lead ms after they are drawn (40). It asks the
 # core which frame to draw each picture in, as the Unity package does, and
 # sends the next packet of a recorded stream as that picture.
-core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n] [--hz n] [--lead ms]
+# --sound: it also makes sound in blocks as the Quest 3 does, a beep at each
+# whole second of the phone's clock.
+core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n] [--hz n] [--lead ms] [--sound]
 
 # The two against each other on this Mac:
-core/build/onlooker_fake_phone --seconds 24 --camera-delay 41 &
-core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv --seconds 20
+core/build/onlooker_fake_phone --seconds 24 --camera-delay 41 --beeps &
+core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv --seconds 20 --sound
 ```
 
 Both print a summary at the end. `--control` and `--video` change the ports.
@@ -407,7 +436,11 @@ The phone stand-in's summary judges the pictures' times (PROTOCOL.md, "The
 timestamp and the pose age"): how far each picture's moment is from its key
 image, key images that got two pictures or none, and whether each picture
 names a pose the stand-in sent. Run on this Mac, 2026-12-13: 3.3 ms
-(median), 6.2 ms at most, none with two, none without.
+(median), 6.2 ms at most, none with two, none without. It judges the sound
+too (PROTOCOL.md, "Sound"): how far each packet's stamp is from the count
+of samples, breaks, and where the beeps start. Run on this Mac, 2026-12-14:
+0.05 ms (median), 0.47 ms at most, no breaks, beeps 0.2 ms from a whole
+second.
 
 The headset stand-in also runs against the app on the phone: start the app,
 leave it in front and unlocked, and give the phone's address. The phone's
@@ -507,6 +540,13 @@ the figure is from the times alone. For the first take's logs (2026-12-13,
 no `key` in a frame's line) it is the old one: how much later the picture
 was drawn than its camera image.
 
+`tools/sound_echo.py <video>` looks for the headset app's sound twice in a
+recording made with both sound sources: as the headset sent it, and as the
+phone's microphone heard it from the headset's speakers (DESIGN.md, "The
+speakers' delay"). It needs app sounds off to one side of the wearer, which
+differ between the two channels; the microphone's sound is the same in
+both. Its mark: no second copy over a tenth of the first.
+
 What the lines of a picture say, the ones the judging reads:
 
 | Log | Line | Fields |
@@ -514,6 +554,13 @@ What the lines of a picture say, the ones the judging reads:
 | Headset | `frame` | `ht` when its drawing ended (headset clock); `pt` the moment it carries and `key` the key image it was drawn for (phone clock); `from` the time of the phone pose it was drawn from; `dt` the moment in the headset's clock; `off` the clock offset; `lh`, `rh` the hands, in the core's axes; `lt`, `rt` the two times the headset states for each hand (asked for, seen) |
 | Phone | `picture` | `pt` when it was shown; `for` the moment it carries; `image` the time of the camera image under it; `from` its pose's time; `turn` how far the phone turned between the two, in degrees, and `turned` whether the picture was moved for it; `waited` how long it waited for its camera image |
 | Phone | `unmatched` | `for` the moment; `why` |
+| Phone | `counts` | Every 5 s, what happened since `since`: camera `frames`, `keyFrames` (and `keyFramesBusy`, key frames not kept because the one before was still being scaled), `pictures` shown, `unmatched`, `breaks`. `processor` is the processor seconds the app used in that time, on all cores together (not the graphics chip, not the system's camera process). `thermal` is how hot the phone says it is (0 nominal, 1 fair, 2 serious, 3 critical) and `lowPower` whether Low Power Mode is on: the two known reasons for a phone to slow its camera |
+| Phone | `sound` | The person's choice (`sources`: `both`, `headset` or `phone`) and whether the microphone is allowed, each time either changes |
+| Phone | `microphone` | `on`: the microphone was asked to listen, or to stop |
+| Phone | `microphoneFormat` | The first block after the microphone starts or changes: its `rate`, `channels`, the time of its `first` sample, how many `samples` it has, and `latency`, what the system says the microphone's input latency is, in seconds (not taken off the times). `first` against the `microphone` line before it is how long the microphone took to start |
+| Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
+| Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
+| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time |
 
 Take logs from a test app built before the fix of 2026-12-13 (the one on
 the headset then, and the take's) have the aligner's lines (`fit`, `lock`,

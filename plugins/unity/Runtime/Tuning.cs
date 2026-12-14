@@ -19,6 +19,22 @@ namespace Onlooker
         public const int ReadbackBuffers = 4;
         public const int MaxReadbacks = 2;
 
+        // How often the session looks for the scene's listener when its tap
+        // has none (seconds). Chosen, not measured: a scene change leaves at
+        // most this much sound out.
+        public const double SoundCheckInterval = 1.0;
+
+        // From Unity handing a sample to the system until the Quest 3's
+        // speakers play it, in seconds, on top of what Unity itself holds
+        // ahead (which is asked for: SoundTap.HeardAfter). Measured
+        // 2026-12-14, one take, 5 sounds: the phone's microphone heard each
+        // 99.6 to 100.1 ms after the moment Unity was handed it. Less
+        // Unity's 85.3 ms (4 blocks of 512 at 24,000 a second), the phone's
+        // 2.4 ms input latency and about 3 ms through the air (the phone
+        // about a metre away; the distance was not measured): 9 ms, good to
+        // a few. Another headset has another number (DESIGN.md, "Sound").
+        public const double SoundSystemDelay = 0.009;
+
         // The extra view's target: 24-bit depth, 4x MSAA (spike 1).
         public const int DepthBits = 24;
         public const int Msaa = 4;

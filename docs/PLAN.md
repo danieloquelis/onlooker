@@ -271,15 +271,31 @@ for whichever it is. Still to agree: the hand mark (matching leaves up to
 half a headset frame, 6.9 ms, so 2 cm is reached at 2.9 m/s in the worst
 frame).
 
+**Decided by the user, 2026-12-13:** the offset is left for now, to come
+back to. The next work is sound and depth (phase 2, items 1 and 2), ahead
+of steps 7 and 8. Step 6 stays open meanwhile: the offset, the re-scan at
+2 m and the hand mark.
+
 ### 2. Quality
 
 In this order:
 
 1. Depth: the wearer and the room in front of content that is behind them.
    Today content is always in front, and that is the flaw a viewer sees first.
-2. Sound: the recording is silent today. Asked for by the user on
-   2026-12-13, with depth, for after step 6. Not designed; which sound (the
-   app's, the room's, both) is to be settled first.
+2. Sound: the app's own sound, from the headset, in the phone's recording
+   (the user, 2026-12-13). Built on 2026-12-14: the package takes it at the
+   app's audio listener, the link carries it with its time, the phone
+   writes it into the video file. One take (2026-12-14) has the sound in
+   the file, unbroken, with 30 pictures a second beside it. Not judged:
+   whether it is in step with the picture. Not measured: how long after
+   its stamp the wearer hears a sound. Decided by the user (2026-12-14):
+   the phone's Settings say where a recording's sound comes from, the
+   headset, the phone's microphone, or both, and both is the default.
+   Built the same day; one take with both has both in the file, unbroken.
+   The other two choices are tested on the Mac only. With both, the app's
+   sound was heard twice, 100 ms apart (the headset's audio delay,
+   measured); the headset now stamps a sound with the moment it is heard.
+   One take with it has no second copy. DESIGN.md, "Sound".
 3. The moving mode: correcting the phone's pose while it is carried.
 4. Encoding on the headset without the copy through memory.
 5. Saved layers for post-production, output to a screen.

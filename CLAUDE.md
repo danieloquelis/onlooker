@@ -33,7 +33,24 @@ and the phone matches by that moment and undoes its own turn (DESIGN.md,
 second, none lost or skipped, no hand over 2 cm by the times, pairing in
 5 s. Open: a steady 2 to 3 cm between the drawn hand and the real one, at
 rest too, cause not known (DESIGN.md, "Step 6's takes with the fix"); the
-re-scan at 2 m; the hand mark, not yet agreed. Nothing in `spikes/` is product code.
+re-scan at 2 m; the hand mark, not yet agreed. The user left the offset
+for later (2026-12-13) and put sound and depth next. Sound (2026-12-14):
+the package takes the app's sound at Unity's audio listener, the link
+carries it with its time, the phone writes it into the video file. One take
+has it in the file, unbroken, with 30 pictures a second beside it; whether
+it is in step with the picture is not judged, and how long after its stamp
+the wearer hears a sound is not measured. The phone's Settings choose the
+sound's source: headset, phone's microphone, or both (the default; the
+user, 2026-12-14); one take with both has both in the file, unbroken; the
+other two choices are tested on the Mac only. With both, the app's sound
+was in the recording twice, 100 ms apart: the headset's audio delay,
+measured. The headset now stamps a sound with the moment it is heard; one
+take with it has no second copy (DESIGN.md, "Sound"). In that take the
+pictures fell to 15 a second: the phone, hot, slowed its camera to 30 and
+the app took every second frame. Key frames now go by time: one take on
+the hot phone, camera at 30, has 30 pictures a second. What heats the
+phone is not looked at (DESIGN.md, "Traps already paid for").
+Nothing in `spikes/` is product code.
 
 ## Read before working
 

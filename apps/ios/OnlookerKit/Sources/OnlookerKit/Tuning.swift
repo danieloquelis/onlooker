@@ -6,9 +6,15 @@ public enum Tuning {
     /// The pairing code's printed width (PROTOCOL.md: 50 mm, spikes 2 to 5).
     public static let qrMillimetres: Float = 50
 
-    /// Every second camera frame is a key frame: its image is kept, and the
-    /// headset may render the content for it (spike 5).
-    public static let keyFrameEvery = 2
+    /// A camera frame is a key frame (its image is kept, and the headset may
+    /// render the content for it; spike 5) when at least this long has
+    /// passed since the last one, in seconds. Three quarters of a thirtieth
+    /// of a second: between one and two frames of a camera at 60 a second,
+    /// so every second frame is one; and at 30 a second, every frame. The
+    /// iPhone 15 Pro's camera went from 60 to 30 a second 11.5 minutes into
+    /// a session (2026-12-14, cause not known), and counting frames then
+    /// gave 15 pictures a second.
+    public static let keyFrameDue: Double = 0.75 / 30
     /// How many key frames are kept: 24, 1.6 s at 15 a second (spike 5).
     /// The longest a picture has taken to arrive is 263 ms (DESIGN.md, "Link").
     public static let keyFramesKept = 24
@@ -60,6 +66,13 @@ public enum Tuning {
     /// Recordings are written in fragments of this length, so a file plays
     /// even if the app is killed (spike 5).
     public static let recordingFragment: Double = 1.0
+
+    /// Sound that comes after a recording is asked for and before its first
+    /// picture is kept this long, in seconds: the first picture sets the
+    /// file's zero, and sound from after it belongs in the file. Chosen, not
+    /// measured: a picture is shown some 50 ms after its camera image
+    /// (step 6's takes), so a second is plenty.
+    public static let soundKeptBeforeRecording: Double = 1.0
 }
 
 /// The phone's clock: the one ARKit stamps camera frames with, which the

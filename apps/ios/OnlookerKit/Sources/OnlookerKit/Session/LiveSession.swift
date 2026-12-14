@@ -18,12 +18,16 @@ public protocol PictureSink: AnyObject, Sendable {
 ///   each frame over. Its pose goes to the headset at once, never waiting
 ///   for anything else: the headset's pairing needs them all (60 a second;
 ///   21 a second stalled it, 2026-12-13).
-/// - Key frames (a render thread): every second frame's image is scaled and
-///   kept, with how the camera was turned. If the thread is still busy, that
+/// - Key frames (a render thread): 30 times a second (every second frame of
+///   a camera at 60 a second) a frame's image is scaled and kept, with how
+///   the camera was turned. If the thread is still busy, that
 ///   frame is not a key frame and the next one is tried: a pose is never
 ///   held back for an image.
 /// - Video (a thread of its own): the headset's packets are decoded, every
 ///   one, in order.
+/// - Sound: the headset app's comes on the video thread, the phone's
+///   microphone on a thread of its own; both are handed to the picture
+///   thread, which owns the recording (DESIGN.md, "Sound").
 /// - Pictures (a render thread): each decoded frame stands for a moment
 ///   (DESIGN.md, "How one frame travels"). It is laid over the key frame
 ///   taken nearest that moment, turned by as much as the phone turned since
@@ -36,6 +40,7 @@ public final class LiveSession: @unchecked Sendable {
 
     private let profile: PhoneProfile
     private let camera: CameraSource
+    private let microphone: MicrophoneSource?
     private let library: MediaLibrary
     private let sink: PictureSink
     private let link: PhoneLink
@@ -78,7 +83,8 @@ public final class LiveSession: @unchecked Sendable {
     /// Everything the queues share.
     private struct Shared {
         var epoch = TrackingEpoch()
-        var framesSinceKey = 0
+        /// The camera time of the last key frame.
+        var lastKey = -Double.infinity
         var lens: Lens?
         var tracking = TrackingState.none
         var lostPlace = false
@@ -93,6 +99,8 @@ public final class LiveSession: @unchecked Sendable {
         var headsetPairing: HeadsetPairing?
         var pairingURL: String?
         var linkState: PhoneLinkState?
+        /// The person's choice: the headset is asked for its app's sound.
+        var takesHeadsetSound = true
         /// Counted since the last report (`Tuning.reportInterval`).
         var counts = Counts()
     }
@@ -104,26 +112,51 @@ public final class LiveSession: @unchecked Sendable {
         /// on the frame thread.
         var cameraQueueRoom = Int.max, frameThreadRoom = Int.max
         var since = PhoneClock.now
+        /// The processor time the app had used by then, in seconds.
+        var processor = LiveSession.processorTime()
     }
     private let shared = Mutex(Shared())
+
+    /// The processor time this app has used since it started, on all its
+    /// threads and cores together, in seconds. Not in it: the graphics
+    /// chip, and what the system does for the app in its own processes
+    /// (the camera's).
+    private static func processorTime() -> Double {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
+        func seconds(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime)
+    }
 
     /// Only on the picture thread.
     private var held: [Arrival] = []
     private var recorder: TakeRecorder?
     private var recordingStart: Double?
+    /// How the headset's sound last came; nil when none has, or the video
+    /// connection closed since.
+    private var soundFormat: SoundFormat?
+    /// The person's choice, and whether they allowed the microphone.
+    private var sources = SoundSources.both
+    private var microphoneAllowed = false
+    /// The microphone was asked to listen; how its sound last came.
+    private var listening = false
+    private var microphoneFormat: SoundFormat?
     private var photoRequests: [CheckedContinuation<MediaItem?, Never>] = []
 
-    /// Ports 0 are the protocol's; tests pass others. `take` nil: no take log.
-    public init(profile: PhoneProfile, camera: CameraSource, library: MediaLibrary, sink: PictureSink,
-                take: TakeLog? = nil, controlPort: Int = 0, videoPort: Int = 0) throws {
+    /// Ports 0 are the protocol's; tests pass others. `take` nil: no take
+    /// log. `microphone` nil: the phone has none to give.
+    public init(profile: PhoneProfile, camera: CameraSource, microphone: MicrophoneSource? = nil,
+                library: MediaLibrary, sink: PictureSink, take: TakeLog? = nil, controlPort: Int = 0,
+                videoPort: Int = 0) throws {
         self.profile = profile
         self.take = take
         self.camera = camera
+        self.microphone = microphone
         self.library = library
         self.sink = sink
         link = try PhoneLink(controlPort: controlPort, videoPort: videoPort, now: PhoneClock.now)
         (statuses, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-        try sendDetails(lens: nil)
+        try sendDetails()
     }
 
     deinit { stop() }
@@ -135,6 +168,7 @@ public final class LiveSession: @unchecked Sendable {
         log.info("core \(Core.version, privacy: .public), \(self.profile.name, privacy: .public)")
         take?.write("start", ["core": Core.version, "model": profile.identifier])
         camera.start { [weak self] frame in self?.handOver(frame) }
+        pictureThread.run { [self] in listen() }
         let thread = Thread { [weak self] in self?.videoLoop() }
         thread.name = "dev.onlooker.video"
         thread.qualityOfService = .userInteractive
@@ -149,6 +183,7 @@ public final class LiveSession: @unchecked Sendable {
     public func stop() {
         guard running.exchange(false, ordering: .relaxed) else { return }
         camera.stop()
+        microphone?.stop()
         frameThread.stop()
         keyFrameThread.stop()
         pictureThread.stop()
@@ -159,15 +194,81 @@ public final class LiveSession: @unchecked Sendable {
     /// The person chose to keep filming after the phone lost its place.
     public func dismissLostPlace() { shared.withLock { $0.lostPlace = false } }
 
+    // MARK: sound
+
+    /// Where recordings take their sound from: the person's choice, and
+    /// whether they allowed the microphone. Takes effect at once for the
+    /// headset and the microphone, and from the next recording for a file.
+    public func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {
+        pictureThread.run { [self] in
+            guard sources != self.sources || microphoneAllowed != self.microphoneAllowed else { return }
+            self.sources = sources
+            self.microphoneAllowed = microphoneAllowed
+            take?.write("sound", ["sources": sources.rawValue, "microphoneAllowed": microphoneAllowed])
+            // The headset stops sending what will not be used (PROTOCOL.md, `info`).
+            shared.withLock { $0.takesHeadsetSound = sources.headset }
+            if !sources.headset { soundFormat = nil }
+            try? sendDetails()
+            listen()
+        }
+    }
+
+    /// On the picture thread: the microphone listens while the session runs,
+    /// the person chose it and allowed it. It listens before a recording
+    /// starts, so the recording has it from its first picture.
+    private func listen() {
+        guard let microphone else { return }
+        let wanted = sources.phone && microphoneAllowed && running.load(ordering: .relaxed)
+        if wanted {
+            if !listening { take?.write("microphone", ["on": true]) }
+            listening = true
+            // Asked again each time: the microphone starts again if
+            // something stopped it meanwhile, and does nothing otherwise.
+            microphone.start { [weak self] block in self?.heard(block) }
+        } else if listening {
+            listening = false
+            microphoneFormat = nil
+            microphone.stop()
+            take?.write("microphone", ["on": false])
+        }
+    }
+
+    /// On the microphone's thread.
+    private func heard(_ block: MicrophoneBlock) {
+        pictureThread.run { [self] in
+            guard listening else { return }
+            if microphoneFormat != block.format {
+                microphoneFormat = block.format
+                take?.write("microphoneFormat", [
+                    "rate": block.format.rate, "channels": block.format.channels, "first": block.time,
+                    "samples": block.samples.count / block.format.bytesPerSample,
+                    // Read now, with the microphone running: before, the system says 0.
+                    "latency": microphone?.inputLatency ?? 0,
+                ])
+            }
+            recorder?.appendSound(block.samples, format: block.format, at: block.time, from: .phone)
+        }
+    }
+
     // MARK: recording and photos
 
     public func startRecording(settings: TakeRecorder.Settings = .init()) {
         pictureThread.run { [self] in
             guard recorder == nil else { return }
+            listen()
             let url = library.newVideoURL()
-            recorder = TakeRecorder(url: url, settings: settings)
+            var origins: [SoundOrigin] = []
+            if sources.headset { origins.append(.headset) }
+            if listening { origins.append(.phone) }
+            // The file's sound is as the headset's comes, if that is known:
+            // the app's sound is then written as it was made.
+            let format = (sources.headset ? soundFormat : nil) ?? (listening ? microphoneFormat : nil)
+            recorder = TakeRecorder(url: url, settings: settings, sound: format, origins: origins)
             recordingStart = PhoneClock.now
-            take?.write("record", ["file": url.lastPathComponent])
+            take?.write("record", [
+                "file": url.lastPathComponent, "soundRate": format?.rate ?? 0, "soundChannels": format?.channels ?? 0,
+                "sources": sources.rawValue, "microphone": listening,
+            ])
         }
     }
 
@@ -176,7 +277,19 @@ public final class LiveSession: @unchecked Sendable {
         let done: TakeRecorder? = await withCheckedContinuation { result in
             pictureThread.run { [self] in
                 result.resume(returning: recorder)
-                take?.write("recordEnd", ["dropped": recorder?.dropped ?? 0])
+                let headset = recorder?.counts(from: .headset) ?? .init()
+                let phone = recorder?.counts(from: .phone) ?? .init()
+                // Written before the file is closed: `soundSamples` is short
+                // of the file's by what the mix still holds (half a second
+                // at most).
+                take?.write("recordEnd", [
+                    "dropped": recorder?.dropped ?? 0, "soundSamples": recorder?.soundSamples ?? 0,
+                    "soundRate": recorder?.sound?.rate ?? 0, "soundDropped": recorder?.soundDropped ?? 0,
+                    "soundBreaks": headset.breaks, "soundSilence": headset.silence, "soundSkipped": headset.skipped,
+                    "soundLate": headset.late,
+                    "microphoneBreaks": phone.breaks, "microphoneSilence": phone.silence,
+                    "microphoneSkipped": phone.skipped, "microphoneLate": phone.late,
+                ])
                 recorder = nil
                 recordingStart = nil
             }
@@ -239,12 +352,11 @@ public final class LiveSession: @unchecked Sendable {
             }
             epoch = s.epoch.epoch
             s.counts.frames += 1
-            s.framesSinceKey += 1
-            keyDue = s.framesSinceKey >= Tuning.keyFrameEvery
+            keyDue = frame.timestamp - s.lastKey >= Tuning.keyFrameDue
             showCamera = now - s.lastPicture > Tuning.pictureTimeout
             width = s.pictureWidth
         }
-        if newLens { try? sendDetails(lens: frame.lens) }
+        if newLens { try? sendDetails() }
         poses.add(frame.rotation, at: frame.timestamp)
         switch broke {
         case let .jump(size)?: log.notice("tracking jumped \(Int(size * 1000)) mm, epoch \(epoch)")
@@ -264,7 +376,7 @@ public final class LiveSession: @unchecked Sendable {
             }
             let accepted = isKey
             shared.withLock { s in
-                if accepted { s.framesSinceKey = 0; s.counts.keyFrames += 1 } else { s.counts.keyFramesBusy += 1 }
+                if accepted { s.lastKey = time; s.counts.keyFrames += 1 } else { s.counts.keyFramesBusy += 1 }
             }
         }
         do {
@@ -323,13 +435,17 @@ public final class LiveSession: @unchecked Sendable {
             case .videoClosed:
                 log.info("video closed")
                 take?.write("videoClose", at: now)
+                pictureThread.run { [self] in soundFormat = nil }
             }
         }
     }
 
-    private func sendDetails(lens: Lens?) throws {
+    /// The phone's details as they are now; the link tells the headset if
+    /// they changed.
+    private func sendDetails() throws {
+        let (lens, sound) = shared.withLock { ($0.lens, $0.takesHeadsetSound) }
         try link.setDetails(PhoneDetails(model: profile.identifier, qrMillimetres: Tuning.qrMillimetres,
-                                         leverMillimetres: profile.leverMillimetres, lens: lens))
+                                         leverMillimetres: profile.leverMillimetres, lens: lens, takesSound: sound))
     }
 
     // MARK: video
@@ -357,6 +473,19 @@ public final class LiveSession: @unchecked Sendable {
                         let pose = poseTimes.first { $0.moment == frame.timestamp }?.pose ?? frame.timestamp
                         poseTimes.removeAll { $0.moment <= frame.timestamp }
                         arrived(frame, poseTime: pose)
+                    }
+                }) { any = true }
+                // The headset app's sound, for the recording only: it is not
+                // played here (PROTOCOL.md, "Sound").
+                while try link.takeSoundPacket({ header, samples in
+                    let format = SoundFormat(rate: header.rate, channels: header.channels)
+                    let copy = Data(buffer: samples)
+                    let time = header.timestamp
+                    pictureThread.run { [self] in
+                        // Still coming for a moment after the person turned it off.
+                        guard sources.headset else { return }
+                        soundFormat = format
+                        recorder?.appendSound(copy, format: format, at: time, from: .headset)
                     }
                 }) { any = true }
             } catch {
@@ -518,6 +647,7 @@ public final class LiveSession: @unchecked Sendable {
                     "locks": linkState.headsetPairing?.locks ?? 0,
                     "hellos": linkState.hellos, "pings": linkState.pings, "poses": linkState.posesSent,
                     "packets": linkState.videoPackets, "dropped": linkState.videoDropped,
+                    "sound": linkState.soundPackets, "soundDropped": linkState.soundDropped,
                 ])
             }
             if now - s.counts.since >= Tuning.reportInterval {
@@ -525,6 +655,13 @@ public final class LiveSession: @unchecked Sendable {
                 take?.write("counts", at: now, [
                     "since": c.since, "frames": c.frames, "framesBusy": c.framesBusy, "keyFrames": c.keyFrames,
                     "keyFramesBusy": c.keyFramesBusy, "pictures": c.pictures, "unmatched": c.unmatched, "breaks": c.breaks,
+                    // Processor seconds the app used in that time: what it
+                    // costs the phone, as far as the app can tell itself.
+                    "processor": LiveSession.processorTime() - c.processor,
+                    // Why a camera slows down: the phone is hot (0 nominal
+                    // to 3 critical), or saving its battery.
+                    "thermal": ProcessInfo.processInfo.thermalState.rawValue,
+                    "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                 ])
                 report(s.counts, until: now)
                 s.counts = Counts()

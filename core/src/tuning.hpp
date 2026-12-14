@@ -143,6 +143,29 @@ constexpr int kMessagesKept = 600;
 // frames are left out until the next key frame. Chosen, not measured: half a
 // second at 30 frames a second; older than that is no use live.
 constexpr int kVideoQueued = 15;
+// Sound packets waiting to be sent, or to be taken on the phone. When full
+// the headset leaves the new one out and the phone drops its oldest. Chosen,
+// not measured: 1.4 s at the 47 packets a second of the Quest 3 with Unity.
+constexpr int kSoundQueued = 64;
+// The sound engine's clock against the caller's is taken from the blocks of
+// this long, and of as long again before (sound.hpp). Chosen: several times
+// the longest the hand-overs' pattern can take to repeat, which is under a
+// second for any block and burst sizes in use.
+constexpr double kSoundClockWindow = 2.0;      // seconds
+// A block handed over this much later than the earliest: the engine stood
+// still. Chosen: more than any engine buffers ahead (85 ms on the Quest 3
+// with Unity: 4 blocks of 512 at 24,000 a second, measured 2026-12-14).
+constexpr double kSoundClockJump = 0.25;       // seconds
+// After the phone's details change, its info goes again after this many
+// pings, besides at once. Protocol.
+constexpr int kInfoRepeats = 3;
+// Two sources of sound are added on one track. What one source has is
+// held until the other has got as far, but no longer than this: then it
+// is written without, and what the other brings for that stretch later is
+// left out. Chosen, not measured: several times the 21 ms of a packet from
+// the Quest 3 and the 20 to 100 ms a phone's microphone hands over at a
+// time, and short against a recording.
+constexpr double kSoundMixWait = 0.5;          // seconds
 // The largest control datagram read. Version 0's largest, an info, is
 // about 150 bytes.
 constexpr int kMaxDatagram = 4096;

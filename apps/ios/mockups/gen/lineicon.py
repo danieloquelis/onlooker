@@ -12,6 +12,8 @@ P = {
  "phone": '<rect x="6.5" y="2.5" width="11" height="19" rx="3"></rect><path d="M10.5 5.5H13.5"></path>',
  "qr": '<rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.8"></rect><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.8"></rect><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.8"></rect><path d="M14 14H16.5V16.5H14Z M18 18H20.5V20.5H18Z M14 20H15.5 M20 14V15.5"></path>',
  "sliders": '<path d="M4 7H14M18 7H20M4 17H8M12 17H20"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle>',
+ "microphone": '<rect x="9" y="2.5" width="6" height="11.5" rx="3"></rect><path d="M5.5 11.5C5.5 15 8.4 17.5 12 17.5C15.6 17.5 18.5 15 18.5 11.5"></path><path d="M12 17.5V21.5 M8.5 21.5H15.5"></path>',
+ "sound": '<path d="M3.5 9.5H7L11.5 5.5V18.5L7 14.5H3.5Z"></path><path d="M15 9.5C16.3 10.9 16.3 13.1 15 14.5"></path><path d="M17.8 6.8C20.6 9.7 20.6 14.3 17.8 17.2"></path>',
  "close": '<path d="M6 6L18 18M18 6L6 18"></path>',
  "back": '<path d="M15 5L8 12L15 19"></path>',
  "down": '<path d="M7 10L12 15L17 10"></path>',

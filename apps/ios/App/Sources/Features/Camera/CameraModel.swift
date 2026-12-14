@@ -11,6 +11,7 @@ protocol CameraControlling: AnyObject, Sendable {
     func stopRecording() async -> MediaItem?
     func takePhoto() async -> MediaItem?
     func dismissLostPlace()
+    func setSound(_ sources: SoundSources, microphoneAllowed: Bool)
 }
 
 extension LiveSession: CameraControlling {}
@@ -93,6 +94,11 @@ final class CameraModel {
 
     func keepFilming() { session.dismissLostPlace() }
 
+    /// The person's choice of sound, and whether the microphone may be used.
+    func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {
+        session.setSound(sources, microphoneAllowed: microphoneAllowed)
+    }
+
     func shutter(quality: RecordingQuality) {
         switch mode {
         case .photo:
@@ -162,6 +168,7 @@ final class PreviewCameraSession: CameraControlling, @unchecked Sendable {
     func stopRecording() async -> MediaItem? { nil }
     func takePhoto() async -> MediaItem? { nil }
     func dismissLostPlace() {}
+    func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {}
 }
 
 extension LiveStatus {

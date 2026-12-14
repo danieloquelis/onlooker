@@ -14,6 +14,11 @@ final class FakePermissionSystem: PermissionSystem {
     func requestCamera() async {}
     func photos() -> Permissions.State { photosState }
     func requestPhotos() async {}
+    var microphoneState = Permissions.State.notAsked
+    /// What the person answers when asked.
+    var microphoneAnswer = Permissions.State.allowed
+    func microphone() -> Permissions.State { microphoneState }
+    func requestMicrophone() async { microphoneState = microphoneAnswer }
     func probeLocalNetwork(timeout: Duration?) async -> Bool? {
         checks.append(timeout)
         return localNetwork
@@ -52,6 +57,22 @@ struct PermissionsTests {
     }
 
     /// Checking would bring iOS's prompt up before the person asked for it.
+    /// Asked once; an answer changed in Settings is seen on coming back.
+    @Test func microphoneIsAskedOnceAndCheckedOnReturn() async {
+        let system = FakePermissionSystem()
+        system.microphoneAnswer = .denied
+        let permissions = Permissions(system: system, defaults: freshDefaults())
+        #expect(permissions.microphone == .notAsked)
+        await permissions.requestMicrophone()
+        #expect(permissions.microphone == .denied)
+        system.microphoneAnswer = .allowed
+        await permissions.requestMicrophone()   // answered already: not asked again
+        #expect(permissions.microphone == .denied)
+        system.microphoneState = .allowed
+        await permissions.refresh()
+        #expect(permissions.microphone == .allowed)
+    }
+
     @Test func neverAskedIsNotChecked() async {
         let system = FakePermissionSystem()
         let permissions = Permissions(system: system, defaults: freshDefaults())

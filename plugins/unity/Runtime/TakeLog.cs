@@ -99,8 +99,8 @@ namespace Onlooker
                     case MessageType.Info:
                         float* lever = stackalloc float[3];
                         for (int i = 0; i < 3; i++) lever[i] = mp->lever[i] * 1000f;
-                        status = Native.onlooker_encode_info(mp->model, m.qr_mm, lever, m.has_intr != 0 ? mp->intr : null, m.pt,
-                                                             b, (UIntPtr)message.Length, &written);
+                        status = Native.onlooker_encode_info(mp->model, m.qr_mm, lever, m.has_intr != 0 ? mp->intr : null, m.sound,
+                                                             m.pt, b, (UIntPtr)message.Length, &written);
                         break;
                     default:
                         return;

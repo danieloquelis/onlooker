@@ -2,17 +2,29 @@
 
 What the headset and the phone say to each other.
 
-**Version 0** is described here. It is what the spike 5 apps speak, with one
-change, and it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1
+**Version 0** is described here. It is what the spike 5 apps speak, with two
+changes, and it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1
 is version 0 plus the changes listed at the end. Nothing in version 1 is built
 yet.
 
-The one change (2026-12-13) is what a video frame's timestamp means, and two
+The first change (2026-12-13) is what a video frame's timestamp means, and two
 bytes of the packet's header that say which pose the frame was drawn from
 ("The timestamp and the pose age", below). It was made after step 6's first
 take (DESIGN.md, "Step 6's first take"). The spike 5 apps leave the two bytes
 at zero and stamp a frame with its pose's time; a receiver reads that as
 before.
+
+The second change (2026-12-14) adds the app's sound: a fourth kind of packet
+on the video channel, and a field in `info` by which the phone says it takes
+them ("Sound", below). A headset sends none to a phone that does not say so,
+so the older apps go on working. One take on the devices has the sound in
+the recording, unbroken (2026-12-14; DESIGN.md, "Sound").
+
+The third change (2026-12-14) lets the phone send its `info` again by
+itself, so the person can switch the headset's sound on and off in the
+phone's settings without pairing again ("Phone to headset", below). A
+headset already took `snd` from every `info` it got. Tested in the core;
+not yet in a take.
 
 The two spike apps are throwaway code, but they are the truth for any detail
 this page leaves out. The two stand-ins are test tools built on the core's
@@ -101,9 +113,9 @@ headset from seeing it and starting another pairing.
 
 | `t` | Fields | When |
 |---|---|---|
-| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `pt` | Answer to each `hello` |
+| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd` (int, may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
 | `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
-| `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame, 60 a second |
+| `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
 
 `pt` is always the phone's clock in seconds: the time since the phone started,
 which is the clock its camera frames are stamped with. `pose`, `pong` and
@@ -122,6 +134,12 @@ to, sent with five decimals.
 - `intr`: `[fx, fy, cx, cy, width, height]`, the back camera's focal lengths
   and centre in pixels of an image `width` by `height`, y running down. The
   headset builds the extra camera's projection from these.
+- `snd`: 1 if the phone takes sound packets on the video channel ("Sound").
+  Absent or 0: it does not, and the headset sends none. A phone that does
+  not know the packet would close the connection on the first one. The
+  headset goes by the newest `info`: a phone whose person turns the
+  headset's sound off or on sends its `info` again. `lever` and `intr` are
+  read once for each pairing.
 
 `pose`:
 
@@ -133,8 +151,12 @@ to, sent with five decimals.
   have changed: after a reset, and whenever the pose jumps (below). Poses
   from different epochs must not be mixed or interpolated across.
 - `k`: 1 if the phone kept this frame's camera image for the picture, else 0.
-  Every second frame is a key frame, which gives 30 pictures a second. The
-  headset renders the extra view only from key poses.
+  Key frames are a thirtieth of a second apart, which gives 30 pictures a
+  second: every second frame of a camera at 60 a second, and every frame
+  when the phone slows its camera to 30 (an iPhone did, 11 minutes into a
+  session, 2026-12-14; until then the phone took every second frame
+  whatever the rate, and the pictures fell to 15). The headset renders the
+  extra view only from key poses.
 
 The phone raises the epoch when the step between two frames differs from the
 step before it by more than 2 cm. A hand cannot do that within one frame; the
@@ -199,7 +221,7 @@ A header of 24 bytes, little-endian, then the payload.
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | The characters `OLV1` |
-| 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame |
+| 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame, 3 sound |
 | 5 | 1 | Codec: 0 H.264, 1 HEVC |
 | 6 | 2 | Pose age: unsigned, in tenths of a millisecond. 0: not said |
 | 8 | 2 | Width of the picture in pixels |
@@ -214,6 +236,19 @@ second. There are no frames that depend on later ones.
 
 The phone refuses payloads over 8 MiB and closes the connection on a bad
 header.
+
+A sound packet (kind 3) has the same 24 bytes, with other fields from 5 to
+11:
+
+| Offset | Size | Field |
+|---|---|---|
+| 5 | 1 | Format: 0, whole numbers of 16 bits with a sign, little-endian |
+| 6 | 2 | Channels: 1 or 2 |
+| 8 | 4 | Samples a second, for each channel |
+
+Its payload is the samples, the channels taking turns (left, right, left,
+...). Its length is a whole number of samples for every channel. See
+"Sound".
 
 ### The timestamp and the pose age
 
@@ -258,6 +293,40 @@ which is usual, the frame waits for it. A frame with no image is dropped.
 Delay in the network or the encoder cannot misalign the picture; it only
 makes it later. The clock offset now matters: an error in it moves every
 picture's moment by as much ("Clocks": it is good to a millisecond or two).
+
+### Sound
+
+The headset sends the sound its app makes, as the app mixed it for the
+wearer's ears, so the phone's recording has it. Only to a phone whose `info`
+has `snd: 1`, and only once the clock offset is known. The phone puts it in
+the recording and does not play it: the headset's speakers are in the same
+room.
+
+Packets go as the sound is made, between the video's packets, each whole.
+One packet is one block of the app's sound engine: 512 samples at 24,000 a
+second on the Quest 3 with Unity, 47 packets a second (measured,
+2026-12-14). Nothing is compressed: at that rate two channels are
+0.77 Mbit/s beside the picture's 12.
+
+A sound packet's timestamp is the moment its first sample is played, in
+the phone's clock, the same clock a frame's timestamp is in. So a sound and
+the picture of what made it lie as far apart in the recording as they did
+for the wearer. The headset knows the moment it hands the sample to its
+sound engine, and adds how long the engine, the system and the speakers
+take after that: about 95 ms on the Quest 3 with Unity (measured
+2026-12-14; DESIGN.md, "Sound"). This matters most when the phone also
+records with its own microphone, which hears the headset's speakers: a
+timestamp without it puts the app's sound in the recording twice, 100 ms
+apart.
+
+Samples follow one another without gaps: a packet's timestamp is the one
+before it plus that packet's samples, to within a millisecond or two (the
+clock offset moves by that much). A packet may be lost: the headset leaves
+sound out when its queue is full, and the phone drops the oldest it has not
+taken. The phone therefore keeps count. When a packet's timestamp is off
+from the count by more than half the packet's own length, it puts silence
+in the gap, or leaves out the samples that overlap, and counts on from
+there.
 
 ### The frame
 

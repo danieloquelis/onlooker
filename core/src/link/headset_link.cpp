@@ -63,6 +63,47 @@ bool HeadsetLink::send_video(int kind, const uint8_t* packet, size_t size) {
     return true;
 }
 
+void HeadsetLink::set_sound_delay(double seconds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sound_delay_ = seconds;
+}
+
+bool HeadsetLink::send_sound(double now, double sample_time, int rate, int channels, const float* samples,
+                             size_t frames) {
+    int sent = std::min(channels, 2);   // PROTOCOL.md: one or two
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (rate != sound_rate_) {
+            sound_clock_.restart();
+            sound_rate_ = rate;
+        }
+        // Every block teaches the clock, sent or not.
+        sound_clock_.add(now, sample_time);
+        if (!state_.takes_sound) return false;
+        if (!state_.video_open || !clock_sync_.known() || !sound_clock_.known() ||
+            static_cast<int>(sound_queue_.size()) >= tuning::kSoundQueued) {
+            state_.sound_dropped++;
+            return false;
+        }
+        onlooker_sound_header h{};
+        h.channels = sent;
+        h.rate = rate;
+        h.payload_size = static_cast<uint32_t>(frames * static_cast<size_t>(sent) * 2);
+        h.timestamp = sample_time + sound_clock_.offset() + sound_delay_ + clock_sync_.offset();
+        std::vector<uint8_t> packet(ONLOOKER_VIDEO_HEADER_SIZE + h.payload_size);
+        if (onlooker_sound_header_write(&h, packet.data()) != ONLOOKER_OK) {
+            state_.sound_dropped++;
+            return false;
+        }
+        uint8_t* out = packet.data() + ONLOOKER_VIDEO_HEADER_SIZE;
+        for (size_t f = 0; f < frames; f++)
+            for (int c = 0; c < sent; c++, out += 2) write_s16(samples[f * static_cast<size_t>(channels) + c], out);
+        sound_queue_.push_back(std::move(packet));
+    }
+    waker_.wake();
+    return true;
+}
+
 HeadsetState HeadsetLink::state() {
     std::lock_guard<std::mutex> lock(mutex_);
     HeadsetState s = state_;
@@ -131,7 +172,8 @@ void HeadsetLink::run() {
         bool want_write;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            want_write = connecting_ || (video_ && !video_queue_.empty());
+            want_write = connecting_ ||
+                         (video_ && (!current_.empty() || !video_queue_.empty() || !sound_queue_.empty()));
         }
         pollfd fds[3] = {{control_.get(), POLLIN, 0}, {waker_.fd(), POLLIN, 0}, {video_.get(), 0, 0}};
         nfds_t count = 2;
@@ -164,6 +206,7 @@ void HeadsetLink::receive_control() {
         if (m.type == ONLOOKER_MESSAGE_INFO) {
             state_.infos++;
             if (m.has_lever && m.has_intr) state_.has_details = true;
+            state_.takes_sound = m.sound != 0;
         } else if (m.type == ONLOOKER_MESSAGE_PONG) {
             state_.pongs++;
             clock_sync_.add_pong(m.ts, m.pt, arrival);
@@ -189,8 +232,10 @@ void HeadsetLink::video_step(short events, double steady) {
         }
         connecting_ = false;
         written_ = 0;
+        current_.clear();
         std::lock_guard<std::mutex> lock(mutex_);
         video_queue_.restart();
+        sound_queue_.clear();
         state_.video_open = true;
         state_.video_connections++;
         return;
@@ -209,30 +254,41 @@ void HeadsetLink::video_step(short events, double steady) {
         }
     }
     if (!(events & POLLOUT)) return;
-    // Write until the socket is full. The queue is only touched under the
-    // lock; the bytes are written outside it, from a packet nobody else
-    // removes (only this thread pops).
+    // Write until the socket is full. A packet is taken off its queue under
+    // the lock and written outside it, whole, before the next is taken.
+    // Sound goes first: its packets are small, and a key frame would hold
+    // them back for long.
     for (;;) {
-        const uint8_t* data;
-        size_t size;
-        {
+        if (current_.empty()) {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (video_queue_.empty()) return;
-            data = video_queue_.front().data();
-            size = video_queue_.front().size();
+            if (!sound_queue_.empty()) {
+                current_ = std::move(sound_queue_.front());
+                sound_queue_.pop_front();
+                current_sound_ = true;
+            } else if (video_queue_.pop(current_)) {
+                current_sound_ = false;
+            } else {
+                return;
+            }
+            written_ = 0;
         }
-        long n = send_bytes(video_.get(), data + written_, size - written_);
+        long n = send_bytes(video_.get(), current_.data() + written_, current_.size() - written_);
         if (n < 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) close_video(steady);
             return;
         }
         written_ += static_cast<size_t>(n);
-        if (written_ < size) return;
+        if (written_ < current_.size()) return;
+        size_t size = current_.size();
+        current_.clear();
         written_ = 0;
         std::lock_guard<std::mutex> lock(mutex_);
-        video_queue_.pop_front();
-        state_.video_sent++;
-        state_.video_bytes += size;
+        if (current_sound_) {
+            state_.sound_sent++;
+        } else {
+            state_.video_sent++;
+            state_.video_bytes += size;
+        }
     }
 }
 
@@ -240,10 +296,12 @@ void HeadsetLink::close_video(double steady) {
     video_.reset();
     connecting_ = false;
     written_ = 0;
+    current_.clear();
     next_connect_ = steady + tuning::kVideoRetry;
     std::lock_guard<std::mutex> lock(mutex_);
     state_.video_open = false;
     video_queue_.restart();
+    sound_queue_.clear();
 }
 
 }  // namespace onlooker::link

@@ -14,6 +14,7 @@ struct CameraScreen: View {
     enum Sheet { case library, settings }
 
     @AppStorage(PreferenceKey.quality) private var quality = RecordingQuality.standard
+    @AppStorage(PreferenceKey.sound) private var sound = SoundSources.both
     @State private var showsLibrary = false
     @State private var showsSettings = false
 
@@ -58,6 +59,13 @@ struct CameraScreen: View {
             showsSettings = opens == .settings
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        // At the start, and whenever the person changes the sound or what
+        // they allow: the microphone is asked for the first time it is
+        // wanted, and the session told.
+        .task(id: "\(sound.rawValue) \(permissions.microphone)") {
+            if sound.phone, permissions.microphone == .notAsked { await permissions.requestMicrophone() }
+            model.setSound(sound, microphoneAllowed: permissions.microphone == .allowed)
+        }
         .sheet(isPresented: $showsLibrary, onDismiss: { model.refreshLastItem() }) {
             LibraryView(library: model.library, permissions: permissions)
         }

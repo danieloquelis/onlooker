@@ -41,6 +41,10 @@ First launch, once:
    and an Allow button that brings up iOS's own prompt. Photos is asked for
    only when the first video is saved there. "Videos stay on your phone. No
    account. Nothing is uploaded." Continue is live once both are allowed.
+   The microphone has a card too (2026-12-14), for voices and the room in
+   the videos; Continue does not wait for it. A person who skipped it, or
+   who had the app before it, is asked the first time the camera screen
+   comes up with the phone's sound chosen.
 3. **Pair.** The QR code, "Look at this code with the headset", and a status
    line until the headset answers. The same screen is used to pair again:
    the status line follows the headset ("Lining up · hold still", then
@@ -70,8 +74,10 @@ The camera, which is home from then on:
   real take and trapped the person (2026-12-13). Never shown over the code.
 - **Library:** photos and videos, All / Photos / Videos. Each opens to share,
   save to Photos, or delete.
-- **Settings:** the headset (its state, pair again); quality; what was
-  allowed; "Data collected: None"; versions and licences.
+- **Settings:** the headset (its state, pair again); quality; sound
+  ("Both", "Headset" or "Phone"; the user, 2026-12-14; docs/DESIGN.md,
+  "Sound"); what was allowed; versions and licences. The mockups' "Data
+  collected: None" block was taken out (the user, 2026-12-14): not needed.
 
 Pairing again is reached three ways: the headset pill, the lost-place banner,
 and Settings.

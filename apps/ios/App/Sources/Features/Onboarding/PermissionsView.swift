@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The camera and the local network, each asked for with its reason. Photos
-/// is asked for later, the first time something is saved there.
+/// The camera and the local network, each asked for with its reason, and the
+/// microphone, which filming does not need. Photos is asked for later, the
+/// first time something is saved there.
 struct PermissionsView: View {
     let permissions: Permissions
     let done: () -> Void
@@ -24,6 +25,11 @@ struct PermissionsView: View {
                            reason: "Finds the headset on your Wi-Fi and receives what it shows.",
                            state: permissions.localNetwork) {
                 Task { await permissions.requestLocalNetwork() }
+            }
+            PermissionCard(glyph: .microphone, title: "Microphone",
+                           reason: "Adds voices and the room to your videos. You can leave it off.",
+                           state: permissions.microphone) {
+                Task { await permissions.requestMicrophone() }
             }
 
             HStack(spacing: 10) {

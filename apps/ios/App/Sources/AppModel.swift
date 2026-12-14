@@ -28,6 +28,7 @@ final class AppModel {
         permissions = Permissions(system: permissionSystem, defaults: defaults)
         self.library = library
         self.demo = demo
+        SoundSession.forPlayback()
         if let demo {
             profile = demo == .unsupported ? nil : PhoneProfile.known.first
             stage = demo.stage
@@ -67,8 +68,12 @@ final class AppModel {
         guard let library else { startError = String(localized: "The app could not make its media folder."); return }
         guard let profile else { return }   // the pair screen says why
         do {
-            let session = try LiveSession(profile: profile, camera: ARCameraSource(), library: library, sink: display,
-                                          take: TakeLog())
+            // A test run may ask for a slower camera: `-cameraFramesASecond 30` at launch.
+            let rate = defaults.object(forKey: "cameraFramesASecond") as? Int
+                ?? (defaults.string(forKey: "cameraFramesASecond")).flatMap(Int.init)
+            let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate),
+                                          microphone: PhoneMicrophone(),
+                                          library: library, sink: display, take: TakeLog())
             camera = CameraModel(session: session, library: library)
             session.start()
         } catch {

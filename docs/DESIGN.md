@@ -68,9 +68,9 @@ changed after step 6's first take (2026-12-13, "Step 6's first take"
 below): built, run on the desk on both devices, not yet in a take.
 
 1. The phone's tracking delivers a camera frame with a pose, 60 times a
-   second. The phone sends every pose. Every second frame is a key frame: the
-   phone keeps a copy of its camera image under the frame's timestamp, with
-   how the camera was turned.
+   second. The phone sends every pose. A thirtieth of a second apart, a frame
+   is a key frame (every second one at 60): the phone keeps a copy of its
+   camera image under the frame's timestamp, with how the camera was turned.
 2. The headset converts the pose into its own coordinates (alignment, below).
 3. The headset draws one picture for each key image, in the one of its own
    frames that is drawn for the moment nearest that image. It places the
@@ -971,8 +971,10 @@ All **proven** in spike 5 unless marked.
   address the phone would send from on the local network (the code that finds
   it is in `Model.swift`; listing interfaces does not show Wi-Fi on current
   iOS). It is redrawn when the address changes.
-- Key images: every second camera frame is scaled to the picture's width and
-  kept, 24 deep, each with the camera's rotation and lens.
+- Key images: 30 times a second a camera frame is scaled to the picture's
+  width and kept, 24 deep, each with the camera's rotation and lens. The
+  rule goes by the frames' times, not their count (`Tuning.keyFrameDue`):
+  every second frame of a camera at 60 a second, every frame of one at 30.
 - A picture goes over the key image taken nearest its moment, within half
   the time between two key images (read from the images kept). A picture
   whose image has not come yet waits for it, four at most; the image's
@@ -1245,6 +1247,24 @@ Each of these cost time in the spikes.
   Photos prompt (2026-12-13): `performChanges` runs its block on Photos'
   queue. The block is now made in a `nonisolated` function, and a test
   saves a picture from the main actor in the simulator.
+- The camera does not always give 60 frames a second. 11.5 minutes into a
+  session (2026-12-14) the iPhone 15 Pro's went to 30 within a few seconds
+  and stayed there. The app took every second frame as a key frame, so
+  the pictures fell to 15 a second, in the recording too; nothing was lost
+  on the way, the headset drew what it was asked for. The likely cause is
+  heat: four minutes later the phone said its thermal state was "serious"
+  (2 of 3), with Low Power Mode off, and the app started afresh then got
+  30 camera frames a second where it gets 60 from a cool phone. The moment
+  itself was not logged; both are in `counts` now. Key frames now go by time. Checked on the
+  phone alone, still hot, its camera at 30: 30 key frames a second, 5
+  reports of 5. (The app was started with `-cameraFramesASecond 30`, but
+  the hot phone gave 30 without it too, so that option is not proven
+  yet.) And in a take the same hour, the phone still hot and its camera
+  at 30: 30.00 pictures a second over 51 s, none lost, 990 frames in the
+  33 s recorded (the recording was cut short by an install, not by the
+  app). And not looked at:
+  what in the app heats the phone, and how long a session it can hold at
+  60 (this one was the fourth of the day, 14 minutes long).
 
 **Measuring**
 
@@ -1266,6 +1286,242 @@ Each of these cost time in the spikes.
   obvious on the phone itself seen from 40 cm. Judge alignment in the
   picture, not by a box drawn on the phone in the headset.
 
+## Sound
+
+**Wanted** (the user, 2026-12-13): the app's own sound, from the headset,
+in the phone's recording. And (the user, 2026-12-14): a setting on the
+phone for where a recording's sound comes from: the headset, the phone's
+microphone, or both. Both is the default.
+
+**Built 2026-12-14.** The headset's sound is proven in one take on the
+devices, and the two sources together in a second ("Checks run"). "Phone"
+and "Headset" alone, and switching between them, are proven in the tests
+on the Mac only.
+
+### How the sound travels
+
+1. **Taken** in the headset's app, where it leaves Unity. A script with
+   `OnAudioFilterRead` on the object that holds the scene's
+   `AudioListener` is handed every block of the listener's mix, on the
+   audio thread. The package puts it there when a phone pairs and takes it
+   off when the pairing ends (`SoundTap.cs`), and looks for the listener
+   again once a second when a scene change has taken it away. The developer
+   edits nothing. Meta's mixed reality capture takes the sound the same way
+   (`OVRExternalComposition.cs`, `OVRMRAudioFilter`, Core SDK 210).
+2. **Timed** in the core (`SoundClock`, `core/src/sound.hpp`). Unity's
+   audio clock counts samples: it is steady, but it is not the package's
+   clock. A block's hand-over is not steady (table below). So the link
+   keeps the least of "hand-over time minus the block's audio time" over
+   the last 2 to 4 s: the earliest the engine hands a sample over. A block
+   handed over late, by a busy thread, cannot move it. A block more than
+   0.25 s later than that means the engine stood still (the app was
+   paused), and the clock is learned again. To that moment the link adds
+   how long the sound then takes to be heard, which the package tells it
+   (`SoundTap.HeardAfter`): the blocks Unity holds ahead of the system, as
+   its settings say (4 of 512 at 24,000 a second on the Quest 3: 85.3 ms),
+   and 9 ms for the system and the speakers, measured ("The speakers'
+   delay", below). So a packet's time is the moment the wearer hears it.
+3. **Sent** on the video connection as packets of their own kind, whole,
+   between the video's (PROTOCOL.md, "Sound"): 16-bit samples, not
+   compressed, each packet stamped with its first sample's time in the
+   phone's clock. Only to a phone whose `info` asks for it, only once both
+   clocks are known (the first 2 s of blocks teach the engine's). Sound has
+   a queue of its own, so a full one never makes the video wait for a key
+   frame.
+4. **Recorded** on the phone as a second track of the video file, AAC, on
+   the pictures' timeline: the file's zero is its first picture's camera
+   image, and a picture and a sound stamped with the same moment lie
+   together. The core keeps the track without holes (`SoundTrack`): samples
+   follow one another by count, and a packet whose stamp is off by more
+   than half its own length gets silence before it or loses the samples
+   that overlap. The phone does not play the sound: the headset's speakers
+   are in the same room.
+
+### The phone's microphone, and the two together
+
+Decided by the user (2026-12-14): Settings on the phone has "Sound", with
+"Both" (the default), "Headset" and "Phone".
+
+- **The microphone** (`PhoneMicrophone.swift`) listens through the system's
+  sound engine (`AVAudioEngine`), apart from ARKit, so switching it never
+  touches the camera or its tracking. A block's time is the engine's own for
+  its first sample, on the clock the camera's frames are stamped with. Of
+  the phone's own microphones it asks for the one facing the way the back
+  camera does; a microphone the person plugged in is left as it is. It
+  listens while the camera screen is up and the person chose and allowed
+  it, not only while recording, so a recording has it from its first
+  picture. iOS shows its orange dot for as long.
+- **The permission.** iOS asks once: on the permissions screen for a new
+  person (filming does not wait for it), or the first time the camera
+  screen comes up with the phone's sound chosen. Refused, recordings have
+  the headset's sound only, and Settings says so.
+- **Added together** in the core (`SoundMix`, `core/src/sound.hpp`), so the
+  Android phone app will do the same. Each source is placed by its packets'
+  times on a `SoundTrack` of its own, at its own rate; a source at another
+  rate than the file's is made into the file's by the system's converter
+  (`SoundResampler.swift`); then the two are summed sample by sample, a sum
+  too loud held at the end of 16 bits. A stretch is written once both
+  sources have got past it, or once one is half a second ahead: a source
+  that stops, or never starts, does not hold the other up for longer, and
+  what it brings later for a stretch already written is left out and
+  counted. One microphone channel goes on both of the file's two.
+- **The file's sound format** is the headset's, if its sound has come by
+  the time the recording starts (the app's sound is then written as it was
+  made: 24,000 samples a second, two channels, on the Quest 3 with Unity);
+  otherwise the microphone's.
+- **The headset is told.** With "Phone" chosen the phone's `info` says
+  `snd: 0` and the headset stops sending; chosen again, it starts again. The
+  phone sends its `info` by itself when this changes (PROTOCOL.md, "Phone
+  to headset"), so no new pairing is needed.
+- **A change takes effect** at once for the headset and the microphone, and
+  from the next recording for a file.
+
+### Measured on the Quest 3 (2026-12-14)
+
+A probe in the test app (`TestAppAudioProbe.cs`, start option
+`onlooker_audio_probe`): a tap added while the app runs, and a tone played
+once a second at a time set on the audio clock. 31 s, the app started with
+the headset worn.
+
+| What | Value |
+|---|---|
+| The tap, added while the app runs, is handed the sound | yes: every block, 46.9 a second |
+| Unity's output | 24,000 samples a second, two channels, blocks of 512 (21.3 ms), 4 kept ahead |
+| The tone at the tap | found in all 30 seconds, at a steady level (peak 0.177 for a tone of 0.25: Unity's share for one ear of a centred sound) |
+| A block's audio time (`AudioSettings.dspTime` in the callback) | its first sample's: the tone began 0.08 ms (2 samples) after the time it was set for, every time |
+| Time between two hand-overs | 16.8 to 40.1 ms, for blocks 21.3 ms long |
+| Hand-over time against audio time | moves over 17.4 ms in a pattern; where the pattern repeats, the same to 0.05 ms over 24 s: the two clocks do not drift measurably |
+
+### Checks run
+
+- Core tests (9 for sound, 2 more for the link): the header, the clock
+  under uneven hand-overs, a late block, a stop, the track with a lost
+  packet and with stamps that jump; sound and video on one connection,
+  byte for byte, and no sound to a phone that does not ask.
+- The two stand-ins on the Mac, 15 and 20 s, twice: 610 and 844 packets,
+  none lost; each packet's stamp 0.05 ms from the count of samples (median;
+  0.47 ms at most); no breaks; the stand-in headset's beeps, made for whole
+  seconds of the phone's clock, start 0.14 to 0.18 ms from them (median;
+  0.24 ms at most). The pictures beside it were as without sound in two
+  runs of three; in the third, two key images got two pictures and one
+  none, which the stand-ins on a busy Mac have done before.
+- The phone's recorder on the Mac (`swift test`): a file with pictures and
+  sound has one sound track; beeps are within 3 ms of where their stamps
+  say; a lost packet leaves silence and moves nothing after it.
+
+- One take on the devices (2026-12-14, 40.1 s of recording, the mixed test
+  app): the phone got 3,104 sound packets and left none out; the file has a
+  sound track of 40.2 s, 24,000 samples a second, two channels, with no
+  breaks (60 ms of silence put in, nothing left out) and 21 loud moments
+  (knocks and drops, peaks 0.12 to 0.23 of full scale). The headset left
+  out its first 94 blocks (2 s, until its sound clock is known) and none
+  after. Beside it: 30.00 pictures a second, none lost, and the headset's
+  reports still in its log (8) all say 72 frames a second. Not judged:
+  whether the sound is in step with the picture.
+
+- The microphone and the two together, on the Mac only (2026-12-14): the
+  core's tests of the mix (4) and of the phone saying its `info` again (1);
+  the recorder with the headset's sound at 24,000 samples a second, two
+  channels, and a made-up microphone at 48,000, one channel, in blocks of a
+  tenth of a second: one track, every beep of either within 3 ms of its
+  time, none late, no breaks; the microphone alone; the session with a
+  made-up microphone (the choice reaches the headset and the microphone,
+  and a recording with the phone's sound alone has it).
+
+- One take with both sources on the devices (2026-12-14, 21.6 s): the
+  microphone listens beside ARKit, 48,000 samples a second, one channel,
+  blocks of 4,800; its first sound came 182 ms after it was asked to
+  listen. In the file: one track, 24,000 samples a second, two channels,
+  21.6 s; no breaks in either source, nothing too late for the track.
+  Beside it 29.99 pictures a second, none lost. The user heard both
+  sources ("works"). Not judged by a number: the microphone's sound
+  against the picture (a clap was in the take, but the picture moves too
+  much around it to find its frame by the pixels' change), and the echo
+  (no second copy of a knock stands out in the mixed track; that is not a
+  measurement).
+
+- The speakers' delay, one take with both sources and the headset's
+  volume up (2026-12-14, 40 s; `tools/sound_echo.py`): every app sound
+  that differed between the two channels (5 of 5) is in the track twice,
+  the second copy 99.6 to 100.1 ms after the first and 0.19 to 0.61 as
+  strong. The user heard it as a doubling. The first copy is the headset's
+  packet, stamped then with the moment Unity was handed it; the second is
+  the phone's microphone hearing the speakers. In the take before, with
+  the volume low, the second copy was under 0.1 of the first and the user
+  heard none.
+
+- The fix for the speakers' delay, one take with both sources and the
+  volume up (2026-12-14, 38 s): of 8 app sounds that differed between the
+  channels, none has a second copy over a tenth of the first (the
+  strongest 0.10, the others 0.01 to 0.07, at scattered delays, which is
+  what unrelated sound gives). Mark, written beforehand: none over a
+  tenth. Passed. Sound unbroken from both sources. The pictures in this
+  take were 15 a second, for a reason apart from sound ("Traps already
+  paid for", iPhone).
+
+### The speakers' delay
+
+Measured 2026-12-14 (the take above): 99.7 ms (median) from the moment
+Unity is handed a sample to the phone's microphone stamping its sound.
+In that are: Unity's own queue, 85.3 ms by its settings; the air, about
+3 ms for a phone about a metre away (the distance was not measured); the
+phone's input latency, 2.4 ms by what iOS says; and the rest, 9 ms, which
+is the headset's system and speakers (`Tuning.SoundSystemDelay` in the
+package, good to a few milliseconds). That the whole comes so near what
+Unity's settings alone predict is the reason to think the microphone's
+times are right; they have no measurement of their own yet.
+
+**The fix (built 2026-12-14, one take, passed by the numbers):** the
+headset adds the delay to every packet's time, which is what PROTOCOL.md
+always asked of the timestamp. Then the two copies lie within the few
+milliseconds the air takes, and are heard as one. They are still two: added
+together a few milliseconds apart they colour the sound a little (some
+pitches are weakened). Taking the speakers' sound out of the microphone's
+is not built.
+
+**What it does to sound against picture:** the app's sound now lies in the
+recording where the wearer heard it, about 95 ms after Unity made it.
+Unity's picture of the same moment is shown sooner than that, so an app
+sound comes after its picture: late, which is noticed less than early
+(BT.1359-1: from 125 ms late, 45 ms early). By how much is not measured.
+
+### Not done, not known
+
+- **In step with the picture?** Not judged yet, by ear or by a number
+  (see the speakers' delay, next).
+- **The fix for the speakers' delay to the ear.** By the numbers it passes
+  (below); whether the user still hears a doubling is not said yet.
+- **The speakers' delay with other settings.** The 9 ms is for the Quest 3.
+  Unity's part is asked for, so another buffer size should follow, but only
+  the default (512 by 4) was measured.
+- **The mark** for sound against picture. Proposed, not agreed: no sound
+  more than 45 ms before or 125 ms after its picture, by BT.1359-1.
+- **What the tap costs** on the headset: 72 frames a second held in the one
+  take with it; a bench with it against without it is not run.
+- **The phone's microphone's times.** Whether they fit the camera's is not
+  measured, nor which of the phone's microphones it gets. The system
+  reports an input latency; it is logged (`microphoneFormat` in the take log) and
+  not taken off. A clap in the camera's view gives the number: the frame of
+  the clap against its sound, to a frame (33 ms).
+- **The headset's speakers in the phone's microphone.** With both sources
+  the app's sound is in the recording twice ("The speakers' delay",
+  above). With the times right the copies lie together; how the sum sounds
+  at different distances and volumes is not judged.
+- **The headset's microphone** is not used: it needs a permission in the
+  developer's app and a prompt for the wearer.
+- **Loudness.** The two sources are added as they come; neither is turned
+  up or down, and there is no control for it.
+- **Other sound engines.** The tap hears Unity's audio only. An app that
+  plays through FMOD or Wwise goes round it. Android's playback capture
+  would hear those too, but asks the wearer each time. Not tried.
+- **A slow drift** between the headset's audio clock and the phone's clock
+  shows as stamps moving away from the count. When it reaches half a
+  packet (10.7 ms on the Quest 3) the track is corrected in one step, which
+  can be heard as a click. At the drift measured against the headset's own
+  clock (under 2 parts in a million) that is once in an hour and a half or
+  less often; against the phone's clock it is not measured.
+- More than two channels: only the first two are sent.
+
 ## What comes after the first release
 
 In order. None of it is designed.
@@ -1274,12 +1530,11 @@ In order. None of it is designed.
    front of them. The phone has depth and person segmentation; the headset
    can send the depth of its content. This is the first feature after the
    release, and the flaw viewers will notice first.
-2. **Sound.** The recording is silent: the phone records no microphone, and
-   the app's own sound (the test app has some) never leaves the headset.
-   The protocol has no channel for it. Asked for by the user on 2026-12-13,
-   with depth, for after step 6. Which sound is meant (the app's, the
-   room's, both) and how the app's would be taken from a developer's app
-   without code are open.
+2. **Sound.** The app's own sound, from the headset, in the phone's
+   recording (the user, 2026-12-13). Built on 2026-12-14; one take
+   has the sound in the file, unbroken ("Sound", above). The phone's
+   microphone and a setting for the source (the user, 2026-12-14) are
+   built and not yet run in a take. Still to come: the speakers' delay.
 3. **The moving mode.** Correcting the phone's pose while it is carried. The
    open test from spike 4 (one pairing, five minutes of walking, QR at the
    end) is the measurement that says how much it is needed.

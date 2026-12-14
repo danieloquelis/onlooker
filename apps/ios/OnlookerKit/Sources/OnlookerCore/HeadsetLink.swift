@@ -8,6 +8,9 @@ public final class HeadsetLink: @unchecked Sendable {
         public var videoOpen: Bool
         public var poses: UInt64
         public var videoSent: UInt64
+        /// The phone asked for the app's sound.
+        public var takesSound: Bool
+        public var soundSent: UInt64
     }
 
     private let handle: OpaquePointer
@@ -39,10 +42,36 @@ public final class HeadsetLink: @unchecked Sendable {
         return count
     }
 
+    /// Takes the phone's messages waiting, as `drainMessages` does, and
+    /// counts the poses among them and how many of those are key poses.
+    public func drainPoses(now: Double) throws -> (poses: Int, keys: Int) {
+        var poses = 0, keys = 0
+        var message = onlooker_message()
+        var arrival = 0.0
+        while try onlooker_headset_link_next_message(handle, now, &message, &arrival).check() {
+            guard message.type == ONLOOKER_MESSAGE_POSE.rawValue else { continue }
+            poses += 1
+            if message.key != 0 { keys += 1 }
+        }
+        return (poses, keys)
+    }
+
     /// One whole packet, its 24-byte header included. False if it was left out.
     @discardableResult
     public func sendVideo(_ packet: [UInt8]) throws -> Bool {
         try packet.withUnsafeBufferPointer { try onlooker_headset_link_send_video(handle, $0.baseAddress, $0.count).check() }
+    }
+
+    /// One block of an app's sound, as its sound engine hands it over at
+    /// `now`: the channels taking turns, from -1 to 1, the first sample at
+    /// `sampleTime` on the engine's own clock. False if it was left out
+    /// (the core's `onlooker_headset_link_send_sound`).
+    @discardableResult
+    public func sendSound(_ samples: [Float], channels: Int, rate: Int, sampleTime: Double, now: Double) throws -> Bool {
+        try samples.withUnsafeBufferPointer {
+            try onlooker_headset_link_send_sound(handle, now, sampleTime, Int32(rate), Int32(channels), $0.baseAddress,
+                                                 $0.count / channels).check()
+        }
     }
 
     /// Where the pairing stands, carried by the pings.
@@ -53,6 +82,7 @@ public final class HeadsetLink: @unchecked Sendable {
     public func state() throws -> State {
         var s = onlooker_headset_link_state()
         try onlooker_headset_link_get_state(handle, &s).check()
-        return State(hasDetails: s.has_details != 0, videoOpen: s.video_open != 0, poses: s.poses, videoSent: s.video_sent)
+        return State(hasDetails: s.has_details != 0, videoOpen: s.video_open != 0, poses: s.poses, videoSent: s.video_sent,
+                     takesSound: s.takes_sound != 0, soundSent: s.sound_sent)
     }
 }

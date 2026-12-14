@@ -34,6 +34,7 @@ add_library(onlooker STATIC
     src/picture.cpp
     src/pose_history.cpp
     src/protocol.cpp
+    src/sound.cpp
     src/video/annexb.cpp
     src/video/packed.cpp
     src/video/settings.cpp
@@ -128,6 +129,7 @@ if(ONLOOKER_TESTS)
         tests/test_pose_history.cpp
         tests/test_protocol.cpp
         tests/test_replay.cpp
+        tests/test_sound.cpp
         tests/test_decoder.cpp
         tests/test_video.cpp
         tests/video_pattern.cpp
@@ -137,7 +139,7 @@ if(ONLOOKER_TESTS)
     target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_SPIKES="${ONLOOKER_SPIKES}")
 
     # One CTest entry per group, so a failure names its part.
-    foreach(group maths json clock pose_history alignment aligner protocol video decoder link c_api replay)
+    foreach(group maths json clock pose_history alignment aligner protocol sound video decoder link c_api replay)
         add_test(NAME ${group} COMMAND onlooker_tests ${group})
     endforeach()
 endif()

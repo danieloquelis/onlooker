@@ -23,8 +23,19 @@ enum RecordingQuality: String, CaseIterable, Identifiable {
     }
 }
 
+extension SoundSources {
+    var title: LocalizedStringKey {
+        switch self {
+        case .both: "Both"
+        case .headset: "Headset"
+        case .phone: "Phone"
+        }
+    }
+}
+
 enum PreferenceKey {
     static let welcomed = "welcomed"
     static let onboarded = "onboarded"
     static let quality = "recordingQuality"
+    static let sound = "soundSources"
 }

@@ -11,12 +11,16 @@ public struct PhoneDetails: Equatable, Sendable {
     public var leverMillimetres: SIMD3<Float>
     /// The camera's lens, once the first frame has come.
     public var lens: Lens?
+    /// Asks the headset for its app's sound (`takeSoundPacket`).
+    public var takesSound: Bool
 
-    public init(model: String, qrMillimetres: Float, leverMillimetres: SIMD3<Float>, lens: Lens? = nil) {
+    public init(model: String, qrMillimetres: Float, leverMillimetres: SIMD3<Float>, lens: Lens? = nil,
+                takesSound: Bool = false) {
         self.model = model
         self.qrMillimetres = qrMillimetres
         self.leverMillimetres = leverMillimetres
         self.lens = lens
+        self.takesSound = takesSound
     }
 }
 
@@ -74,6 +78,30 @@ public struct PhoneLinkState: Equatable, Sendable {
     public var headsetPairing: HeadsetPairing?
     public var hellos, pings, posesSent, badMessages: UInt64
     public var videoConnections, videoPackets, videoBytes, videoDropped, badPackets: UInt64
+    /// Sound packets read, and those of them not taken in time.
+    public var soundPackets, soundDropped: UInt64
+}
+
+/// One packet of the headset app's sound, as the core read it. Its samples
+/// are 16 bits each, little-endian, the channels taking turns.
+public struct SoundPacketHeader: Equatable, Sendable {
+    /// 1 or 2.
+    public var channels: Int
+    /// Samples a second, each channel.
+    public var rate: Int
+    public var payloadSize: Int
+    /// The moment the first sample is played, phone clock.
+    public var timestamp: Double
+
+    /// Samples for each channel.
+    public var samples: Int { payloadSize / (2 * channels) }
+
+    init(_ h: onlooker_sound_header) {
+        channels = Int(h.channels)
+        rate = Int(h.rate)
+        payloadSize = Int(h.payload_size)
+        timestamp = h.timestamp
+    }
 }
 
 /// One packet from the video channel, as the core read it.
@@ -138,6 +166,7 @@ public final class PhoneLink: @unchecked Sendable {
             d.intr = (lens.focalLength.x, lens.focalLength.y, lens.principalPoint.x, lens.principalPoint.y,
                       lens.imageSize.x, lens.imageSize.y)
         }
+        d.takes_sound = details.takesSound ? 1 : 0
         try onlooker_phone_link_set_details(handle, &d).check()
     }
 
@@ -174,6 +203,18 @@ public final class PhoneLink: @unchecked Sendable {
         return true
     }
 
+    /// Hands the oldest sound packet to `body`. The samples are valid only
+    /// inside `body`. False if there was none. One thread only; it need not
+    /// be the one that takes the video.
+    @discardableResult
+    public func takeSoundPacket(_ body: (SoundPacketHeader, UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Bool {
+        var header = onlooker_sound_header()
+        var payload: UnsafePointer<UInt8>?
+        guard try onlooker_phone_link_next_sound(handle, &header, &payload).check(), let payload else { return false }
+        try body(SoundPacketHeader(header), UnsafeBufferPointer(start: payload, count: Int(header.payload_size)))
+        return true
+    }
+
     public func state() throws -> PhoneLinkState {
         var s = onlooker_phone_link_state()
         try onlooker_phone_link_get_state(handle, &s).check()
@@ -184,6 +225,7 @@ public final class PhoneLink: @unchecked Sendable {
                 : nil,
             hellos: s.hellos, pings: s.pings, posesSent: s.poses_sent, badMessages: s.bad_messages,
             videoConnections: s.video_connections, videoPackets: s.video_packets, videoBytes: s.video_bytes,
-            videoDropped: s.video_dropped, badPackets: s.bad_packets)
+            videoDropped: s.video_dropped, badPackets: s.bad_packets,
+            soundPackets: s.sound_packets, soundDropped: s.sound_dropped)
     }
 }

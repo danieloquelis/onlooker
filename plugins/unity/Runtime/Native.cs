@@ -57,6 +57,7 @@ namespace Onlooker
         public fixed float lever[3];
         public int has_intr;
         public fixed float intr[6];
+        public int sound;
         public int has_pairing;
         public int pairing;
         public int pairings;
@@ -75,6 +76,8 @@ namespace Onlooker
         public ulong bad_messages;
         public ulong video_connections, video_sent, video_bytes;
         public ulong video_dropped;
+        public int takes_sound;
+        public ulong sound_sent, sound_dropped;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -205,7 +208,7 @@ namespace Onlooker
         // Messages, encoded again for the take log.
         [DllImport(Lib)] public static extern Status onlooker_encode_pose(double pt, float* position, float* rotation, int state, int epoch, int key, byte* buffer, UIntPtr capacity, UIntPtr* written);
         [DllImport(Lib)] public static extern Status onlooker_encode_pong(int id, double ts, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
-        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
 
@@ -214,6 +217,8 @@ namespace Onlooker
         [DllImport(Lib)] public static extern void onlooker_headset_link_destroy(IntPtr link);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_next_message(IntPtr link, double now, Message* message, double* arrival);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_video(IntPtr link, byte* packet, UIntPtr size);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_send_sound(IntPtr link, double now, double sampleTime, int rate, int channels, float* samples, UIntPtr frames);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_set_sound_delay(IntPtr link, double seconds);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_get_state(IntPtr link, HeadsetLinkState* state);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings);
 

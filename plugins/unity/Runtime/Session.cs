@@ -35,7 +35,8 @@ namespace Onlooker
         const string ScenePermission = "com.oculus.permission.USE_SCENE";
 
         static readonly Stopwatch Clock = Stopwatch.StartNew();
-        static double Now => Clock.Elapsed.TotalSeconds;
+        /// The package's clock. Read from the audio thread too (SoundTap).
+        internal static double Now => Clock.Elapsed.TotalSeconds;
 
         // ------------------------------------------------------------- start
 
@@ -61,6 +62,8 @@ namespace Onlooker
 
         string debugHost;
         bool broken;
+        SoundTap tap;
+        double nextSoundCheck;
         IntPtr link, aligner, motion;
         string pairedTo;   // host:port of the phone the link goes to
         string pairedCode; // that and the code's key: a new key is a new start
@@ -125,7 +128,7 @@ namespace Onlooker
             var sizes = new (string name, int have, int want)[]
             {
                 ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 200),
-                ("link state", sizeof(HeadsetLinkState), 120), ("encoder settings", sizeof(EncoderSettings), 20),
+                ("link state", sizeof(HeadsetLinkState), 144), ("encoder settings", sizeof(EncoderSettings), 20),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
                 ("aligner state", sizeof(AlignerState), 168), ("picture", sizeof(Picture), 48),
@@ -173,6 +176,8 @@ namespace Onlooker
                 return;
             }
             link = made;
+            SoundTap.SendTo(link);
+            SoundTap.TellDelay();
             pairedTo = to;
             pairedCode = code;
             qrSize = info.size_mm;
@@ -198,6 +203,9 @@ namespace Onlooker
             view?.Dispose();   // before the link: its thread sends on it
             view = null;
             intr = null;
+            SoundTap.SendTo(IntPtr.Zero);   // before the link goes: the audio thread sends on it
+            if (tap != null) Destroy(tap);
+            tap = null;
             if (link != IntPtr.Zero) Native.onlooker_headset_link_destroy(link);
             if (aligner != IntPtr.Zero) Native.onlooker_aligner_destroy(aligner);
             if (motion != IntPtr.Zero) Native.onlooker_head_motion_destroy(motion);
@@ -263,6 +271,7 @@ namespace Onlooker
             if (room != null) TrackHead(now);
             ReadQr(now);
             if (link == IntPtr.Zero) return;
+            TapSound(now);
             ReadPhone(now);
             Native.onlooker_aligner_update(aligner, now);
             TakeEvents();
@@ -273,6 +282,28 @@ namespace Onlooker
             {
                 nextReport = now + Tuning.ReportInterval;
                 Report();
+            }
+        }
+
+        // The app's sound: a tap beside the scene's listener while a phone
+        // is paired. Scenes change and listeners with them, so look again
+        // now and then.
+        void TapSound(double now)
+        {
+            if (now < nextSoundCheck) return;
+            nextSoundCheck = now + Tuning.SoundCheckInterval;
+            if (tap != null && tap.Listener != null && tap.Listener.isActiveAndEnabled) return;
+            if (tap != null) Destroy(tap);
+            tap = null;
+            foreach (var listener in FindObjectsByType<AudioListener>(FindObjectsSortMode.None))
+            {
+                if (!listener.isActiveAndEnabled) continue;
+                tap = listener.gameObject.AddComponent<SoundTap>();
+                tap.hideFlags = HideFlags.HideInInspector | HideFlags.DontSave;
+                tap.Listener = listener;
+                Log.Info($"taking the app's sound at '{listener.gameObject.name}': {AudioSettings.outputSampleRate} samples a second, " +
+                         $"heard {SoundTap.HeardAfter() * 1000:F1} ms after Unity has it");
+                return;
             }
         }
 
@@ -478,7 +509,10 @@ namespace Onlooker
                      $"QR readings {readings} ({refusedReadings} refused); video {(s.video_open != 0 ? "open" : "closed")}, {video}; " +
                      $"frames {1.0 / FrameClock.Period:F0} a second, drawn for {lead * 1000:F1} ms on " +
                      $"(hands {FrameClock.HandGap * 1000:F1} ms after the head's time)" +
-                     (leadFromSystem ? "" : " (the system does not say; taken as measured)"));
+                     (leadFromSystem ? "" : " (the system does not say; taken as measured)") +
+                     (s.takes_sound == 0 ? "; sound: the phone takes none"
+                      : tap == null ? "; sound: no listener in the scene"
+                      : $"; sound: {s.sound_sent} blocks sent, {s.sound_dropped} left out"));
             if (take != null)
             {
                 take.Video(Now, view?.Rendered ?? 0, view?.Lost ?? 0, view?.Submitted ?? 0, view?.Refused ?? 0, view?.Sent ?? 0,

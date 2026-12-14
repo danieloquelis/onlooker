@@ -2,7 +2,7 @@
 // Replaces spike 5's fake_headset.py, on the core's link.
 //
 //   onlooker_fake_headset <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms]
-//                         [--control port] [--video port]
+//                         [--sound] [--control port] [--video port]
 //
 // Says hello as after reading the QR, pings, and takes the phone's poses.
 // It keeps frames as a headset does: `--hz` a second (72), each for a moment
@@ -13,6 +13,12 @@
 // with the frame's moment and the time of the pose the aligner gave. The
 // stream plays over and over. Once a second it prints the poses that came
 // and the frames that went. At the end, a summary.
+//
+// With `--sound` it also makes sound as the Quest 3 with Unity does
+// (DESIGN.md, "Sound"): blocks of 512 samples at 24,000 a second, handed
+// over when a burst of 480 first needs them, so up to 19 ms early. The sound
+// is a beep of a tenth of a second at each whole second of the phone's
+// clock, which the stand-in phone looks for with `--beeps`.
 //
 // It never sends `reset` again or anything the stand-in does not need
 // (PROTOCOL.md: the stand-ins speak a cut-down version).
@@ -41,6 +47,14 @@ double clock_now() {
     return duration<double>(steady_clock::now() - start).count();
 }
 
+// The sound engine stood in for (measured on the Quest 3, 2026-12-14; the
+// burst is a guess that gives hand-overs as uneven as the ones measured).
+constexpr int kSoundRate = 24000, kSoundBlock = 512, kSoundBurst = 480;
+// The earliest a block is handed over before its first sample's turn, in
+// samples: the burst less what the two sizes have in common (32).
+constexpr int kSoundEarliest = kSoundBurst - 32;
+constexpr double kBeepHz = 1000, kBeepSeconds = 0.1, kBeepLevel = 0.25;
+
 bool load(const char* path, std::vector<std::vector<uint8_t>>& packets) {
     FILE* f = std::fopen(path, "rb");
     if (!f) return false;
@@ -63,12 +77,13 @@ bool load(const char* path, std::vector<std::vector<uint8_t>>& packets) {
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
-                     "usage: %s <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms] [--control port] "
-                     "[--video port]\n",
+                     "usage: %s <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms] [--sound] "
+                     "[--control port] [--video port]\n",
                      argv[0]);
         return 2;
     }
     double seconds = 20, hz = 72, lead = 0.040;
+    bool sound = false;
     int control_port = ONLOOKER_CONTROL_PORT, video_port = 0;
     for (int i = 3; i < argc; i++) {
         std::string a = argv[i];
@@ -76,6 +91,7 @@ int main(int argc, char** argv) {
         if (a == "--seconds" && more) seconds = std::atof(argv[++i]);
         else if (a == "--hz" && more) hz = std::atof(argv[++i]);
         else if (a == "--lead" && more) lead = std::atof(argv[++i]) / 1000;
+        else if (a == "--sound") sound = true;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
         else {
@@ -123,6 +139,10 @@ int main(int argc, char** argv) {
     uint64_t total_poses = 0, total_keys = 0, total_sent = 0, left_out = 0, tracking = 0;
     std::vector<double> off_key, pose_ages;
     int last_epoch = -1;
+    long sound_blocks = 0;
+    double sound_started = -1;
+    uint64_t sound_handed = 0, sound_left_out = 0;
+    std::vector<float> block(kSoundBlock * 2);
     while (!stop && clock_now() < end) {
         double now = clock_now();
         onlooker_message m;
@@ -187,6 +207,31 @@ int main(int argc, char** argv) {
             }
         }
 
+        // The sound engine: every block whose burst has come.
+        while (sound) {
+            if (sound_started < 0) sound_started = now;
+            double sample_time = sound_blocks * static_cast<double>(kSoundBlock) / kSoundRate;
+            double burst = std::floor(sound_blocks * static_cast<double>(kSoundBlock) / kSoundBurst) * kSoundBurst;
+            if (sound_started + burst / kSoundRate > now) break;
+            // When a sample is handed over at the earliest, in the phone's
+            // clock: what the link will stamp it with.
+            double earliest = sound_started - static_cast<double>(kSoundEarliest) / kSoundRate + s.clock_offset;
+            for (int f = 0; f < kSoundBlock; f++) {
+                double moment = sample_time + static_cast<double>(f) / kSoundRate + earliest;
+                double into = moment - std::floor(moment);
+                float x = s.clock_known && into < kBeepSeconds
+                              ? static_cast<float>(kBeepLevel * std::sin(2 * 3.14159265358979323846 * kBeepHz * into))
+                              : 0;
+                block[f * 2] = block[f * 2 + 1] = x;
+            }
+            if (onlooker_headset_link_send_sound(link, now, sample_time, kSoundRate, 2, block.data(), kSoundBlock) ==
+                ONLOOKER_OK)
+                sound_handed++;
+            else
+                sound_left_out++;
+            sound_blocks++;
+        }
+
         if (s.video_open != was_open) {
             std::printf(s.video_open ? "video connected\n" : "video not connected\n");
             was_open = s.video_open;
@@ -225,6 +270,11 @@ int main(int argc, char** argv) {
                     off_key[off_key.size() / 2] * 1000, off_key.back() * 1000,
                     pose_ages[pose_ages.size() / 2] * 1000, pose_ages.back() * 1000);
     }
+    if (sound)
+        std::printf("  sound: %llu blocks handed over, %llu written, %llu left out (%s)\n",
+                    (unsigned long long)sound_handed, (unsigned long long)s.sound_sent,
+                    (unsigned long long)sound_left_out,
+                    s.takes_sound ? "the first 2 s teach the clock" : "the phone does not take sound");
     onlooker_aligner_destroy(aligner);
     onlooker_headset_link_destroy(link);
     return 0;

@@ -106,6 +106,7 @@ typedef struct onlooker_message {
     float lever[3];      /* info: lens to QR centre in the camera's frame, metres (sent in mm) */
     int has_intr;        /* info */
     float intr[6];       /* info: fx, fy, cx, cy, width, height in pixels */
+    int sound;           /* info: 1 if the phone takes sound packets */
     int has_pairing;     /* ping: the headset said where its pairing stands */
     int pairing;         /* ping: onlooker_pairing */
     int pairings;        /* ping: locks since the link started */
@@ -137,7 +138,7 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
 /* Phone to headset. Positions and rotations in phone space; `lever_mm` in
  * millimetres; `intr` may be null before the first camera frame. */
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3],
-                                     const float intr[6], double pt, char* buffer, size_t capacity,
+                                     const float intr[6], int sound, double pt, char* buffer, size_t capacity,
                                      size_t* written);
 onlooker_status onlooker_encode_pong(int id, double ts, double pt, char* buffer, size_t capacity,
                                      size_t* written);
@@ -182,6 +183,78 @@ onlooker_status onlooker_video_header_write(const onlooker_video_header* header,
  * ONLOOKER_VIDEO_MAX_PAYLOAD: the reader then closes the connection. */
 onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE],
                                            onlooker_video_header* out);
+
+/* ----------------------------------------------------------- sound packets */
+
+/* The kind byte of a sound packet (PROTOCOL.md, "Sound"). It travels on the
+ * video channel but is no video packet: onlooker_video_header_read refuses
+ * it. */
+#define ONLOOKER_SOUND_KIND 3
+
+typedef struct onlooker_sound_header {
+    int channels;            /* 1 or 2 */
+    int rate;                /* samples a second, each channel */
+    uint32_t payload_size;   /* bytes after the header: 2 for each sample of each channel */
+    double timestamp;        /* phone clock: the moment the first sample is played */
+} onlooker_sound_header;
+
+/* The 24 bytes in front of a sound packet. ONLOOKER_ERROR_ARGUMENT for
+ * channels other than 1 or 2, a rate under 1, or a payload that is not a
+ * whole number of samples for every channel. */
+onlooker_status onlooker_sound_header_write(const onlooker_sound_header* header,
+                                            uint8_t out[ONLOOKER_VIDEO_HEADER_SIZE]);
+/* ONLOOKER_ERROR_FORMAT for anything that is not a sound packet's header. */
+onlooker_status onlooker_sound_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE],
+                                           onlooker_sound_header* out);
+
+/* Where a recording's sound goes, so that the track has no holes
+ * (PROTOCOL.md, "Sound"). Packets' samples follow one another; a packet
+ * whose timestamp is off from the count by more than half its own length is
+ * put where its timestamp says, with silence before it or its first samples
+ * left out. */
+typedef struct onlooker_sound_track onlooker_sound_track;
+
+/* `zero`: the phone-clock time of the track's first sample (the recording's
+ * first picture). `rate`: of every packet that will be placed. */
+onlooker_status onlooker_sound_track_create(double zero, int rate, onlooker_sound_track** out);
+void onlooker_sound_track_destroy(onlooker_sound_track* track);
+/* One packet of `samples` samples for each channel, stamped `timestamp`.
+ * Write `silence` samples of silence, then the packet without its first
+ * `skip` samples; `position` is where the first of all those goes, counted
+ * in samples from the track's zero. A packet from before the zero is
+ * skipped, wholly or in part. */
+onlooker_status onlooker_sound_track_place(onlooker_sound_track* track, double timestamp, int samples, int64_t* position,
+                                           int* silence, int* skip);
+
+/* Several sources of sound added together on one track: the headset app's
+ * and the phone's microphone (DESIGN.md, "Sound"). Each source is a stream
+ * without holes from the track's zero, at the track's rate: place its
+ * packets with an onlooker_sound_track of its own and write the silence
+ * that asks for. A sample is finished once every source has got past it,
+ * or once the source furthest on is half a second ahead of it, so a source
+ * that has stopped or never started does not hold the others up for longer. */
+typedef struct onlooker_sound_mix onlooker_sound_mix;
+
+/* The most sources one mix takes. */
+#define ONLOOKER_SOUND_MIX_SOURCES 8
+
+/* `rate`: samples a second, of the track and of every source. `channels`:
+ * of the track, 1 or 2. `sources`: 1 to ONLOOKER_SOUND_MIX_SOURCES. */
+onlooker_status onlooker_sound_mix_create(int rate, int channels, int sources, onlooker_sound_mix** out);
+void onlooker_sound_mix_destroy(onlooker_sound_mix* mix);
+/* The next `frames` samples of source number `source` (from 0), 16 bits,
+ * `channels` of them taking turns: 1 or 2, whatever the track has (one is
+ * put on both of two; two are halved into one). `late`: how many of them
+ * were left out because their stretch was finished already. */
+onlooker_status onlooker_sound_mix_add(onlooker_sound_mix* mix, int source, const int16_t* samples, int frames,
+                                       int channels, int* late);
+/* Moves up to `capacity` finished samples for each channel to `out`; sums
+ * are held at the ends of 16 bits. `position`: where the first goes,
+ * counted in samples from the track's zero. `all` not 0: everything any
+ * source has brought is finished (the recording ends). ONLOOKER_NO_RESULT
+ * if none is finished. */
+onlooker_status onlooker_sound_mix_take(onlooker_sound_mix* mix, int all, int16_t* out, int capacity,
+                                        int64_t* position, int* frames);
 
 /* ------------------------------------------------------- the packed frame */
 
@@ -357,6 +430,9 @@ typedef struct onlooker_headset_link_state {
     uint64_t bad_messages;      /* datagrams that were not valid messages */
     uint64_t video_connections, video_sent, video_bytes;
     uint64_t video_dropped;     /* packets left out: no connection, no room, or waiting for a key frame */
+    int takes_sound;            /* the phone's info says it takes sound packets */
+    uint64_t sound_sent;        /* sound packets written to the connection */
+    uint64_t sound_dropped;     /* blocks left out: no connection, no room, or the clocks not yet known */
 } onlooker_headset_link_state;
 
 /* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
@@ -382,6 +458,30 @@ onlooker_status onlooker_headset_link_next_message(onlooker_headset_link* link, 
  * packet. */
 onlooker_status onlooker_headset_link_send_video(onlooker_headset_link* link, const uint8_t* packet, size_t size);
 
+/* One block of the app's sound, as its sound engine hands it over: `frames`
+ * samples for each of `channels` channels taking turns, from -1 to 1.
+ * `sample_time` is the engine's own clock for the block's first sample: it
+ * counts samples, so it has no jitter, but it is not the caller's clock.
+ * `now` is the caller's clock at this call. From the two, over the blocks
+ * so far, the link works out when a sample is handed to the system at the
+ * latest, stamps the block with that in the phone's clock, and queues it.
+ * Only the first two channels are sent. May be called from the sound
+ * engine's thread; never waits for the network.
+ * ONLOOKER_NO_RESULT if the block was left out: the phone does not take
+ * sound, there is no video connection, a clock is not known yet (the
+ * phone's, or the engine's against the caller's: the first
+ * 2 s of blocks), or there is no room. */
+onlooker_status onlooker_headset_link_send_sound(onlooker_headset_link* link, double now, double sample_time, int rate,
+                                                 int channels, const float* samples, size_t frames);
+/* How long after a block is handed over (onlooker_headset_link_send_sound)
+ * its first sample is heard, in seconds: what the sound engine holds ahead,
+ * and what the system and the speakers take. Added to the timestamp of
+ * every sound packet from then on, which is the moment the sample is
+ * played (PROTOCOL.md, "Sound"). 0 until set. It depends on the headset and
+ * the engine, so the caller knows it and the core does not.
+ * ONLOOKER_ERROR_ARGUMENT if it is negative or more than a second. */
+onlooker_status onlooker_headset_link_set_sound_delay(onlooker_headset_link* link, double seconds);
+
 onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onlooker_headset_link_state* out);
 
 /* Where the pairing stands (onlooker_pairing), and how many times the
@@ -402,6 +502,7 @@ typedef struct onlooker_phone_details {
     float lever_mm[3];      /* lens to the code's centre, camera frame, millimetres */
     int has_intr;           /* 0 until the first camera frame */
     float intr[6];          /* fx, fy, cx, cy, width, height in pixels */
+    int takes_sound;        /* 1: tell the headset to send its app's sound (onlooker_phone_link_next_sound) */
 } onlooker_phone_details;
 
 typedef struct onlooker_phone_link_state {
@@ -415,6 +516,8 @@ typedef struct onlooker_phone_link_state {
     uint64_t video_connections, video_packets, video_bytes;
     uint64_t video_dropped;     /* packets not taken in time, and the frames after them until a key frame */
     uint64_t bad_packets;       /* connections closed for a bad header */
+    uint64_t sound_packets;     /* sound packets read */
+    uint64_t sound_dropped;     /* of those, not taken in time: the oldest go */
 } onlooker_phone_link_state;
 
 /* Listens on both ports (0: the protocol's). `now` is the phone's clock: the
@@ -443,6 +546,13 @@ onlooker_status onlooker_phone_link_next_event(onlooker_phone_link* link, double
  * thread only, and hand every one to the decoder, in order.
  * ONLOOKER_NO_RESULT if none. */
 onlooker_status onlooker_phone_link_next_video(onlooker_phone_link* link, onlooker_video_header* header,
+                                               const uint8_t** payload);
+
+/* The oldest sound packet not yet taken: its header and its samples (16
+ * bits each, little-endian, the channels taking turns), which stay valid
+ * until the next call of this function. From one thread only; it need not
+ * be the one that takes the video. ONLOOKER_NO_RESULT if none. */
+onlooker_status onlooker_phone_link_next_sound(onlooker_phone_link* link, onlooker_sound_header* header,
                                                const uint8_t** payload);
 
 onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooker_phone_link_state* out);

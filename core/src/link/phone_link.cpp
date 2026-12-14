@@ -39,9 +39,31 @@ PhoneLink::~PhoneLink() {
 }
 
 void PhoneLink::set_details(const PhoneDetails& details) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    details_ = details;
-    has_details_ = true;
+    char text[512];
+    size_t n = 0;
+    sockaddr_in to;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool changed = !has_details_ || !(details_ == details);
+        details_ = details;
+        has_details_ = true;
+        // A headset that already asked has the old details: tell it now,
+        // and again after its next pings, since a datagram can be lost.
+        if (!changed || !has_peer_) return;
+        info_due_ = tuning::kInfoRepeats;
+        to = peer_;
+        n = encode_info(clock_.now(), text, sizeof text);
+    }
+    if (n > 0) sendto(control_.get(), text, n, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+}
+
+size_t PhoneLink::encode_info(double now, char* out, size_t capacity) {
+    size_t n = 0;
+    if (onlooker_encode_info(details_.model.c_str(), details_.qr_mm, details_.lever_mm,
+                             details_.has_intr ? details_.intr : nullptr, details_.takes_sound, now, out, capacity,
+                             &n) != ONLOOKER_OK)
+        return 0;
+    return n;
 }
 
 bool PhoneLink::send_pose(double pt, const float position[3], const float rotation[4], int tracking, int epoch,
@@ -74,6 +96,14 @@ bool PhoneLink::next_event(double now, LinkEvent& event) {
 bool PhoneLink::next_video(std::vector<uint8_t>& out) {
     std::lock_guard<std::mutex> lock(mutex_);
     return video_queue_.pop(out);
+}
+
+bool PhoneLink::next_sound(std::vector<uint8_t>& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sound_queue_.empty()) return false;
+    out = std::move(sound_queue_.front());
+    sound_queue_.pop_front();
+    return true;
 }
 
 PhoneState PhoneLink::state() {
@@ -109,7 +139,7 @@ void PhoneLink::run() {
 
 void PhoneLink::receive_control() {
     char data[tuning::kMaxDatagram];
-    char reply[512];
+    char reply[512], again[512];
     for (;;) {
         sockaddr_in from{};
         socklen_t size = sizeof from;
@@ -118,7 +148,7 @@ void PhoneLink::receive_control() {
         double now = clock_.now();
         onlooker_message m;
         onlooker_status status = onlooker_message_decode(data, static_cast<size_t>(n), &m);
-        size_t length = 0;
+        size_t length = 0, again_length = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (status == ONLOOKER_ERROR_FORMAT) state_.bad_messages++;
@@ -133,9 +163,7 @@ void PhoneLink::receive_control() {
                 push_event(ONLOOKER_LINK_HELLO, m.reset != 0, state_.headset);
                 // Without the phone's details there is nothing to answer
                 // with; the headset asks again in half a second.
-                if (has_details_)
-                    onlooker_encode_info(details_.model.c_str(), details_.qr_mm, details_.lever_mm,
-                                         details_.has_intr ? details_.intr : nullptr, now, reply, sizeof reply, &length);
+                if (has_details_) length = encode_info(now, reply, sizeof reply);
             } else if (m.type == ONLOOKER_MESSAGE_PING) {
                 state_.pings++;
                 if (m.has_pairing) {
@@ -144,9 +172,15 @@ void PhoneLink::receive_control() {
                     state_.pairings = m.pairings;
                 }
                 onlooker_encode_pong(m.id, m.ts, now, reply, sizeof reply, &length);
+                if (info_due_ > 0) {
+                    info_due_--;
+                    again_length = encode_info(now, again, sizeof again);
+                }
             }
         }
         if (length > 0) sendto(control_.get(), reply, length, 0, reinterpret_cast<const sockaddr*>(&from), sizeof from);
+        if (again_length > 0)
+            sendto(control_.get(), again, again_length, 0, reinterpret_cast<const sockaddr*>(&from), sizeof from);
     }
 }
 
@@ -164,6 +198,7 @@ void PhoneLink::accept_video() {
     have_ = 0;
     std::lock_guard<std::mutex> lock(mutex_);
     video_queue_.restart();
+    sound_queue_.clear();
     state_.video_open = true;
     state_.video_connections++;
     push_event(ONLOOKER_LINK_VIDEO_OPENED, false, video_peer_);
@@ -183,18 +218,30 @@ void PhoneLink::read_video() {
         have_ += static_cast<size_t>(n);
         if (have_ < incoming_.size()) continue;
 
-        onlooker_video_header h;
-        if (onlooker_video_header_read(incoming_.data(), &h) != ONLOOKER_OK) {
+        // A sound packet has the same 24 bytes with other fields.
+        bool sound = incoming_[4] == ONLOOKER_SOUND_KIND;
+        onlooker_video_header h{};
+        onlooker_sound_header sh{};
+        if ((sound ? onlooker_sound_header_read(incoming_.data(), &sh)
+                   : onlooker_video_header_read(incoming_.data(), &h)) != ONLOOKER_OK) {
             // PROTOCOL.md: the phone closes the connection on a bad header.
             close_video(true);
             return;
         }
-        size_t total = ONLOOKER_VIDEO_HEADER_SIZE + h.payload_size;
+        size_t total = ONLOOKER_VIDEO_HEADER_SIZE + (sound ? sh.payload_size : h.payload_size);
         if (incoming_.size() < total) {
             incoming_.resize(total);
             continue;
         }
-        {
+        if (sound) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            state_.sound_packets++;
+            if (static_cast<int>(sound_queue_.size()) >= tuning::kSoundQueued) {
+                sound_queue_.pop_front();
+                state_.sound_dropped++;
+            }
+            sound_queue_.push_back(incoming_);
+        } else {
             std::lock_guard<std::mutex> lock(mutex_);
             state_.video_packets++;
             state_.video_bytes += h.payload_size;

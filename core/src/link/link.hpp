@@ -8,6 +8,7 @@
 // thread, at the same time as the others.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include "clock.hpp"
 #include "net.hpp"
 #include "onlooker/onlooker.h"
+#include "sound.hpp"
 
 namespace onlooker::link {
 
@@ -73,6 +75,8 @@ struct HeadsetState {
     uint64_t hellos = 0, pings = 0, pongs = 0, infos = 0, poses = 0;
     uint64_t messages_dropped = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_sent = 0, video_bytes = 0, video_dropped = 0;
+    bool takes_sound = false;   // the phone's info says so
+    uint64_t sound_sent = 0, sound_dropped = 0;
 };
 
 class HeadsetLink {
@@ -88,6 +92,11 @@ public:
     bool next_message(double now, onlooker_message& message, double& arrival);
     // One packet, already checked. False if left out: no connection, or no room.
     bool send_video(int kind, const uint8_t* packet, size_t size);
+    // One block of the app's sound (onlooker_headset_link_send_sound). False
+    // if left out.
+    bool send_sound(double now, double sample_time, int rate, int channels, const float* samples, size_t frames);
+    // From a block's hand-over to its being heard (onlooker_headset_link_set_sound_delay).
+    void set_sound_delay(double seconds);
     HeadsetState state();
     // Carried by every ping from now on; a change sends one at once.
     void set_pairing(int pairing, int pairings);
@@ -110,6 +119,10 @@ private:
     std::mutex mutex_;   // guards everything below
     std::deque<std::pair<onlooker_message, double>> inbox_;
     PacketQueue video_queue_;
+    std::deque<std::vector<uint8_t>> sound_queue_;
+    SoundClock sound_clock_;
+    int sound_rate_ = 0;
+    double sound_delay_ = 0;
     HeadsetState state_;
     ClockSync clock_sync_;
     int pairing_ = -1, pairings_ = 0;   // -1: not set, pings leave them out
@@ -118,7 +131,9 @@ private:
     // The thread's own.
     Fd video_;
     bool connecting_ = false;
-    size_t written_ = 0;   // of the packet at the front of the queue
+    std::vector<uint8_t> current_;   // the packet being written; empty between two
+    bool current_sound_ = false;
+    size_t written_ = 0;             // of it
     double next_connect_ = 0, connect_deadline_ = 0, next_hello_ = 0, next_ping_ = 0;
     int ping_id_ = 0;
 };
@@ -131,6 +146,12 @@ struct PhoneDetails {
     float lever_mm[3] = {0, 0, 0};
     bool has_intr = false;
     float intr[6] = {0, 0, 0, 0, 0, 0};
+    bool takes_sound = false;
+
+    bool operator==(const PhoneDetails& o) const {
+        return model == o.model && qr_mm == o.qr_mm && std::equal(lever_mm, lever_mm + 3, o.lever_mm) &&
+               has_intr == o.has_intr && std::equal(intr, intr + 6, o.intr) && takes_sound == o.takes_sound;
+    }
 };
 
 struct LinkEvent {
@@ -148,6 +169,7 @@ struct PhoneState {
     int pairing = 0, pairings = 0;
     uint64_t hellos = 0, pings = 0, poses_sent = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_packets = 0, video_bytes = 0, video_dropped = 0, bad_packets = 0;
+    uint64_t sound_packets = 0, sound_dropped = 0;
 };
 
 class PhoneLink {
@@ -161,6 +183,8 @@ public:
     bool next_event(double now, LinkEvent& event);
     // The oldest packet not yet taken; `out` holds header and payload.
     bool next_video(std::vector<uint8_t>& out);
+    // The oldest sound packet not yet taken, header and samples.
+    bool next_sound(std::vector<uint8_t>& out);
     PhoneState state();
 
 private:
@@ -171,6 +195,8 @@ private:
     void read_video();
     void close_video(bool bad);
     void push_event(int kind, bool reset, const std::string& address);
+    // With the lock held: the info for `details_`. 0 if it does not fit.
+    size_t encode_info(double now, char* out, size_t capacity);
 
     Fd control_, listener_;
     Waker waker_;
@@ -183,8 +209,10 @@ private:
     sockaddr_in peer_{};
     bool has_details_ = false;
     PhoneDetails details_;
+    int info_due_ = 0;   // pings still to be followed by an info (PROTOCOL.md, `info`)
     std::deque<LinkEvent> events_;
     PacketQueue video_queue_;
+    std::deque<std::vector<uint8_t>> sound_queue_;
     PhoneState state_;
 
     // The thread's own.

@@ -90,16 +90,80 @@ def verdict(ok):
     return "PASS" if ok else "FAIL"
 
 
-def recording(phone, video):
-    """The phone times (start, end) of the recording in `video`, or of the
-    first recording if no video is named; None without one."""
+def recording_marks(phone, video):
+    """The phone's log lines that begin and end the recording in `video`, or
+    the first recording if no video is named; None without one."""
     marks = [v for v in phone if v.get("t") in ("record", "recordEnd")]
     for start, end in zip(marks, marks[1:]):
         if start["t"] != "record" or end["t"] != "recordEnd":
             continue
         if not video or os.path.basename(video) == start.get("file"):
-            return start["pt"], end["pt"], start.get("file")
+            return start, end
     return None
+
+
+def recording(phone, video):
+    """The phone times (start, end) of that recording, and its file."""
+    marks = recording_marks(phone, video)
+    return (marks[0]["pt"], marks[1]["pt"], marks[0].get("file")) if marks else None
+
+
+def sound(phone, video):
+    """The sound in the recording: the headset app's (PROTOCOL.md, "Sound"),
+    the phone's microphone, or both (DESIGN.md, "Sound"). Not
+    one of step 6's marks: it says what the phone wrote and what the file
+    holds. Whether a sound and its picture are in step is not in the logs."""
+    lines = []
+    marks = recording_marks(phone, video)
+    if marks and "soundRate" in marks[0]:
+        start, end = marks
+        rate = start["soundRate"]
+        chosen = start.get("sources")
+        if chosen:
+            lines.append(f"   sound: chosen '{chosen}'; the phone's microphone "
+                         f"{'listening' if start.get('microphone') else 'not listening'}")
+        if not rate:
+            lines.append("   sound: no source's had come when the recording began")
+        else:
+            lines.append(
+                f"   sound: {end.get('soundSamples', 0) / rate:.1f} s written, {rate} samples a second, "
+                f"{start.get('soundChannels', 0)} channels; {end.get('soundDropped', 0)} packets not written")
+            # A source's counts are in its own samples; the headset's rate is
+            # the file's when its sound was coming at the start.
+            lines.append(
+                f"   sound from the headset: {end.get('soundBreaks', 0)} breaks "
+                f"({1000 * end.get('soundSilence', 0) / rate:.0f} ms of silence put in, "
+                f"{1000 * end.get('soundSkipped', 0) / rate:.0f} ms left out), "
+                f"{1000 * end.get('soundLate', 0) / rate:.0f} ms too late for the track")
+            heard = [v for v in of(phone, "microphoneFormat") if v["pt"] <= end["pt"]]
+            if start.get("microphone") and heard:
+                own = heard[-1]["rate"]
+                lines.append(
+                    f"   sound from the phone's microphone ({own} samples a second, {heard[-1]['channels']} channel(s)): "
+                    f"{end.get('microphoneBreaks', 0)} breaks "
+                    f"({1000 * end.get('microphoneSilence', 0) / own:.0f} ms of silence put in, "
+                    f"{1000 * end.get('microphoneSkipped', 0) / own:.0f} ms left out), "
+                    f"{1000 * end.get('microphoneLate', 0) / rate:.0f} ms too late for the track")
+            asked = [v for v in of(phone, "microphone") if v.get("on")]
+            if asked and heard:
+                first = next((h for h in heard if h["pt"] >= asked[-1]["pt"]), None)
+                if first:
+                    lines.append(f"   the microphone's first sound {1000 * (first['first'] - asked[-1]['pt']):.0f} ms "
+                                 f"after it was asked to listen; the system says its input latency is "
+                                 f"{1000 * first.get('latency', 0):.1f} ms")
+    elif marks:
+        lines.append("   sound: the phone's log does not say (an app from before 2026-12-14)")
+    if video:
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                                "stream=codec_name,sample_rate,channels,duration", "-of", "csv=p=0", video],
+                               capture_output=True, text=True, check=False)
+        tracks = [line.split(",") for line in probe.stdout.split() if line.strip()]
+        if not tracks:
+            lines.append("   video file: no sound track")
+        for codec, rate, channels, duration in (t for t in tracks if len(t) == 4):
+            lines.append(f"   video file: sound track, {codec}, {rate} samples a second, {channels} channels, "
+                         f"{float(duration):.1f} s")
+    return lines
 
 
 def pictures(headset, phone, span_times):
@@ -407,6 +471,7 @@ def main():
     results = []
     lines, ok = pictures(headset, phone, span_times); results.append(ok); print("\n".join(lines))
     print("\n".join(video_gaps(args.video)))
+    print("\n".join(sound(phone, args.video)))
     lines, ok, worst = hands(headset, phone, span_times); results.append(ok); print("\n".join(lines))
     if args.stills and worst:
         print("\n".join(stills(args.video, phone, worst, args.stills, span_times)))
