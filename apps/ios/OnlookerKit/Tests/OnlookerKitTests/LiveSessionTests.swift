@@ -120,7 +120,9 @@ private func recordedPackets() throws -> [[UInt8]] {
 /// of a millisecond (PROTOCOL.md, "Packet").
 private func stamp(_ packet: inout [UInt8], moment: Double, poseTime: Double) {
     withUnsafeBytes(of: moment) { packet.replaceSubrange(16..<24, with: $0) }
-    let age = UInt16(((moment - poseTime) * 10_000).rounded())
+    // Held to what the field can carry: on a busy Mac the test's times can
+    // come out of order, and a conversion that does not fit stops the run.
+    let age = UInt16(min(max(((moment - poseTime) * 10_000).rounded(), 0), 65_535))
     packet[6] = UInt8(age & 255)
     packet[7] = UInt8(age >> 8)
 }

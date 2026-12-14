@@ -67,6 +67,10 @@ void Fd::reset(int fd) {
     fd_ = fd;
 }
 
+bool Fd::replace(Fd other) {
+    return fd_ >= 0 && other.fd_ >= 0 && dup2(other.fd_, fd_) >= 0;
+}
+
 bool ipv4_address(const std::string& host, int port, sockaddr_in& out) {
     if (port <= 0 || port > 65535) return false;
     out = sockaddr_in{};
@@ -86,6 +90,8 @@ Fd udp_bound(int port, std::string& error) {
     if (fd && !bind_any(fd.get(), port, error)) fd.reset();
     return fd;
 }
+
+Fd unbound(bool datagram, std::string& error) { return make_socket(datagram ? SOCK_DGRAM : SOCK_STREAM, error); }
 
 Fd udp_connected(const sockaddr_in& to, std::string& error) {
     Fd fd = make_socket(SOCK_DGRAM, error);

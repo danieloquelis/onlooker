@@ -18,7 +18,7 @@ std::unique_ptr<PhoneLink> PhoneLink::open(int control_port, int video_port, dou
     if (!control) return nullptr;
     Fd listener = tcp_listener(video_port, error);
     if (!listener) return nullptr;
-    std::unique_ptr<PhoneLink> link(new PhoneLink(std::move(control), std::move(listener), now));
+    std::unique_ptr<PhoneLink> link(new PhoneLink(std::move(control), std::move(listener), control_port, video_port, now));
     if (!link->waker_.valid()) {
         error = "no pipe for the link's thread";
         return nullptr;
@@ -27,8 +27,12 @@ std::unique_ptr<PhoneLink> PhoneLink::open(int control_port, int video_port, dou
     return link;
 }
 
-PhoneLink::PhoneLink(Fd control, Fd listener, double now)
-    : control_(std::move(control)), listener_(std::move(listener)), video_queue_(tuning::kVideoQueued) {
+PhoneLink::PhoneLink(Fd control, Fd listener, int control_port, int video_port, double now)
+    : control_(std::move(control)),
+      listener_(std::move(listener)),
+      control_port_(control_port),
+      video_port_(video_port),
+      video_queue_(tuning::kVideoQueued) {
     clock_.set(now);
 }
 
@@ -123,28 +127,67 @@ void PhoneLink::push_event(int kind, bool reset, const std::string& address) {
 }
 
 void PhoneLink::run() {
+    // A dead socket is always "ready", so waiting on it does not wait: left
+    // in, this loop took a whole processor core and heated the phone
+    // (2026-12-14, an iPhone app back from the background). A dead one is
+    // left out of the wait and made again, tried once each time round at
+    // most, so the wait is the pause between tries.
+    const short gone = POLLERR | POLLHUP | POLLNVAL;
+    bool control_dead = false, listener_dead = false;
+    double next_try = 0;
     while (running_) {
-        pollfd fds[4] = {{control_.get(), POLLIN, 0},
-                         {listener_.get(), POLLIN, 0},
+        // Asked for from outside: a listener the system took says nothing
+        // here, it only stops taking connections.
+        if (reopen_asked_.exchange(false)) {
+            control_dead = listener_dead = true;
+            next_try = 0;
+        }
+        if ((control_dead || listener_dead) && steady_seconds() >= next_try) {
+            next_try = steady_seconds() + tuning::kLinkIdle;
+            if (control_dead) control_dead = !reopen(true);
+            if (listener_dead) listener_dead = !reopen(false);
+        }
+        pollfd fds[4] = {{control_dead ? -1 : control_.get(), POLLIN, 0},
+                         {listener_dead ? -1 : listener_.get(), POLLIN, 0},
                          {waker_.fd(), POLLIN, 0},
                          {video_.get(), POLLIN, 0}};
         nfds_t count = video_ ? 4 : 3;
         if (poll(fds, count, static_cast<int>(tuning::kLinkIdle * 1000)) < 0 && errno != EINTR) break;
         if (fds[2].revents) waker_.drain();
-        if (fds[0].revents & POLLIN) receive_control();
+        if (fds[0].revents & POLLIN) control_dead = !receive_control();
+        else if (fds[0].revents & gone) control_dead = true;
         if (count == 4 && fds[3].revents) read_video();
-        if (fds[1].revents & POLLIN) accept_video();
+        if (fds[1].revents & POLLIN) listener_dead = !accept_video();
+        else if (fds[1].revents & gone) listener_dead = true;
     }
 }
 
-void PhoneLink::receive_control() {
+void PhoneLink::reopen_sockets() {
+    reopen_asked_ = true;
+    waker_.wake();
+}
+
+bool PhoneLink::reopen(bool control) {
+    Fd& socket = control ? control_ : listener_;
+    std::string error;
+    // The dead one may still hold the port: a socket bound to nothing takes
+    // its number first, which closes it, and then the new one does.
+    if (!socket.replace(unbound(control, error))) return false;
+    if (!socket.replace(control ? udp_bound(control_port_, error) : tcp_listener(video_port_, error))) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.sockets_reopened++;
+    return true;
+}
+
+bool PhoneLink::receive_control() {
     char data[tuning::kMaxDatagram];
     char reply[512], again[512];
     for (;;) {
         sockaddr_in from{};
         socklen_t size = sizeof from;
         ssize_t n = recvfrom(control_.get(), data, sizeof data, 0, reinterpret_cast<sockaddr*>(&from), &size);
-        if (n < 0) return;
+        // Nothing more to read is the usual end; any other error and the socket is dead.
+        if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
         double now = clock_.now();
         onlooker_message m;
         onlooker_status status = onlooker_message_decode(data, static_cast<size_t>(n), &m);
@@ -184,11 +227,13 @@ void PhoneLink::receive_control() {
     }
 }
 
-void PhoneLink::accept_video() {
+bool PhoneLink::accept_video() {
     sockaddr_in from{};
     socklen_t size = sizeof from;
     int fd = accept(listener_.get(), reinterpret_cast<sockaddr*>(&from), &size);
-    if (fd < 0) return;
+    // The caller gave up meanwhile, or nobody is there: the listener is
+    // well. Any other error and it is dead.
+    if (fd < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED;
     prepare_stream(fd);
     // A new connection replaces the old one: the headset restarted its side.
     if (video_) close_video(false);
@@ -202,6 +247,7 @@ void PhoneLink::accept_video() {
     state_.video_open = true;
     state_.video_connections++;
     push_event(ONLOOKER_LINK_VIDEO_OPENED, false, video_peer_);
+    return true;
 }
 
 void PhoneLink::read_video() {

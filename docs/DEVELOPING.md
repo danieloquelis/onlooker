@@ -358,13 +358,37 @@ the camera held at 30 frames a second (for that run only):
 
 ```sh
 xcrun devicectl device process launch --terminate-existing \
-    --device <phone identifier> dev.onlooker.app -cameraFramesASecond 30
+    --device <phone identifier> -- dev.onlooker.app -cameraFramesASecond 30
 ```
+
+The `--` matters: without it devicectl takes the app's option for its own
+(it read `-cameraFramesASecond 30` as its `-t 30` and started the app
+plain, 2026-12-14).
 
 The phone's log should then show 30 camera frames and 30 key frames a
 second in `counts`. A hot phone gives 30 without being asked, so this
 option is proven only on a cool one; that has not been done yet
-(2026-12-14).
+(2026-12-14: the one run meant to try it started the app plain, for want
+of the `--`).
+
+Where the app's processor time goes, from the Mac, without stopping the
+app (it must be open and in front on the phone):
+
+```sh
+xcrun xctrace record --template 'Time Profiler' --device <phone identifier> \
+    --attach Onlooker --time-limit 30s --output <out>.trace
+xcrun xctrace export --input <out>.trace \
+    --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > <out>.xml
+```
+
+Each row of the XML is one sample, a millisecond of one thread, with its
+thread and its stack. The app's own threads have names (`dev.onlooker.*`);
+the core's link thread has none and shows `PhoneLink::run` in its stack.
+The system's own functions come as addresses.
+
+`picturesArriveAndRecord` goes by the Mac's own timing and has failed on
+the first run after a build, four times on 2026-12-14, passing every run
+after. Run it again before believing it.
 
 Bundle `dev.onlooker.app`. Run `scripts/build_core.sh` again after any change
 to `core/`. The tests include a whole session over loopback: a made-up
@@ -560,7 +584,8 @@ What the lines of a picture say, the ones the judging reads:
 | Phone | `microphoneFormat` | The first block after the microphone starts or changes: its `rate`, `channels`, the time of its `first` sample, how many `samples` it has, and `latency`, what the system says the microphone's input latency is, in seconds (not taken off the times). `first` against the `microphone` line before it is how long the microphone took to start |
 | Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
 | Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
-| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time |
+| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background) |
+| Phone | `returned` | The app is in front again after the background; the link is told to make its sockets again |
 
 Take logs from a test app built before the fix of 2026-12-13 (the one on
 the headset then, and the take's) have the aligner's lines (`fit`, `lock`,

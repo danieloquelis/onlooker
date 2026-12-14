@@ -170,6 +170,7 @@ struct PhoneState {
     uint64_t hellos = 0, pings = 0, poses_sent = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_packets = 0, video_bytes = 0, video_dropped = 0, bad_packets = 0;
     uint64_t sound_packets = 0, sound_dropped = 0;
+    uint64_t sockets_reopened = 0;   // a listening socket died and was made again
 };
 
 class PhoneLink {
@@ -186,12 +187,23 @@ public:
     // The oldest sound packet not yet taken, header and samples.
     bool next_sound(std::vector<uint8_t>& out);
     PhoneState state();
+    // Makes both listening sockets again, soon, on the link's thread
+    // (onlooker_phone_link_reopen).
+    void reopen_sockets();
+    // For the tests, which break these to see the link mend them.
+    int control_fd_for_tests() const { return control_.get(); }
+    int listener_fd_for_tests() const { return listener_.get(); }
 
 private:
-    PhoneLink(Fd control, Fd listener, double now);
+    PhoneLink(Fd control, Fd listener, int control_port, int video_port, double now);
     void run();
-    void receive_control();
-    void accept_video();
+    // Each is false when its socket is dead: the system took it away (iOS
+    // does, from an app that was in the background) and it must be made again.
+    bool receive_control();
+    bool accept_video();
+    // Makes the control socket (true) or the listener again on its port,
+    // under the same number. False if the port cannot be had now.
+    bool reopen(bool control);
     void read_video();
     void close_video(bool bad);
     void push_event(int kind, bool reset, const std::string& address);
@@ -199,6 +211,8 @@ private:
     size_t encode_info(double now, char* out, size_t capacity);
 
     Fd control_, listener_;
+    const int control_port_, video_port_;
+    std::atomic<bool> reopen_asked_{false};
     Waker waker_;
     CallerClock clock_;
     std::atomic<bool> running_{true};

@@ -48,8 +48,14 @@ measured. The headset now stamps a sound with the moment it is heard; one
 take with it has no second copy (DESIGN.md, "Sound"). In that take the
 pictures fell to 15 a second: the phone, hot, slowed its camera to 30 and
 the app took every second frame. Key frames now go by time: one take on
-the hot phone, camera at 30, has 30 pictures a second. What heats the
-phone is not looked at (DESIGN.md, "Traps already paid for").
+the hot phone, camera at 30, has 30 pictures a second. One cause of the
+heat is found and fixed in the core: the link's thread took a whole
+processor core once iOS had taken its sockets (the app back from the
+background); one run on the phone has it at rest. The video listener
+dies silently there, so the app now tells the link to make its sockets
+again when it is back in front: built, not yet run on the phone. Heat
+without that fault is not explained; the user left it there (2026-12-14)
+(DESIGN.md, "Traps already paid for").
 Nothing in `spikes/` is product code.
 
 ## Read before working

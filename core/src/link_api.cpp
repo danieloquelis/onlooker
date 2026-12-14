@@ -168,6 +168,14 @@ onlooker_status onlooker_phone_link_create(int control_port, int video_port, dou
 
 void onlooker_phone_link_destroy(onlooker_phone_link* link) { delete link; }
 
+onlooker_status onlooker_phone_link_reopen(onlooker_phone_link* link) {
+    if (!link) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->reopen_sockets();
+        return ONLOOKER_OK;
+    });
+}
+
 onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const onlooker_phone_details* d) {
     if (!link || !d) return ONLOOKER_ERROR_ARGUMENT;
     if (!std::isfinite(d->qr_mm) || d->qr_mm <= 0 || !finite(d->lever_mm, 3) || (d->has_intr && !finite(d->intr, 6)))
@@ -265,6 +273,7 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->bad_packets = s.bad_packets;
         out->sound_packets = s.sound_packets;
         out->sound_dropped = s.sound_dropped;
+        out->sockets_reopened = s.sockets_reopened;
         return ONLOOKER_OK;
     });
 }

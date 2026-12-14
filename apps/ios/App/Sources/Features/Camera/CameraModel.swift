@@ -12,6 +12,7 @@ protocol CameraControlling: AnyObject, Sendable {
     func takePhoto() async -> MediaItem?
     func dismissLostPlace()
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool)
+    func returnedFromBackground()
 }
 
 extension LiveSession: CameraControlling {}
@@ -99,6 +100,9 @@ final class CameraModel {
         session.setSound(sources, microphoneAllowed: microphoneAllowed)
     }
 
+    /// The app is in front again after the background.
+    func returnedFromBackground() { session.returnedFromBackground() }
+
     func shutter(quality: RecordingQuality) {
         switch mode {
         case .photo:
@@ -169,6 +173,7 @@ final class PreviewCameraSession: CameraControlling, @unchecked Sendable {
     func takePhoto() async -> MediaItem? { nil }
     func dismissLostPlace() {}
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {}
+    func returnedFromBackground() {}
 }
 
 extension LiveStatus {

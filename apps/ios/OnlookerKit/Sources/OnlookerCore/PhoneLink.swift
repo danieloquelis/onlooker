@@ -80,6 +80,9 @@ public struct PhoneLinkState: Equatable, Sendable {
     public var videoConnections, videoPackets, videoBytes, videoDropped, badPackets: UInt64
     /// Sound packets read, and those of them not taken in time.
     public var soundPackets, soundDropped: UInt64
+    /// Listening sockets that died and were made again: iOS takes them from
+    /// an app that was in the background.
+    public var socketsReopened: UInt64
 }
 
 /// One packet of the headset app's sound, as the core read it. Its samples
@@ -155,6 +158,11 @@ public final class PhoneLink: @unchecked Sendable {
 
     deinit { onlooker_phone_link_destroy(handle) }
 
+    /// Makes the link's listening sockets again. iOS takes them from an app
+    /// that is not in front, and the one for video then only stops taking
+    /// connections: call this when the app is in front again.
+    public func reopen() throws { try onlooker_phone_link_reopen(handle).check() }
+
     /// Hellos are answered only once these are set. Set them again when the lens is known.
     public func setDetails(_ details: PhoneDetails) throws {
         var d = onlooker_phone_details()
@@ -226,6 +234,7 @@ public final class PhoneLink: @unchecked Sendable {
             hellos: s.hellos, pings: s.pings, posesSent: s.poses_sent, badMessages: s.bad_messages,
             videoConnections: s.video_connections, videoPackets: s.video_packets, videoBytes: s.video_bytes,
             videoDropped: s.video_dropped, badPackets: s.bad_packets,
-            soundPackets: s.sound_packets, soundDropped: s.sound_dropped)
+            soundPackets: s.sound_packets, soundDropped: s.sound_dropped,
+            socketsReopened: s.sockets_reopened)
     }
 }

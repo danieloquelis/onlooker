@@ -18,6 +18,7 @@ struct RootView: View {
         .task(id: scenePhase) {
             if scenePhase == .active { await model.permissions.refresh() }
         }
+        .onChange(of: scenePhase) { _, phase in model.scene(phase) }
     }
 
     @ViewBuilder private var content: some View {

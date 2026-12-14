@@ -30,6 +30,11 @@ public:
         return fd;
     }
     void reset(int fd = -1);
+    // Puts `other`'s socket under this one's number and closes what was
+    // there, in one step: a thread that still uses the number meets the old
+    // socket or the new one, never one that is closed or somebody else's.
+    // False, and nothing changed, if either is invalid or it fails.
+    bool replace(Fd other);
 
 private:
     int fd_ = -1;
@@ -42,6 +47,9 @@ std::string address_text(const sockaddr_in& address);
 // Each gives an invalid Fd and says why in `error` on failure. Every socket
 // made here is non-blocking and never raises SIGPIPE.
 Fd udp_bound(int port, std::string& error);
+// A socket of the kind udp_bound (datagram true) or tcp_listener gives,
+// bound to nothing: it holds a place while the real one is made again.
+Fd unbound(bool datagram, std::string& error);
 Fd udp_connected(const sockaddr_in& to, std::string& error);
 Fd tcp_listener(int port, std::string& error);
 // Starts connecting; the socket becomes writable when it is done, and

@@ -17,6 +17,7 @@ final class AppModel {
     let demo: Demo?
     let display = PictureDisplay()
     private(set) var camera: CameraModel?
+    @ObservationIgnored private var wasInBackground = false
     private(set) var startError: String?
 
     private let defaults: UserDefaults
@@ -51,6 +52,18 @@ final class AppModel {
     func finishPermissions() {
         defaults.set(true, forKey: PreferenceKey.onboarded)
         stage = .camera
+    }
+
+    /// The scene changed phase. Back in front after the background, the
+    /// session mends what iOS took meanwhile (its sockets).
+    func scene(_ phase: ScenePhase) {
+        switch phase {
+        case .background: wasInBackground = true
+        case .active:
+            if wasInBackground { camera?.returnedFromBackground() }
+            wasInBackground = false
+        default: break
+        }
     }
 
     /// Starts the camera and the link, once the camera may be used.

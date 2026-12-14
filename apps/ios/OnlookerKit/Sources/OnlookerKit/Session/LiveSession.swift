@@ -194,6 +194,15 @@ public final class LiveSession: @unchecked Sendable {
     /// The person chose to keep filming after the phone lost its place.
     public func dismissLostPlace() { shared.withLock { $0.lostPlace = false } }
 
+    /// The app is in front again after being in the background, where iOS
+    /// takes its sockets: the link makes them again.
+    public func returnedFromBackground() {
+        take?.write("returned")
+        do { try link.reopen() } catch {
+            log.error("link not reopened: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     // MARK: sound
 
     /// Where recordings take their sound from: the person's choice, and
@@ -648,6 +657,7 @@ public final class LiveSession: @unchecked Sendable {
                     "hellos": linkState.hellos, "pings": linkState.pings, "poses": linkState.posesSent,
                     "packets": linkState.videoPackets, "dropped": linkState.videoDropped,
                     "sound": linkState.soundPackets, "soundDropped": linkState.soundDropped,
+                    "reopened": linkState.socketsReopened,
                 ])
             }
             if now - s.counts.since >= Tuning.reportInterval {

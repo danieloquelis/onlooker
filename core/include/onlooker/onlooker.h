@@ -518,6 +518,7 @@ typedef struct onlooker_phone_link_state {
     uint64_t bad_packets;       /* connections closed for a bad header */
     uint64_t sound_packets;     /* sound packets read */
     uint64_t sound_dropped;     /* of those, not taken in time: the oldest go */
+    uint64_t sockets_reopened;  /* a listening socket died (the system took it) and was made again */
 } onlooker_phone_link_state;
 
 /* Listens on both ports (0: the protocol's). `now` is the phone's clock: the
@@ -530,6 +531,15 @@ void onlooker_phone_link_destroy(onlooker_phone_link* link);
 /* Copied. Hellos are answered only once these are set; set them again when
  * the lens is known. */
 onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const onlooker_phone_details* details);
+
+/* Makes the link's two listening sockets again on their ports, on its own
+ * thread, within a moment. For a system that takes an app's sockets while
+ * it is not in front, as iOS does: call it when the app is in front again.
+ * A socket that says it is dead is made again without being asked; a
+ * listener that was taken says nothing and only stops taking connections.
+ * A video connection that is open stays. Each socket made again counts in
+ * the state's sockets_reopened. */
+onlooker_status onlooker_phone_link_reopen(onlooker_phone_link* link);
 
 /* One camera frame's pose, sent at once to the headset that said hello last.
  * Phone space, as PROTOCOL.md `pose`. ONLOOKER_NO_RESULT if no headset has

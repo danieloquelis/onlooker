@@ -14,6 +14,8 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -395,6 +397,108 @@ TEST(link, sound_goes_between_the_pictures_with_its_time) {
 
     onlooker_headset_link_destroy(headset);
     onlooker_phone_link_destroy(phone);
+}
+
+// The processor time this process has used, in seconds.
+static double processor_seconds() {
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    auto seconds = [](const timeval& t) { return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_usec) / 1e6; };
+    return seconds(u.ru_utime) + seconds(u.ru_stime);
+}
+
+// Puts something that is always "ready" and never a socket under `fd`, as a
+// socket the system took away is: waiting on it returns at once and reading
+// it fails.
+static void kill_socket(int fd) {
+    int nothing = open("/dev/null", O_RDONLY);
+    CHECK(nothing >= 0 && dup2(nothing, fd) == fd);
+    close(nothing);
+}
+
+// iOS takes the sockets of an app that was in the background. The link
+// thread once waited on the dead ones without waiting, a whole processor
+// core of it (2026-12-14, the phone at "critical" heat). It must rest while
+// they cannot be had, and make them again when they can.
+TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
+    using onlooker::link::PhoneLink;
+    const int control_port = 48844, video_port = 48845;
+    std::string error;
+    std::unique_ptr<PhoneLink> phone = PhoneLink::open(control_port, video_port, phone_now(), error);
+    CHECK(phone != nullptr);
+    onlooker::link::PhoneDetails d;
+    d.model = "iPhone16,1";
+    d.qr_mm = 50;
+    phone->set_details(d);
+    onlooker_pair_info pair = pair_to(control_port);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, video_port, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    onlooker_headset_link_state hs{};
+    Inbox inbox;
+    auto headset_state = [&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+    };
+    CHECK(wait_for([&] {
+        headset_state();
+        return hs.video_open && hs.clock_known;
+    }, 3));
+
+    // Both die, and the ports cannot be had again: something else holds them.
+    kill_socket(phone->control_fd_for_tests());
+    kill_socket(phone->listener_fd_for_tests());
+    onlooker::link::Fd held_control = onlooker::link::udp_bound(control_port, error);
+    onlooker::link::Fd held_video = onlooker::link::tcp_listener(video_port, error);
+    CHECK(held_control && held_video);
+
+    // The mark: under a tenth of a core over a second, for the whole process
+    // (this thread asleep, the headset's link pinging). The loop took a
+    // whole one.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    double before = processor_seconds();
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    double used = processor_seconds() - before;
+    CHECK(used < 0.1);
+    CHECK(phone->state().sockets_reopened == 0);
+    uint64_t pings = phone->state().pings;
+
+    // The ports come free: the link takes them again by itself and answers.
+    held_control.reset();
+    held_video.reset();
+    CHECK(wait_for([&] {
+        phone->set_details(d);
+        return phone->state().sockets_reopened == 2 && phone->state().pings > pings + 2;
+    }, 3));
+    uint64_t pongs = (headset_state(), hs.pongs);
+    CHECK(wait_for([&] {
+        headset_state();
+        return hs.pongs > pongs + 2;
+    }, 3));
+
+    // A new connection is taken on the new listener.
+    auto connects = [&] {
+        uint64_t connections = phone->state().video_connections;
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        to.sin_port = htons(static_cast<uint16_t>(video_port));
+        bool taken = connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0 &&
+                     wait_for([&] { return phone->state().video_connections > connections; }, 3);
+        close(fd);
+        return taken;
+    };
+    CHECK(connects());
+
+    // Asked to, it makes both again though neither says it is dead (a
+    // listener iOS took says nothing), and the link goes on.
+    phone->reopen_sockets();
+    CHECK(wait_for([&] { return phone->state().sockets_reopened == 4; }, 3));
+    pings = phone->state().pings;
+    CHECK(wait_for([&] { return phone->state().pings > pings + 2; }, 3));
+    CHECK(connects());
+
+    onlooker_headset_link_destroy(headset);
 }
 
 TEST(link, a_phone_that_does_not_ask_gets_no_sound) {

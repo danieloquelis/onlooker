@@ -1257,14 +1257,50 @@ Each of these cost time in the spikes.
   30 camera frames a second where it gets 60 from a cool phone. The moment
   itself was not logged; both are in `counts` now. Key frames now go by time. Checked on the
   phone alone, still hot, its camera at 30: 30 key frames a second, 5
-  reports of 5. (The app was started with `-cameraFramesASecond 30`, but
-  the hot phone gave 30 without it too, so that option is not proven
-  yet.) And in a take the same hour, the phone still hot and its camera
+  reports of 5. (The option `-cameraFramesASecond 30` did not reach the
+  app in that run, DEVELOPING.md; the hot phone gave 30 by itself. The
+  option is not proven yet.) And in a take the same hour, the phone still hot and its camera
   at 30: 30.00 pictures a second over 51 s, none lost, 990 frames in the
   33 s recorded (the recording was cut short by an install, not by the
-  app). And not looked at:
-  what in the app heats the phone, and how long a session it can hold at
-  60 (this one was the fourth of the day, 14 minutes long).
+  app). What heats the phone is in the next trap, as far as it is
+  known.
+- iOS takes the sockets of an app that was in the background. The link's
+  thread then waited on its two dead listening sockets, which does not
+  wait: a dead socket is always "ready". It took a whole processor core
+  (2026-12-14; a 30 s profile from the Mac: 83% of the app's processor
+  time in that one thread, in `poll` and `recvfrom`; ARKit's threads about
+  14%). The phone, cooled to "nominal" after 26 minutes in the background,
+  said "fair" 2.5 minutes after the app came back, "serious" after 5 and
+  "critical" within 13, with no headset and no recording; and the link was
+  deaf, so pairing would have needed the app started again. The core now
+  leaves a dead socket out of the wait and makes it again on its port,
+  one try each 0.1 s (`PhoneLink::reopen`; the phone's `link` line counts
+  them in `reopened`). A core test kills both sockets: the old loop used a
+  core, the new one under a tenth, and the link answers again. On the
+  phone (2026-12-14, locked for 10 minutes, then 3.5 minutes in front):
+  one socket made again, the headset's pings answered, 0.55 of a core
+  where the loop had taken 1.15. The headset's link has the same kind of
+  wait; no dead socket was seen there and it is not changed.
+- Of the two sockets iOS takes, only the one for control says it is dead.
+  The listener for video says nothing and stops taking connections: in
+  that same run a connection from the Mac to the video port was not
+  taken, as to a port nobody listens on (2026-12-14). So the app tells
+  the link when it is in front again after the background
+  (`onlooker_phone_link_reopen`), and the link makes both again. Tested on
+  the Mac; not yet run on the phone.
+- Heat without that fault is left as it is, on the user's word
+  (2026-12-14: the iPhone's own Camera app heats the phone too). It is
+  not explained. With the fault mended, a
+  cool phone on the pairing screen, camera at 60, no headset, 0.55 of a
+  core, said "fair" after 3.3 minutes (2026-12-14; how it went on is not
+  known, the run ended at 3.6). Before it, the same day,
+  the app at 0.4 of a core (camera at 30, on the cable, pairing screen)
+  kept the phone at "serious" for 20 minutes, and the first slow-down of
+  the camera came 11.5 minutes into a session with takes in it, where the
+  fault is not shown (the processor was not logged then). Not separated:
+  the camera with ARKit at 60 a second, the screen, the graphics chip,
+  charging. The app logs its processor use in `counts`; the Mac's profiler
+  attaches to the running app (DEVELOPING.md).
 
 **Measuring**
 
@@ -1533,8 +1569,8 @@ In order. None of it is designed.
 2. **Sound.** The app's own sound, from the headset, in the phone's
    recording (the user, 2026-12-13). Built on 2026-12-14; one take
    has the sound in the file, unbroken ("Sound", above). The phone's
-   microphone and a setting for the source (the user, 2026-12-14) are
-   built and not yet run in a take. Still to come: the speakers' delay.
+   microphone, a setting for the source (the user, 2026-12-14) and the
+   speakers' delay are built and run in takes.
 3. **The moving mode.** Correcting the phone's pose while it is carried. The
    open test from spike 4 (one pairing, five minutes of walking, QR at the
    end) is the measurement that says how much it is needed.
