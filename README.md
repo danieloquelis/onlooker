@@ -29,7 +29,6 @@ First target: Meta Quest 3 with Unity, filmed by an iPhone.
 | `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Pairing, alignment and the video decoder built and tested on the Mac; the Android encoder passes its check on the Quest 3; the link and stand-ins built, tested on the Mac and against both devices |
 | `plugins/unity/` | Unity package | Starting |
 | `apps/ios/` | iPhone capture and compositing app | Starting |
-| `spikes/` | Throwaway experiments and their findings | Done for the first release |
 | `docs/` | Plan, design, protocol, developer guide | Active |
 
 Planned later, added when work on them begins: `plugins/unreal/`,

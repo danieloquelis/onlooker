@@ -88,8 +88,6 @@ number.
 Next, by the plan: step 8, what step 7's take did not try, and step 6's
 open points when the user comes back to them.
 
-Nothing in `spikes/` is product code.
-
 ## Read before working
 
 1. [docs/PLAN.md](docs/PLAN.md): the goal, what is decided, the steps of the
@@ -103,8 +101,10 @@ Nothing in `spikes/` is product code.
 5. `CLAUDE.local.md`, if it exists: this machine's device identifiers and
    addresses. Not committed.
 
-`spikes/FINDINGS.md` has every result. `spikes/05-hardware-encode/` is the
-working reference for both devices.
+`docs/FINDINGS.md` has every spike's result. The spikes' code was removed
+on 2026-12-15 and taken out of the history; three of their recordings stay
+in `core/tests/data/` for the tests. `tools/` (`take.py`, `sound_echo.py`,
+the take judges) went the same day: step 6 needs a judge again.
 
 ## Decided. Do not reopen or propose again
 

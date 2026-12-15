@@ -40,7 +40,7 @@ void floats(const Value& v, const char* key, float* out, size_t n) {
 // not in the core's convention. These are the conversions a Unity wrapper
 // makes at the C API (onlooker.h); the replay makes them on the way in, and
 // the other way round on what the aligner produces, so the numbers printed
-// are the ones the log and spikes/FINDINGS.md show.
+// are the ones the log and docs/FINDINGS.md show.
 
 // Unity is left-handed: z changes sign.
 void position_from_unity(float v[3]) { v[2] = -v[2]; }

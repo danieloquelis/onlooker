@@ -119,7 +119,7 @@ private let repository = URL(fileURLWithPath: #filePath)
     }
 
     @Test func videoDecodes() throws {
-        let file = repository.appendingPathComponent("spikes/05-hardware-encode/Captures/headset-stream.olv")
+        let file = repository.appendingPathComponent("core/tests/data/headset-stream.olv")
         let stream = try [UInt8](Data(contentsOf: file))
         let (phone, headset) = try pair()
         _ = try wait(phone, headset) { try headset.state().videoOpen }

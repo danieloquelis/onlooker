@@ -30,7 +30,10 @@ throwaway spikes.
 - Spikes are written in whatever is fastest (C# in Unity, Swift on the phone).
   No architecture, no reuse, no polish.
 - Spike code lives in `spikes/` and is never promoted into the product. What
-  carries forward is the answer, recorded in `spikes/FINDINGS.md` with numbers.
+  carries forward is the answer, recorded in [FINDINGS.md](FINDINGS.md) with
+  numbers. The first six spikes' code was removed on 2026-12-15, on the
+  user's word, and taken out of the history; the tests keep three of their
+  recordings in `core/tests/data/`.
 - Each spike builds only on answers already in hand, so a failure costs one
   small piece, not the design.
 - The C++ core starts only after the gate at the end of the spikes is passed.
@@ -48,7 +51,7 @@ each get a spike before they get a design.
 | [PROTOCOL.md](PROTOCOL.md) | What the two devices say to each other |
 | [DEVELOPING.md](DEVELOPING.md) | Building, running and testing, with and without the devices |
 | [ALIGNMENT.md](ALIGNMENT.md) | The options considered for alignment and why this one |
-| [`spikes/FINDINGS.md`](../spikes/FINDINGS.md) | Results of each spike |
+| [FINDINGS.md](FINDINGS.md) | Results of each spike |
 
 ## First target
 
@@ -226,12 +229,12 @@ when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
 
 | # | Step | Check | Needs |
 |---|---|---|---|
-| 1 | **Core, the portable part.** CMake project, C API, unit tests. Clock, pose history, alignment, control messages, video packets | Tests pass on the Mac. Replaying `spikes/05-hardware-encode/Captures/take1.jsonl` through the new solver gives the logged results: first heading -35.83 degrees, re-scan error 47.1 mm at 2.05 m, second heading -36.78 degrees. `replay.py` in that spike already does this in Python to 0.0002 degrees and 0.01 mm; the C++ must agree within 0.01 degrees and 0.1 mm | Nothing |
-| 2 | **Core, video.** The decoder for Apple, the encoder for Android, behind one interface each | On the Mac, all 90 frames of `spikes/05-hardware-encode/Captures/headset-stream.olv` decode. The Android library builds for arm64 | Nothing |
+| 1 | **Core, the portable part.** CMake project, C API, unit tests. Clock, pose history, alignment, control messages, video packets | Tests pass on the Mac. Replaying spike 5's `take1.jsonl` (now `core/tests/data/`) through the new solver gives the logged results: first heading -35.83 degrees, re-scan error 47.1 mm at 2.05 m, second heading -36.78 degrees. `replay.py` in that spike did this in Python to 0.0002 degrees and 0.01 mm; the C++ must agree within 0.01 degrees and 0.1 mm | Nothing |
+| 2 | **Core, video.** The decoder for Apple, the encoder for Android, behind one interface each | On the Mac, all 90 frames of spike 5's `headset-stream.olv` (now `core/tests/data/`) decode. The Android library builds for arm64 | Nothing |
 | 3 | **Core, the link, and stand-ins built on it.** A stand-in phone and a stand-in headset as command line tools, replacing the Python ones | The two talk to each other on the Mac. Each also talks to the spike 5 app on the real other device | Each device on the desk |
 | 4 | **Unity package.** First the unknowns listed in DESIGN.md, then the package | A new, empty project with the package added and no scene changes builds an app that pairs with the spike 5 phone app and sends the picture. The bench is no worse than spike 5's table | Headset; the user for one pairing |
 | 5 | **iPhone app.** Mockups of its screens first, then the app, with photos as well as video | It pairs with the Unity package's test app (the spike 5 headset app is off the headset since 2026-12-08), shows 30 pictures a second, its recording plays and a photo saves | Phone; the user for one pairing |
-| 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame (proposed 2026-12-13, to be confirmed: within 2 cm at 1 m/s or faster). Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm. Judged by `tools/take.py` from both devices' take logs | The user |
+| 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame (proposed 2026-12-13, to be confirmed: within 2 cm at 1 m/s or faster). Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm. Judged by `tools/take.py` from both devices' take logs (`tools/` removed on 2026-12-15, on the user's word; DEVELOPING.md, "The take logs and the four numbers") | The user |
 | 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A phone on the network without the key cannot join. One phone at a time: pairing another replaces it | Both devices |
 | 8 | **Installed, not coded.** | The package added by Git URL to a project that is not ours (one of Meta's samples) works with no edits. The README's three steps are true | The user |
 

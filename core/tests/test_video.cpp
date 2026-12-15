@@ -180,7 +180,7 @@ TEST(video, what_a_frames_distances_say) {
 TEST(video, the_real_headset_stream) {
     // Three seconds of the real headset's stream: 91 packets, 90 frames,
     // three key frames, HEVC, 1440 by 1080 (DESIGN.md, "Decoder, Apple").
-    std::ifstream f(ONLOOKER_SPIKES "/05-hardware-encode/Captures/headset-stream.olv", std::ios::binary);
+    std::ifstream f(ONLOOKER_TEST_DATA "/headset-stream.olv", std::ios::binary);
     CHECK(f.good());
     if (!f) return;
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

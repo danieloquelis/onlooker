@@ -4,8 +4,8 @@
 // headset's own log buffer is no record: other services fill it, and a
 // take's start had left it within minutes (2026-12-13).
 //
-// The lines the replay reads keep the spike's format (spikes/05-hardware-
-// encode/Captures/take1.jsonl): `pair`, `qr` (Unity's axes, relative to the
+// The lines the replay reads keep spike 5's format (core/tests/data/
+// take1.jsonl): `pair`, `qr` (Unity's axes, relative to the
 // room anchor), the phone's messages as they came (`info`, `pong`, `pose`)
 // with their arrival `hr`, and the aligner's `fit`, `lock`, `check` and
 // `repair`, also in Unity's axes: heading turned the other way, z flipped

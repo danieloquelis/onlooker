@@ -1,6 +1,6 @@
 // Every number the package uses, with where it came from. The settings page
 // (DESIGN.md, "Settings") will make the first four changeable; until then
-// these are the values spike 5 measured (spikes/FINDINGS.md, spike 5).
+// these are the values spike 5 measured (docs/FINDINGS.md, spike 5).
 
 namespace Onlooker
 {

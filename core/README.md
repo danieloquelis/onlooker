@@ -64,10 +64,10 @@ Android arm64 (Unity's NDK r27c) and iOS 17.
 cmake -S core -B core/build
 cmake --build core/build -j 8
 ctest --test-dir core/build
-core/build/onlooker_replay spikes/05-hardware-encode/Captures/take1.jsonl
-core/build/onlooker_video_check spikes/05-hardware-encode/Captures/headset-stream.olv
+core/build/onlooker_replay core/tests/data/take1.jsonl
+core/build/onlooker_video_check core/tests/data/headset-stream.olv
 core/build/onlooker_fake_phone --seconds 24 &
-core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv
+core/build/onlooker_fake_headset 127.0.0.1 core/tests/data/headset-stream.olv
 ```
 
 More, including the cross-builds, in
@@ -82,6 +82,7 @@ src/video/                    packed frame, stream units, the encoder and decode
 src/video/apple/, android/    one backend each, compiled only for its OS
 src/link/                     the link: sockets, the headset's side, the phone's side
 tests/                        unit tests, a small test runner, the log replay, a synthetic video pattern
+tests/data/                   two session logs and a headset stream the spikes recorded, for the tests
 tools/replay_main.cpp         onlooker_replay: a log through the aligner, compared with the live run
 tools/video_check.cpp         onlooker_video_check: a file of video packets through the decoder
 tools/encode_check.cpp        onlooker_encode_check: on an Android device, synthetic frames through the encoder

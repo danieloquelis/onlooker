@@ -11,26 +11,16 @@ Two kinds of statement appear here, and they are marked:
 - **Proposed**: a design choice nobody has built yet. It is the best current
   guess. If it turns out wrong, change it and say so here.
 
-## The spike code is the reference
+## The spikes
 
-The spikes are throwaway, and none of their code moves into the product. But
-they work, on the real devices, and every detail below was read off them. When
-this page is unclear, read the code.
-
-| What | Where |
-|---|---|
-| Headset: QR readings, clock, pairing, alignment | `spikes/05-hardware-encode/quest/Assets/Spike/PhonePoseSpike.cs` |
-| Headset: extra camera, packing, readback, encoder thread | `spikes/05-hardware-encode/quest/Assets/Spike/VideoPicture.cs` |
-| Headset: packing shader | `spikes/05-hardware-encode/quest/Assets/Spike/Pack.shader` |
-| Headset: MediaCodec | `spikes/05-hardware-encode/quest/Assets/Plugins/Android/OnlookerEncoder.java` |
-| Headset: project settings, scene, build | `spikes/05-hardware-encode/quest/Assets/Editor/SpikeSetup.cs` |
-| Phone: tracking, QR, link, picture, recording | `spikes/05-hardware-encode/ios/Sources/Model.swift` |
-| Phone: decoder and compositing | `spikes/05-hardware-encode/ios/Sources/Decoder.swift` |
-| Alignment solved offline from a log, with a self-test | `spikes/03-phone-pose/analyse.py` |
-| Results, with numbers | `spikes/FINDINGS.md` |
-
-Spike 5 contains everything from spikes 3 and 4 that still matters. Of spikes
-1 to 4 only the findings are worth reading, and `analyse.py` above.
+The spikes were throwaway, and none of their code moved into the product.
+Every detail below was first read off them, on the real devices. Their code
+and captures were removed on 2026-12-15, on the user's word, and taken out of
+the history too; what they found, with the numbers, is in
+[FINDINGS.md](FINDINGS.md). Three of their recordings stay, because the
+tests read them: `core/tests/data/take1.jsonl` and `headset-stream.olv`
+(spike 5) and `run3.jsonl` (spike 4). Where this page names a spike's file,
+it is that history; the product's code is now the reference.
 
 ## The parts
 
@@ -196,7 +186,7 @@ Conventions, so that every formula on this page has one meaning:
   anchor.
 - A positive heading turns anticlockwise seen from above. **The spikes worked
   in Unity's convention, where it is the other way round: a heading in their
-  logs and in `spikes/FINDINGS.md` has the opposite sign.** The -35.83
+  logs and in `FINDINGS.md` has the opposite sign.** The -35.83
   degrees of `take1.jsonl` is +35.83 in the core. The replay tool converts,
   and prints headings as the logs have them.
 - Rotations are normalised when they enter the core. The phone sends them
@@ -208,8 +198,7 @@ Conventions, so that every formula on this page has one meaning:
 - `turn(h)` takes `(x, y, z)` to `(x cos h + z sin h, y, -x sin h + z cos h)`.
   As a quaternion `(x, y, z, w)` it is `(0, sin(h/2), 0, cos(h/2))`.
 - Quaternions multiply the usual way: `a * b` applies `b` first.
-  `replay.py` has the few lines of quaternion code spelled out. It works in
-  the spikes' convention, as the logs do; the formulas are the same in both.
+  `core/src/maths.hpp` has the few lines of quaternion code spelled out.
 
 In the formula above, `scale` is 1 unless sightings
 more than 1 m apart say otherwise (the two devices measured distance 1.2%
@@ -385,21 +374,23 @@ log through the new solver must give the logged `lock` and `check` values.
 
 | Log | What it holds |
 |---|---|
-| `spikes/05-hardware-encode/Captures/take1.jsonl` | Pairing by orientation, a re-scan 2.05 m away (error 4.7 cm), a second pairing |
-| `spikes/04-first-picture/Captures/run3.jsonl` | Tripod: pairing, re-scan 0.8 m away (1.4 cm), second pairing 0.13 degrees from the first |
-| `spikes/04-first-picture/Captures/run1.jsonl`, `run2.jsonl` | Pairing by positions, the slow old way |
-| `spikes/03-phone-pose/Captures/run1.jsonl` to `run8.jsonl` | Longer walks, drift, a 12 cm map jump (run 7), scale (run 7) |
+| `core/tests/data/take1.jsonl` (spike 5) | Pairing by orientation, a re-scan 2.05 m away (error 4.7 cm), a second pairing |
+| `core/tests/data/run3.jsonl` (spike 4) | Tripod: pairing, re-scan 0.8 m away (1.4 cm), second pairing 0.13 degrees from the first |
+
+Spike 4's `run1` and `run2` (pairing by positions, the slow old way) and
+spike 3's eight runs (longer walks, drift, a 12 cm map jump and scale in
+run 7) went with the spikes on 2026-12-15.
 
 The exact match is to the live values in the same log. Older logs were made by
 older versions of the rules, so replaying them gives a comparison, not an
 equality.
 
-This is known to work. `spikes/05-hardware-encode/replay.py <log>` does it in
-Python for the path the last takes used (heading from the QR's orientation,
-phone held still). On `take1.jsonl` and on spike 4's `run3.jsonl` it matches
-the live values to 0.0002 degrees and 0.01 mm, and gives the same re-scan
-errors (47.1 mm and 14.1 mm). It is the oracle for the new solver: same
-inputs, same outputs.
+This is known to work. Spike 5's `replay.py` did it in Python for the path
+the last takes used (heading from the QR's orientation, phone held still).
+On `take1.jsonl` and on spike 4's `run3.jsonl` it matched the live values to
+0.0002 degrees and 0.01 mm, and gave the same re-scan errors (47.1 mm and
+14.1 mm). It was the oracle for the new solver: same inputs, same outputs.
+Step 1's C++ holds to it (`core/tests/test_replay.cpp`).
 
 What the replay does not cover:
 
@@ -409,10 +400,10 @@ What the replay does not cover:
   logged values. Second, driven by a once-a-second tick, it decides to lock
   on its own; the tick's phase can be read off the log's `fit` lines, which
   are written at each run that produced a fit.
-- **The fit from positions and the choice of delay.** The oracle for those is
-  `PhonePoseSpike.cs` itself. Test them on made-up points with a known
-  answer; `spikes/03-phone-pose/analyse.py --selftest` shows the pattern,
-  though its own fit is an older search, not the closed form.
+- **The fit from positions and the choice of delay.** The oracle for those
+  was spike 5's `PhonePoseSpike.cs`. Test them on made-up points with a
+  known answer, as spike 3's `analyse.py --selftest` did (its own fit was an
+  older search, not the closed form).
 
 Two details the replay had to get right, both about time: a reading counts
 for a fit only once it has waited its 0.15 s, and the clock offset used for a
@@ -642,10 +633,9 @@ with Unity's NDK.
 - Output `420YpCbCr8BiPlanarVideoRange`.
 
 Because VideoToolbox also runs on a Mac, the decoder is tested on the host:
-`spikes/05-hardware-encode/Captures/headset-stream.olv` is three seconds of
-the real headset's stream (91 packets, 90 frames, three key frames, HEVC,
-1440 by 2160). All 90 must decode. `spikes/05-hardware-encode/mac_check/`
-does this with the spike's decoder.
+`core/tests/data/headset-stream.olv` is three seconds of the real headset's
+stream (91 packets, 90 frames, three key frames, HEVC, 1440 by 2160), from
+spike 5. All 90 must decode.
 
 **Built** (step 2), `core/src/video/apple/videotoolbox_decoder.cpp`.
 **Measured** on the Mac against the stream:
@@ -1080,8 +1070,8 @@ All **proven** in spike 5 unless marked.
   headset that does not send its pairing. **Not yet checked on the
   devices.**
 - `lever`, from the lens to the QR's centre, per phone model. Only
-  `iPhone16,1` is measured: `[47, -21, 8]` mm. `spikes/03-phone-pose/analyse.py`
-  solves it from a log. **Proposed** for unknown models: work it out from the
+  `iPhone16,1` is measured: `[47, -21, 8]` mm, solved from a log by spike
+  3's `analyse.py`. **Proposed** for unknown models: work it out from the
   screen's size and the camera's position, and refine it from pairing data.
 - Local network and camera permission texts are in `apps/ios/project.yml`.
 

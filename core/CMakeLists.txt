@@ -100,7 +100,7 @@ if(ONLOOKER_TESTS)
     enable_testing()
 
     # The logs and the stream the spikes recorded on the real devices.
-    set(ONLOOKER_SPIKES "${CMAKE_CURRENT_SOURCE_DIR}/../spikes" CACHE PATH "The spikes folder, for its captures")
+    set(ONLOOKER_TEST_DATA "${CMAKE_CURRENT_SOURCE_DIR}/tests/data" CACHE PATH "The recordings the tests read")
 
     # The log replay, shared by the tool and the tests. It uses the internal
     # JSON reader and, for everything else, only the C API.
@@ -141,7 +141,7 @@ if(ONLOOKER_TESTS)
     )
     target_include_directories(onlooker_tests PRIVATE src tests)
     target_link_libraries(onlooker_tests PRIVATE onlooker_replay_lib)
-    target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_SPIKES="${ONLOOKER_SPIKES}")
+    target_compile_definitions(onlooker_tests PRIVATE ONLOOKER_TEST_DATA="${ONLOOKER_TEST_DATA}")
 
     # One CTest entry per group, so a failure names its part.
     foreach(group maths json clock pose_history alignment aligner protocol sound video decoder link c_api replay)

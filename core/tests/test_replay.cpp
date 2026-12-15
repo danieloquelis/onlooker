@@ -14,8 +14,8 @@
 
 namespace {
 
-const char* kTake1 = ONLOOKER_SPIKES "/05-hardware-encode/Captures/take1.jsonl";
-const char* kRun3 = ONLOOKER_SPIKES "/04-first-picture/Captures/run3.jsonl";
+const char* kTake1 = ONLOOKER_TEST_DATA "/take1.jsonl";
+const char* kRun3 = ONLOOKER_TEST_DATA "/run3.jsonl";
 
 void replay_matches(const char* path, onlooker::replay::Rhythm rhythm) {
     onlooker::replay::Options options;

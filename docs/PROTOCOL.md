@@ -3,7 +3,7 @@
 What the headset and the phone say to each other.
 
 **Version 0** is described here. It is what the spike 5 apps speak, with two
-changes, and it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1
+changes, and it is proven end to end (`FINDINGS.md`, spike 5). Version 1
 ("Version 1", below) is proposed for step 7. Nothing in it is built yet.
 
 The first change (2026-12-13) is what a video frame's timestamp means, and two
@@ -43,19 +43,19 @@ core, and on the headset's desk with stand-ins for hands (2026-12-15;
 DESIGN.md, "The headset's drawn hands, out of the picture"), and one
 take with Meta's hands the same day.
 
-The two spike apps are throwaway code, but they are the truth for any detail
-this page leaves out. The two stand-ins are test tools built on the core's
-link, so their messages and timers are the core's. They leave out what a
-test does not need: the stand-in phone sends 30 poses a second, every one a
+The core is the truth for any detail this page leaves out (the spike apps
+were, until they were removed on 2026-12-15). The two stand-ins are test
+tools built on the core's link, so their messages and timers are the
+core's. They leave out what a test does not need: the stand-in phone sends 30 poses a second, every one a
 key pose, with a fixed epoch, and never resets its tracking; the stand-in
 headset plays a recorded stream, one packet for each picture the core asks
 for from made-up frames at 72 a second, and never pairs again.
 
 | Side | File |
 |---|---|
-| Phone, control and video in | `spikes/05-hardware-encode/ios/Sources/Model.swift`, `Decoder.swift` |
-| Headset, control | `spikes/05-hardware-encode/quest/Assets/Spike/PhonePoseSpike.cs` |
-| Headset, video out | `spikes/05-hardware-encode/quest/Assets/Plugins/Android/OnlookerEncoder.java`, `Assets/Spike/Pack.shader` |
+| Both, the messages and the link | `core/src/protocol.cpp`, `core/src/link/` |
+| Phone, video in | `core/src/video/apple/videotoolbox_decoder.cpp` |
+| Headset, video out | `core/src/video/android/mediacodec_encoder.cpp`, `plugins/unity/Runtime/Resources/OnlookerPack.shader` |
 | Stand-in phone | `core/tools/fake_phone.cpp` (replaces spike 5's `fake_phone.py`) |
 | Stand-in headset | `core/tools/fake_headset.cpp` (replaces spike 5's `fake_headset.py`) |
 

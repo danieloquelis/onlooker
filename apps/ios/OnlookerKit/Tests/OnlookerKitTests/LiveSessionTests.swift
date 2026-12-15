@@ -140,7 +140,7 @@ private let repository = URL(fileURLWithPath: #filePath)
 /// Spike 5's recorded headset stream, as packets.
 private func recordedPackets() throws -> [[UInt8]] {
     let stream = try [UInt8](Data(contentsOf: repository.appendingPathComponent(
-        "spikes/05-hardware-encode/Captures/headset-stream.olv")))
+        "core/tests/data/headset-stream.olv")))
     var packets: [[UInt8]] = []
     var offset = 0
     while offset + 24 <= stream.count {

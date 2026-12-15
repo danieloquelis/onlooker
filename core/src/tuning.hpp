@@ -4,7 +4,7 @@
 // made.
 //
 // "Measured" values were found by a spike; do not change one without
-// measuring again. The findings are in spikes/FINDINGS.md, the rules in
+// measuring again. The findings are in docs/FINDINGS.md, the rules in
 // docs/DESIGN.md ("Alignment"). "Protocol" values are fixed by
 // docs/PROTOCOL.md, version 0.
 #pragma once

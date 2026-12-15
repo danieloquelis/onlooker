@@ -1,6 +1,6 @@
 // The decoder, on the real headset's stream: the check of step 2 of the first
 // release (docs/PLAN.md). On a Mac, all 90 frames of
-// spikes/05-hardware-encode/Captures/headset-stream.olv decode.
+// core/tests/data/headset-stream.olv (spike 5) decode.
 //
 // Pass marks, written before the first run:
 // - 90 frames decoded, none failed, one decoder session;
@@ -29,7 +29,7 @@ struct Packet {
 };
 
 std::vector<uint8_t> read_stream() {
-    std::ifstream f(ONLOOKER_SPIKES "/05-hardware-encode/Captures/headset-stream.olv", std::ios::binary);
+    std::ifstream f(ONLOOKER_TEST_DATA "/headset-stream.olv", std::ios::binary);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 

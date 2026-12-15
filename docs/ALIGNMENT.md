@@ -435,7 +435,7 @@ read off the error.
 - [Niantic Spatial SDK on Meta Quest 3](https://nianticspatial.com/blog/niantic-spatial-sdk-meta-quest-3-passthrough-camera-api)
 - [MultiSet developer page](https://multiset.ai/developers)
 - [Apple developer forum: world tracking drift on LiDAR devices](https://developer.apple.com/forums/thread/827240)
-- Spike 2 results: [FINDINGS.md](../spikes/FINDINGS.md)
+- Spike 2 results: [FINDINGS.md](FINDINGS.md)
 - [Meta: spatial anchors best practices](https://developers.meta.com/vr/documentation/unity/unity-spatial-anchors-best-practices)
 - [Apple: tracking state reason, relocalizing](https://developer.apple.com/documentation/arkit/arcamera/trackingstate-swift.enum/reason/relocalizing)
 - [Apple: Understanding ARKit Tracking and Detection (WWDC18)](https://developer.apple.com/videos/play/wwdc2018/610/)

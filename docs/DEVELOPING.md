@@ -22,7 +22,7 @@ commands below use placeholders such as `<headset serial>`.
 | iOS on the phone | 27.2.1 |
 | xcodegen | 2.45 |
 | CMake | 3.31 |
-| Python | 3.14, for the spikes' scripts and analysis |
+| Python | 3.14, for the bench's script |
 | ffmpeg | 9, for test videos and for looking at streams |
 
 Use the newest Unity, 6000.5. Meta's project setup tool paired it with package
@@ -42,14 +42,15 @@ core/build/onlooker_replay <session.jsonl> [--logged] [--period <seconds>]
 ```
 
 `onlooker_replay` replays a session log through the aligner and prints each
-fit, lock and check next to the live one. The tests find the spike captures
-through `ONLOOKER_SPIKES`, which defaults to `spikes/`.
+fit, lock and check next to the live one. The tests read three recordings
+the spikes made on the real devices, kept in `core/tests/data/`
+(`ONLOOKER_TEST_DATA`).
 
 `onlooker_video_check` decodes a file of video packets on the Mac and says
 how many frames decoded and how fast:
 
 ```sh
-core/build/onlooker_video_check spikes/05-hardware-encode/Captures/headset-stream.olv
+core/build/onlooker_video_check core/tests/data/headset-stream.olv
 ```
 
 The encoder runs only on Android. To check it on the headset (nobody needs
@@ -112,10 +113,10 @@ cd <unity project>
 grep -E "error CS|<your marker>" Logs/build.log
 ```
 
-The spike's build method prints `ONLOOKER_BUILD result=Succeeded` at the end;
-do the same, so success can be read from the log. A build takes several
-minutes. `spikes/05-hardware-encode/quest/Assets/Editor/SpikeSetup.cs` shows
-project settings, scene set-up and the build in one file.
+The test app's build method prints `TESTAPP_BUILD result=Succeeded` at the
+end; do the same, so success can be read from the log. A build takes several
+minutes. `plugins/unity/TestApp~/TestAppSetup.cs` shows project settings,
+scene set-up and the build in one file.
 
 Install, start, stop, read the log:
 
@@ -127,12 +128,12 @@ adb -s <headset serial> logcat -v time | grep <your tag>
 ```
 
 Start options go on the `am start` line as intent extras, for example
-`--es debug <address> --ez bench true --ei fps 24`. The spike reads `debug`
-in `PhonePoseSpike.cs` (`DebugHost`) and the rest in `VideoPicture.cs`
-(`Option`).
+`--es onlooker_debug <address> --es onlooker_bench on`. The package reads
+its own in `Runtime/Session.cs` (`StartOption`); the test app's start with
+`testapp_`.
 
 The system's own once-a-second line, tag `VrApi`, gives frames shown, late
-frames (`Stale`), GPU and CPU use. `spikes/05-hardware-encode/bench.py` reads
+frames (`Stale`), GPU and CPU use. `plugins/unity/TestApp~/bench.py` reads
 it.
 
 Files the app writes are under
@@ -505,7 +506,7 @@ Most work can be checked with one device, or none.
 | To test | Use | Needs |
 |---|---|---|
 | Clock, pose history, alignment, protocol | `ctest` and `onlooker_replay` on the Mac ("Core" above) | Nothing |
-| The decoder | `spikes/05-hardware-encode/Captures/headset-stream.olv` on the Mac | Nothing |
+| The decoder | `core/tests/data/headset-stream.olv` on the Mac | Nothing |
 | The headset side | A stand-in phone on the Mac | Headset on the desk |
 | The phone side | A stand-in headset on the Mac | Phone |
 | Cost on the headset | The bench | Headset on the desk |
@@ -532,11 +533,11 @@ core/build/onlooker_fake_phone [--seconds n] [--camera-delay ms] [--save stream.
 # sends the next packet of a recorded stream as that picture.
 # --sound: it also makes sound in blocks as the Quest 3 does, a beep at each
 # whole second of the phone's clock.
-core/build/onlooker_fake_headset <phone address> spikes/05-hardware-encode/Captures/headset-stream.olv [--seconds n] [--hz n] [--lead ms] [--sound]
+core/build/onlooker_fake_headset <phone address> core/tests/data/headset-stream.olv [--seconds n] [--hz n] [--lead ms] [--sound]
 
 # The two against each other on this Mac:
 core/build/onlooker_fake_phone --seconds 24 --camera-delay 41 --beeps &
-core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/headset-stream.olv --seconds 20 --sound
+core/build/onlooker_fake_headset 127.0.0.1 core/tests/data/headset-stream.olv --seconds 20 --sound
 ```
 
 Both print a summary at the end. `--control` and `--video` change the ports.
@@ -565,20 +566,10 @@ second.
 The headset stand-in also runs against the app on the phone: start the app,
 leave it in front and unlocked, and give the phone's address. The phone's
 take log then says what the app did with each picture (below).
-The spike's Python stand-ins in `spikes/05-hardware-encode/` are what these
-replace.
 
-The bench, from that spike (about 3.5 minutes):
-
-```sh
-cd spikes/05-hardware-encode
-./run_bench.sh <headset serial> <this computer's address> <out folder> 200
-python3 bench.py <out folder>/logcat.txt
-```
-
-Started with `--es debug`, the spike headset app connects straight to the
-stand-in with a made-up alignment, so no QR and no wearer are needed. Build
-the same door into the package, for development builds only.
+Started with `--es onlooker_debug <address>`, the package connects straight
+to the stand-in phone with the stand-ins' key and a made-up alignment, so no
+QR and no wearer are needed. The bench (above) runs that way.
 
 Keep the phone unlocked with the app in front. Seen once (2026-12-07): the
 video connection to the phone app opened, but no control datagram got an
@@ -618,10 +609,10 @@ The second take adds one thing, before the phone goes on the tripod: with
 the code closed, hold the phone in one hand, in view of the headset, the
 fingers visible to it, and wave it side to side for about 10 s, as fast as
 is comfortable. The phone knows where it was at every moment, so the hand
-carrying it is a hand whose true path is known: `take.py` sets the drawn
-hand against it and says how many milliseconds the headset's hands run
-ahead of or behind the moment each picture carries. Nothing else measures
-that.
+carrying it is a hand whose true path is known: `take.py` (below) set the
+drawn hand against it and said how many milliseconds the headset's hands
+run ahead of or behind the moment each picture carries. Nothing else
+measures that.
 
 Before the take: clear the headset's old take logs (`a shell rm -rf
 /sdcard/Android/data/dev.onlooker.testapp/files/onlooker`), so the take's
@@ -629,7 +620,7 @@ is the only one. The wearer unplugs the headset to wear it; it must be
 plugged in again before its log can be fetched.
 
 Then fetch both take logs and the recording, as below, and look at the
-stills `take.py` writes: fast movement (does content lag the camera image?),
+stills `take.py` wrote: fast movement (does content lag the camera image?),
 the last position (is content still on its spots?).
 
 ### The take logs and the four numbers
@@ -645,14 +636,19 @@ adb -s <headset serial> pull /sdcard/Android/data/dev.onlooker.testapp/files/onl
 xcrun devicectl device copy from --device <phone identifier> \
     --domain-type appDataContainer --domain-identifier dev.onlooker.app \
     --source Documents --destination <out>/phone
-tools/take.py --headset <out>/onlooker/take-<...>.jsonl --phone <out>/phone/Logs/take-<...>.jsonl \
-    --video <out>/phone/Media/Onlooker-<...>.mov --stills <out>/stills
 core/build/onlooker_replay <out>/onlooker/take-<...>.jsonl
 ```
 
-`take.py` gives step 6's four numbers against their marks (PLAN.md), for
-the one recording named by `--video` (each recording is judged on its own),
-and writes out the video frames where a hand missed most, to be looked at.
+**Removed, 2026-12-15, on the user's word:** `tools/take.py` and
+`tools/sound_echo.py`, the two scripts that judged a take. They are in the
+history at commit `5d004c4` (`git show 5d004c4:tools/take.py`). Step 6
+is judged by them; it needs them back, or another judge, before its next
+take. What they did:
+
+`take.py --headset <log> --phone <log> --video <mov> --stills <folder>`
+gave step 6's four numbers against their marks (PLAN.md), for the one
+recording named by `--video` (each recording is judged on its own), and
+wrote out the video frames where a hand missed most, to be looked at.
 The hand figure is the hand's speed times the gap between the moment the
 picture carries and the camera image under it, plus the hands' own timing
 when the take has the phone waved in a hand (above). Without that stretch
@@ -660,7 +656,7 @@ the figure is from the times alone. For the first take's logs (2026-12-13,
 no `key` in a frame's line) it is the old one: how much later the picture
 was drawn than its camera image.
 
-`tools/sound_echo.py <video>` looks for the headset app's sound twice in a
+`sound_echo.py <video>` looked for the headset app's sound twice in a
 recording made with both sound sources: as the headset sent it, and as the
 phone's microphone heard it from the headset's speakers (DESIGN.md, "The
 speakers' delay"). It needs app sounds off to one side of the wearer, which

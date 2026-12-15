@@ -3,7 +3,7 @@
 // core's pairing record, as text, and the id of the saved room anchor the
 // record's alignment is relative to. One file in the app's own storage.
 //
-// Spike 6 (spikes/FINDINGS.md): the saved anchor came back within 0.55 cm
+// Spike 6 (docs/FINDINGS.md): the saved anchor came back within 0.55 cm
 // and 0.43 degrees in 5 of 5 restarts, while the app's own tracking space
 // moved 83 cm. Without the anchor the record means nothing.
 
