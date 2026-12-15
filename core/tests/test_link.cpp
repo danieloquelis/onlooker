@@ -21,11 +21,13 @@
 
 #include <chrono>
 #include <cstring>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "link/link.hpp"
 #include "link/net.hpp"
+#include "link/secure.hpp"
 #include "onlooker/onlooker.h"
 #include "test.hpp"
 #include "tuning.hpp"
@@ -51,10 +53,14 @@ bool wait_for(F&& done, double seconds) {
     return done();
 }
 
+// The QR's `k` in every test (PROTOCOL.md, "Version 1").
+const char* const kTestKey = "abc123def456ghi7";
+
 onlooker_pair_info pair_to(int port) {
     onlooker_pair_info p{};
     std::strcpy(p.host, "127.0.0.1");
     p.port = port;
+    std::strcpy(p.key, kTestKey);
     p.size_mm = 50;
     return p;
 }
@@ -104,11 +110,38 @@ struct Inbox {
     }
 };
 
+const onlooker_phone_details* ptr(const onlooker_phone_details& d) {
+    static onlooker_phone_details kept;
+    kept = d;
+    return &kept;
+}
+
+// A hello, sealed with the test key, from a socket of its own on 127.0.0.1:
+// what a headset sends first. `sid`: which run of the headset it stands for.
+void send_sealed(int control_port, const std::string& message, uint64_t sid = 77, uint64_t count = 0,
+                 const char* key = kTestKey) {
+    onlooker::link::Keys keys = onlooker::link::derive_keys(key);
+    uint8_t sealed[512];
+    size_t n = onlooker::link::seal_datagram(keys.headset_control, sid, count, message.data(), message.size(), sealed,
+                                             sizeof sealed);
+    sockaddr_in to;
+    onlooker::link::ipv4_address("127.0.0.1", control_port, to);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    sendto(fd, sealed, n, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
+    close(fd);
+}
+
+void say_hello(int control_port) {
+    send_sealed(control_port, R"({"t":"hello","v":1})");
+    sleep_ms(50);
+}
+
 }  // namespace
 
 TEST(link, hello_info_ping_pong_and_poses) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48800, 48801, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK && phone);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_details d = details();
     d.has_intr = 0;   // as before the first camera frame
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
@@ -194,6 +227,7 @@ TEST(link, hello_info_ping_pong_and_poses) {
 TEST(link, the_pairing_rides_on_the_pings) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48810, 48811, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK && phone);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_details d = details();
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
     onlooker_pair_info pair = pair_to(48810);
@@ -206,24 +240,63 @@ TEST(link, the_pairing_rides_on_the_pings) {
         return ps.pings >= 2;
     }, 2));
     CHECK(!ps.pairing_known);   // not said yet: pings leave it out
+    CHECK(ps.drawing == -1 && !ps.pairing_world[0]);
 
-    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LINING_UP, 0) == ONLOOKER_OK);
+    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LINING_UP, 0, nullptr) == ONLOOKER_OK);
     CHECK(wait_for([&] {
         onlooker_phone_link_get_state(phone, &ps);
         return ps.pairing_known != 0;
     }, 0.1));   // pings are 0.2 s apart: only one sent at once arrives this soon
     CHECK(ps.pairing == ONLOOKER_PAIRING_LINING_UP && ps.pairings == 0);
+    // Said, and no world: it has no alignment. Not lined up with any.
+    CHECK(!ps.pairing_world[0] && !onlooker_phone_lined_up(&ps, "00000000000000aa"));
 
-    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LOCKED, 1) == ONLOOKER_OK);
+    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LOCKED, 1, "00000000000000aa") == ONLOOKER_OK);
     CHECK(wait_for([&] {
         onlooker_phone_link_get_state(phone, &ps);
         return ps.pairing == ONLOOKER_PAIRING_LOCKED;
     }, 0.1));
     CHECK(ps.pairings == 1);
+    // The world the lock is for comes with it, in the same ping.
+    CHECK(std::string(ps.pairing_world) == "00000000000000aa");
+    CHECK(onlooker_phone_lined_up(&ps, "00000000000000aa") && !onlooker_phone_lined_up(&ps, "00000000000000bb"));
 
-    CHECK(onlooker_headset_link_set_pairing(headset, 3, 1) == ONLOOKER_ERROR_ARGUMENT);
-    CHECK(onlooker_headset_link_set_pairing(headset, 0, -1) == ONLOOKER_ERROR_ARGUMENT);
-    CHECK(onlooker_headset_link_set_pairing(nullptr, 0, 0) == ONLOOKER_ERROR_ARGUMENT);
+    // The world alone changing sends a ping at once too.
+    CHECK(onlooker_headset_link_set_pairing(headset, ONLOOKER_PAIRING_LOCKED, 1, "00000000000000bb") == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return std::string(ps.pairing_world) == "00000000000000bb";
+    }, 0.1));
+
+    // Whether the app draws: said at once when it changes.
+    CHECK(onlooker_headset_link_set_drawing(headset, 0) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.drawing == 0;
+    }, 0.1));
+    CHECK(onlooker_headset_link_set_drawing(headset, 1) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.drawing == 1;
+    }, 0.1));
+
+    CHECK(onlooker_headset_link_set_pairing(headset, 3, 1, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_pairing(headset, 0, -1, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_pairing(nullptr, 0, 0, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_pairing(headset, 2, 1, "00000000000000aa0") == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_set_drawing(nullptr, 1) == ONLOOKER_ERROR_ARGUMENT);
+
+    // Another run of the headset's app has said nothing yet: the phone
+    // does not go by what the last run said.
+    onlooker_headset_link_destroy(headset);
+    headset = nullptr;
+    CHECK(onlooker_headset_link_create_resumed(&pair, 48811, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    CHECK(wait_for([&] {
+        onlooker_phone_link_get_state(phone, &ps);
+        return ps.headset_sessions == 2;
+    }, 2));
+    CHECK(!ps.pairing_known && ps.drawing == -1 && !ps.pairing_world[0]);
+    CHECK(!onlooker_phone_lined_up(&ps, "00000000000000bb"));
 
     onlooker_headset_link_destroy(headset);
     onlooker_phone_link_destroy(phone);
@@ -232,6 +305,9 @@ TEST(link, the_pairing_rides_on_the_pings) {
 TEST(link, video_arrives_byte_for_byte) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48802, 48803, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    // Version 1: the headset opens the video once the phone has answered a hello.
+    onlooker_phone_link_set_details(phone, ptr(details()));
     onlooker_pair_info pair = pair_to(48802);
     onlooker_headset_link* headset = nullptr;
     CHECK(onlooker_headset_link_create(&pair, 48803, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
@@ -282,6 +358,7 @@ TEST(link, video_arrives_byte_for_byte) {
 TEST(link, sound_goes_between_the_pictures_with_its_time) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48814, 48815, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_details d = details();
     d.takes_sound = 1;
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
@@ -425,10 +502,12 @@ TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
     const int control_port = 48844, video_port = 48845;
     std::string error;
     std::unique_ptr<PhoneLink> phone = PhoneLink::open(control_port, video_port, phone_now(), error);
+    if (phone) phone->set_key(kTestKey);
     CHECK(phone != nullptr);
     onlooker::link::PhoneDetails d;
     d.model = "iPhone16,1";
     d.qr_mm = 50;
+    d.has_intr = true;   // version 1: the video waits for the details
     phone->set_details(d);
     onlooker_pair_info pair = pair_to(control_port);
     onlooker_headset_link* headset = nullptr;
@@ -504,6 +583,7 @@ TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
 TEST(link, a_phone_that_does_not_ask_gets_no_sound) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48816, 48817, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_details d = details();
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
     onlooker_pair_info pair = pair_to(48816);
@@ -550,6 +630,7 @@ TEST(link, a_phone_that_does_not_ask_gets_no_sound) {
 TEST(link, a_phone_that_changes_its_mind_says_so) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48818, 48819, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_details d = details();
     d.takes_sound = 1;
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
@@ -608,21 +689,34 @@ TEST(link, a_phone_that_changes_its_mind_says_so) {
 TEST(link, a_bad_header_closes_the_connection) {
     onlooker_phone_link* phone = nullptr;
     CHECK(onlooker_phone_link_create(48804, 48805, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+
+    onlooker_phone_link_set_details(phone, ptr(details()));
+    // The phone takes video only from an address that said hello.
+    say_hello(48804);
 
     sockaddr_in to;
     CHECK(onlooker::link::ipv4_address("127.0.0.1", 48805, to));
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0);
-    std::vector<uint8_t> good = packet(ONLOOKER_VIDEO_KEY_FRAME, 50, 1.0, 9);
-    std::vector<uint8_t> wrong = good;
-    wrong[0] = 'X';
+    // A good record, then one whose sealed header says something else.
+    onlooker::link::Keys keys = onlooker::link::derive_keys(kTestKey);
+    onlooker::link::StreamSealer sealer;
+    std::vector<uint8_t> start, good, wrong;
+    sealer.start(keys.video, start);
+    std::vector<uint8_t> plain = packet(ONLOOKER_VIDEO_KEY_FRAME, 50, 1.0, 9);
+    sealer.seal(plain.data(), plain.size(), good);
+    plain[0] = 'X';
+    sealer.seal(plain.data(), plain.size(), wrong);
+    CHECK(write(fd, start.data(), start.size()) == static_cast<ssize_t>(start.size()));
     CHECK(write(fd, good.data(), good.size()) == static_cast<ssize_t>(good.size()));
     CHECK(write(fd, wrong.data(), wrong.size()) == static_cast<ssize_t>(wrong.size()));
 
     std::vector<int> kinds;
     CHECK(wait_for([&] {
         onlooker_link_event e;
-        while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK) kinds.push_back(e.kind);
+        while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK)
+            if (e.kind != ONLOOKER_LINK_HELLO) kinds.push_back(e.kind);
         return kinds.size() >= 2;
     }, 2));
     CHECK(kinds.size() == 2 && kinds[0] == ONLOOKER_LINK_VIDEO_OPENED && kinds[1] == ONLOOKER_LINK_VIDEO_CLOSED);
@@ -650,6 +744,7 @@ TEST(link, the_headset_finds_a_phone_that_starts_later_and_restarts) {
     for (int round = 1; round <= 2; round++) {
         onlooker_phone_link* phone = nullptr;
         CHECK(onlooker_phone_link_create(48806, 48807, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+        onlooker_phone_link_set_key(phone, kTestKey);
         CHECK(onlooker_phone_link_send_pose(phone, 1.0, p, q, 2, 1, 1) == ONLOOKER_NO_RESULT);   // nobody said hello
         onlooker_phone_link_set_details(phone, &d);
         Inbox inbox;
@@ -705,12 +800,17 @@ TEST(link, arguments) {
     CHECK(onlooker_phone_link_create(70000, 0, 0, &phone, nullptr, 0) == ONLOOKER_ERROR_ARGUMENT && !phone);
     CHECK(onlooker_headset_link_create(nullptr, 0, 0, &headset, nullptr, 0) == ONLOOKER_ERROR_ARGUMENT);
     onlooker_pair_info pair = pair_to(48808);
+    pair.key[0] = 0;   // version 1 needs a key
+    CHECK(onlooker_headset_link_create(&pair, 0, 0, &headset, message, sizeof message) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(!headset && std::strstr(message, "key"));
+    pair = pair_to(48808);
     std::strcpy(pair.host, "phone.local");   // IPv4 only
     CHECK(onlooker_headset_link_create(&pair, 0, 0, &headset, message, sizeof message) == ONLOOKER_ERROR_NETWORK);
     CHECK(!headset && std::strstr(message, "phone.local"));
 
     // A port already taken.
     CHECK(onlooker_phone_link_create(48808, 48809, 0, &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
     onlooker_phone_link* second = nullptr;
     CHECK(onlooker_phone_link_create(48808, 48810, 0, &second, message, sizeof message) == ONLOOKER_ERROR_NETWORK);
     CHECK(!second && std::strstr(message, "48808"));
@@ -720,7 +820,347 @@ TEST(link, arguments) {
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_ERROR_ARGUMENT);
     float p[3] = {NAN, 0, 0}, q[4] = {0, 0, 0, 1};
     CHECK(onlooker_phone_link_send_pose(phone, 1, p, q, 2, 1, 1) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_phone_link_set_key(phone, "") == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_phone_link_set_key(phone, nullptr) == ONLOOKER_ERROR_ARGUMENT);
     onlooker_phone_link_destroy(phone);
     onlooker_phone_link_destroy(nullptr);     // allowed
     onlooker_headset_link_destroy(nullptr);   // allowed
+}
+
+// ---- version 1 (PROTOCOL.md, "Version 1")
+
+TEST(link, sealed_datagrams_open_only_with_their_key) {
+    using namespace onlooker::link;
+    Keys a = derive_keys("abc123def456ghi7"), b = derive_keys("zzz123def456ghi7");
+    CHECK(a.valid && b.valid && !derive_keys("").valid);
+    // Each direction and the video have keys of their own.
+    CHECK(a.headset_control != a.phone_control && a.phone_control != a.video);
+    const char text[] = R"({"t":"hello","v":1})";
+    uint8_t sealed[256];
+    size_t n = seal_datagram(a.headset_control, 5, 9, text, sizeof text - 1, sealed, sizeof sealed);
+    CHECK(n == kDatagramOverhead + sizeof text - 1 && std::memcmp(sealed, "OLC1", 4) == 0);
+    uint64_t sid = 0, count = 0;
+    std::string out;
+    CHECK(open_datagram(a.headset_control, sealed, n, sid, count, out) && sid == 5 && count == 9 && out == text);
+    CHECK(!open_datagram(b.headset_control, sealed, n, sid, count, out));   // another key
+    CHECK(!open_datagram(a.phone_control, sealed, n, sid, count, out));     // the other direction
+    sealed[40] ^= 1;
+    CHECK(!open_datagram(a.headset_control, sealed, n, sid, count, out));   // changed on the way
+    CHECK(seal_datagram(a.headset_control, 5, 9, text, sizeof text - 1, sealed, 20) == 0);   // no room
+    // The same message twice is two different datagrams: the nonce is new each time.
+    uint8_t again[256];
+    seal_datagram(a.headset_control, 5, 9, text, sizeof text - 1, sealed, sizeof sealed);
+    seal_datagram(a.headset_control, 5, 9, text, sizeof text - 1, again, sizeof again);
+    CHECK(std::memcmp(sealed, again, n) != 0);
+    CHECK(sid_text(0x00ab) == "00000000000000ab");
+}
+
+TEST(link, a_datagram_seen_before_is_dropped) {
+    using onlooker::link::Replay;
+    Replay r;
+    CHECK(r.check(1, 0) == Replay::Verdict::NewSid);
+    CHECK(r.check(1, 1) == Replay::Verdict::Same);
+    CHECK(r.check(1, 1) == Replay::Verdict::Drop);    // again
+    CHECK(r.check(1, 5) == Replay::Verdict::Same);    // a gap: lost on the way
+    CHECK(r.check(1, 3) == Replay::Verdict::Same);    // late, not seen
+    CHECK(r.check(1, 3) == Replay::Verdict::Drop);
+    CHECK(r.check(1, 100) == Replay::Verdict::Same);
+    CHECK(r.check(1, 30) == Replay::Verdict::Drop);   // more than 64 behind
+    CHECK(r.check(2, 0) == Replay::Verdict::NewSid);  // the sender's app started again
+    CHECK(r.check(1, 101) == Replay::Verdict::Drop);  // its old run does not come back
+    CHECK(r.check(2, 1) == Replay::Verdict::Same);
+}
+
+TEST(link, a_sealed_stream_opens_in_order_only) {
+    using namespace onlooker::link;
+    Keys keys = derive_keys(kTestKey);
+    StreamSealer sealer;
+    StreamOpener opener;
+    std::vector<uint8_t> start, first, second, out;
+    sealer.start(keys.video, start);
+    CHECK(start.size() == kStreamStartSize && std::memcmp(start.data(), "OLS1", 4) == 0);
+    std::vector<uint8_t> a = packet(ONLOOKER_VIDEO_KEY_FRAME, 100, 1.0, 1), b = packet(ONLOOKER_VIDEO_FRAME, 50, 1.1, 2);
+    sealer.seal(a.data(), a.size(), first);
+    sealer.seal(b.data(), b.size(), second);
+    CHECK(first.size() == kRecordLengthSize + a.size() + kTagSize);
+    CHECK(opener.start(keys.video, start.data()));
+    // Out of order does not open: the record's number is part of its nonce.
+    CHECK(!opener.open(second.data() + kRecordLengthSize, second.size() - kRecordLengthSize, out));
+    StreamOpener fresh;
+    CHECK(fresh.start(keys.video, start.data()));
+    CHECK(fresh.open(first.data() + kRecordLengthSize, first.size() - kRecordLengthSize, out) && out == a);
+    CHECK(fresh.open(second.data() + kRecordLengthSize, second.size() - kRecordLengthSize, out) && out == b);
+    StreamOpener wrong;
+    CHECK(wrong.start(derive_keys("zzz").video, start.data()));
+    CHECK(!wrong.open(first.data() + kRecordLengthSize, first.size() - kRecordLengthSize, out));
+}
+
+TEST(link, a_phone_with_another_key_cannot_join) {
+    onlooker_phone_link* stranger = nullptr;
+    CHECK(onlooker_phone_link_create(48820, 48821, phone_now(), &stranger, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(stranger, "zzz123def456ghi7");
+    onlooker_phone_link_set_details(stranger, ptr(details()));
+    onlooker_pair_info pair = pair_to(48820);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48821, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_state ps{};
+    CHECK(wait_for([&] { onlooker_phone_link_get_state(stranger, &ps); return ps.unopened >= 3; }, 3));
+    CHECK(!ps.headset_known && ps.hellos == 0 && ps.pings == 0);
+    // A pose sent anyway, as a stranger would, to where the headset is.
+    float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
+    CHECK(onlooker_phone_link_send_pose(stranger, 1.0, p, q, 2, 1, 1) == ONLOOKER_NO_RESULT);
+    sleep_ms(300);
+    onlooker_headset_link_state hs{};
+    onlooker_headset_link_get_state(headset, &hs);
+    CHECK(!hs.has_details && hs.infos == 0 && hs.pongs == 0 && hs.poses == 0 && !hs.video_open);
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(stranger);
+}
+
+TEST(link, the_phone_takes_video_only_from_who_said_hello) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48822, 48823, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    sockaddr_in to;
+    CHECK(onlooker::link::ipv4_address("127.0.0.1", 48823, to));
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0);
+    char c;
+    CHECK(wait_for([&] { return read(fd, &c, 1) == 0; }, 1));   // closed at once
+    close(fd);
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.video_refused == 1 && ps.video_connections == 0);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, version0_is_told_apart) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48824, 48825, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    sockaddr_in to;
+    onlooker::link::ipv4_address("127.0.0.1", 48824, to);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    const char hello[] = R"({"t":"hello","reset":true})";
+    sendto(fd, hello, sizeof hello - 1, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
+    close(fd);
+    onlooker_phone_link_state ps{};
+    CHECK(wait_for([&] { onlooker_phone_link_get_state(phone, &ps); return ps.version0 == 1; }, 1));
+    CHECK(!ps.headset_known && ps.unopened == 0);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, a_lost_phone_comes_back_without_a_scan) {
+    onlooker_phone_details d = details();
+    std::strcpy(d.world, "00000000000000aa");
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48826, 48827, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_link_set_details(phone, &d);
+    onlooker_pair_info pair = pair_to(48826);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48827, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    Inbox inbox;
+    onlooker_headset_link_state hs{};
+    auto state = [&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+    };
+    CHECK(wait_for([&] { state(); return hs.video_open && hs.has_details; }, 4));
+    CHECK(hs.phone_sessions == 1 && !hs.lost && std::string(hs.world) == "00000000000000aa");
+
+    // The phone's app is killed. Nothing for kHeadsetLostAfter: lost, and the video closes.
+    onlooker_phone_link_destroy(phone);
+    double gone = steady_seconds();
+    CHECK(wait_for([&] { state(); return hs.lost; }, onlooker::tuning::kHeadsetLostAfter + 1));
+    double took = steady_seconds() - gone;
+    CHECK(took > onlooker::tuning::kHeadsetLostAfter - 0.5);
+    CHECK(wait_for([&] { state(); return !hs.video_open && !hs.has_details; }, 1));
+    uint64_t hellos = hs.hellos;
+    CHECK(wait_for([&] { state(); return hs.hellos >= hellos + 2; }, 2));   // it keeps calling
+
+    // It starts again with the same key: the headset hears a new run, and
+    // the video comes back, with no new scan and no reset.
+    CHECK(onlooker_phone_link_create(48826, 48827, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_link_set_details(phone, &d);
+    CHECK(wait_for([&] { state(); return hs.video_open && hs.has_details && !hs.lost; }, 4));
+    CHECK(hs.phone_sessions == 2);
+    onlooker_link_event e;
+    bool hello = false, reset = false;
+    while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK)
+        if (e.kind == ONLOOKER_LINK_HELLO) {
+            hello = true;
+            reset = reset || e.reset;
+        }
+    CHECK(hello && !reset);
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, a_restarted_headset_resumes_without_reset) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48828, 48829, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_link_set_details(phone, ptr(details()));
+    onlooker_pair_info pair = pair_to(48828);
+    auto first_hello = [&](bool resumed) {
+        onlooker_headset_link* headset = nullptr;
+        CHECK((resumed ? onlooker_headset_link_create_resumed : onlooker_headset_link_create)(
+                  &pair, 48829, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+        onlooker_link_event e{};
+        bool got = wait_for([&] {
+            return onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK && e.kind == ONLOOKER_LINK_HELLO;
+        }, 2);
+        CHECK(got);
+        onlooker_headset_link_destroy(headset);
+        sleep_ms(100);
+        onlooker_link_event drop;
+        while (onlooker_phone_link_next_event(phone, phone_now(), &drop) == ONLOOKER_OK) {}
+        return e.reset;
+    };
+    CHECK(first_hello(false) == 1);
+    CHECK(first_hello(true) == 0);
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.headset_sessions == 2);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, bye_says_lost_at_once_and_may_forget) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48830, 48831, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_link_set_details(phone, ptr(details()));
+    CHECK(onlooker_phone_link_send_bye(phone, 0) == ONLOOKER_NO_RESULT);   // nobody to say it to
+    onlooker_pair_info pair = pair_to(48830);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48831, headset_now(), &headset, nullptr, 0) == ONLOOKER_OK);
+    onlooker_headset_link_state hs{};
+    onlooker_message m;
+    double arrival;
+    bool bye_seen = false;
+    auto state = [&] {
+        while (onlooker_headset_link_next_message(headset, headset_now(), &m, &arrival) == ONLOOKER_OK)
+            if (m.type == ONLOOKER_MESSAGE_BYE) bye_seen = m.forget == 1;
+        onlooker_headset_link_get_state(headset, &hs);
+    };
+    CHECK(wait_for([&] { state(); return hs.video_open; }, 4));
+
+    // The phone's person starts over.
+    CHECK(onlooker_phone_link_send_bye(phone, 1) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.bye && hs.bye_forget && hs.lost; }, 1));
+    CHECK(bye_seen);
+    CHECK(wait_for([&] { state(); return !hs.video_open; }, 1));
+
+    // The headset's app closes on purpose.
+    CHECK(onlooker_headset_link_send_bye(headset, 0) == ONLOOKER_OK);
+    onlooker_link_event e;
+    bool bye = false;
+    CHECK(wait_for([&] {
+        while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK)
+            if (e.kind == ONLOOKER_LINK_BYE) bye = e.forget == 0;
+        return bye;
+    }, 1));
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.lost);
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, the_phone_calls_a_quiet_headset_lost) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48832, 48833, phone_now(), &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_link_set_details(phone, ptr(details()));
+    say_hello(48832);
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(ps.headset_known && !ps.lost);
+    CHECK(wait_for([&] { onlooker_phone_link_get_state(phone, &ps); return ps.lost; },
+                   onlooker::tuning::kPhoneLostAfter + 1));
+    bool lost_event = false;
+    onlooker_link_event e;
+    while (onlooker_phone_link_next_event(phone, phone_now(), &e) == ONLOOKER_OK)
+        lost_event = lost_event || e.kind == ONLOOKER_LINK_LOST;
+    CHECK(lost_event);
+    send_sealed(48832, R"({"t":"ping","id":1,"ts":5})", 77, 1);
+    CHECK(wait_for([&] { onlooker_phone_link_get_state(phone, &ps); return !ps.lost; }, 1));
+    onlooker_phone_link_destroy(phone);
+}
+
+// PROTOCOL.md, "What the phone shows": the first row that fits, from facts
+// alone. Every row, and the cases that went wrong on the devices
+// (docs/bugs/step7-coming-back.md).
+TEST(link, the_phone_shows_one_stage_from_facts) {
+    const char* w = "00000000000000aa";
+    auto link = [](bool heard, bool lost, int drawing, int pairing, const char* world) {
+        onlooker_phone_link_state s{};
+        s.headset_known = heard;
+        s.lost = lost;
+        s.drawing = drawing;
+        s.pairing_known = pairing >= 0;
+        s.pairing = pairing < 0 ? 0 : pairing;
+        if (world) std::snprintf(s.pairing_world, sizeof s.pairing_world, "%s", world);
+        return s;
+    };
+    auto stage = [&](int paired, int finding, int pictures, const onlooker_phone_link_state& s) {
+        onlooker_phone_facts f{paired, finding, pictures};
+        return onlooker_phone_stage_of(&f, &s, w);
+    };
+    onlooker_phone_link_state nobody = link(false, false, -1, -1, nullptr);
+    onlooker_phone_link_state here = link(true, false, 1, ONLOOKER_PAIRING_LOCKED, w);
+
+    // Never paired: the code, whatever else holds. A kept map is not a
+    // pairing, and a silent headset is not a locked one.
+    CHECK(stage(0, 0, 0, nobody) == ONLOOKER_PHONE_CODE);
+    CHECK(stage(0, 1, 0, nobody) == ONLOOKER_PHONE_CODE);
+    CHECK(stage(0, 0, 1, here) == ONLOOKER_PHONE_CODE);
+
+    // Paired, and the tracker is looking for its place: that first, since
+    // nothing drawn meanwhile would be in the right place.
+    CHECK(stage(1, 1, 0, nobody) == ONLOOKER_PHONE_FINDING_ROOM);
+    CHECK(stage(1, 1, 1, here) == ONLOOKER_PHONE_FINDING_ROOM);
+
+    // The room found, and no headset: never heard, gone quiet, or not drawing.
+    CHECK(stage(1, 0, 0, nobody) == ONLOOKER_PHONE_HEADSET_AWAY);
+    CHECK(stage(1, 0, 0, link(true, true, 1, ONLOOKER_PAIRING_LOCKED, w)) == ONLOOKER_PHONE_HEADSET_AWAY);
+    // Off the wearer's head: it pings "locked" and draws nothing (15:15:48).
+    CHECK(stage(1, 0, 0, link(true, false, 0, ONLOOKER_PAIRING_LOCKED, w)) == ONLOOKER_PHONE_HEADSET_AWAY);
+
+    // There, and its alignment is not for this world: none, or another's.
+    CHECK(stage(1, 0, 0, link(true, false, 1, ONLOOKER_PAIRING_WAITING, nullptr)) == ONLOOKER_PHONE_NOT_LINED_UP);
+    CHECK(stage(1, 0, 0, link(true, false, 1, ONLOOKER_PAIRING_LOCKED, "00000000000000bb")) ==
+          ONLOOKER_PHONE_NOT_LINED_UP);
+    // Locked with no world said is not "locked for mine".
+    CHECK(stage(1, 0, 0, link(true, false, 1, ONLOOKER_PAIRING_LOCKED, nullptr)) == ONLOOKER_PHONE_NOT_LINED_UP);
+
+    // There and lined up: pictures or not. Pairing again keeps the old
+    // alignment in use (`pa: 1` with the same `pw`), and stays lined up.
+    CHECK(stage(1, 0, 0, here) == ONLOOKER_PHONE_CONNECTING);
+    CHECK(stage(1, 0, 1, here) == ONLOOKER_PHONE_RECEIVING);
+    CHECK(stage(1, 0, 1, link(true, false, 1, ONLOOKER_PAIRING_LINING_UP, w)) == ONLOOKER_PHONE_RECEIVING);
+    // It said hello and has not pinged its pairing yet: wait for its word.
+    CHECK(stage(1, 0, 0, link(true, false, -1, -1, nullptr)) == ONLOOKER_PHONE_CONNECTING);
+    // Pictures arriving are a fact, and beat a headset that says it does not draw.
+    CHECK(stage(1, 0, 1, link(true, false, 0, ONLOOKER_PAIRING_LOCKED, w)) == ONLOOKER_PHONE_RECEIVING);
+    // Gone is gone, whatever it last said of its alignment.
+    CHECK(stage(1, 0, 0, link(true, true, 1, ONLOOKER_PAIRING_LOCKED, "00000000000000bb")) ==
+          ONLOOKER_PHONE_HEADSET_AWAY);
+    // There, and not lined up: its pictures, if any still come, are not for this world.
+    CHECK(stage(1, 0, 1, link(true, false, 1, ONLOOKER_PAIRING_WAITING, nullptr)) == ONLOOKER_PHONE_NOT_LINED_UP);
+
+    // Lined up means there, said, and the same world.
+    CHECK(onlooker_phone_lined_up(&here, w) == 1);
+    CHECK(onlooker_phone_lined_up(&nobody, w) == 0);
+    CHECK(onlooker_phone_lined_up(&here, "") == 0 && onlooker_phone_lined_up(&here, nullptr) == 0);
+    CHECK(onlooker_phone_lined_up(nullptr, w) == 0);
+    onlooker_phone_link_state lost = link(true, true, 1, ONLOOKER_PAIRING_LOCKED, w);
+    CHECK(onlooker_phone_lined_up(&lost, w) == 0);
+
+    onlooker_phone_facts f{1, 0, 1};
+    CHECK(onlooker_phone_stage_of(nullptr, &here, w) == ONLOOKER_PHONE_CODE);
+    CHECK(onlooker_phone_stage_of(&f, nullptr, w) == ONLOOKER_PHONE_CODE);
+    CHECK(onlooker_phone_stage_of(&f, &here, nullptr) == ONLOOKER_PHONE_CODE);
 }

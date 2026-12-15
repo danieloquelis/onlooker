@@ -2,7 +2,10 @@
 // Replaces spike 5's fake_phone.py, on the core's link.
 //
 //   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands]
-//                       [--save-sound sound.wav] [--beeps] [--control port] [--video port]
+//                       [--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]
+//
+// `--key`: the QR's `k` (PROTOCOL.md, "Version 1"); the stand-ins and the
+// package's test run share a default, ONLOOKER_STAND_IN_KEY.
 //
 // Listens on the protocol's ports, answers the headset's hellos and pings,
 // and sends a fixed camera pose 30 times a second, every one a key pose,
@@ -187,6 +190,7 @@ int main(int argc, char** argv) {
     bool takes_sound = true, takes_depth = false, no_hands = false, beeps = false;
     Sound sound;
     int control_port = 0, video_port = 0;
+    std::string key = ONLOOKER_STAND_IN_KEY;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
@@ -200,10 +204,11 @@ int main(int argc, char** argv) {
         else if (a == "--beeps") beeps = true;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
+        else if (a == "--key" && more) key = argv[++i];
         else {
             std::fprintf(stderr,
                          "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands] "
-                         "[--save-sound sound.wav] [--beeps] [--control port] [--video port]\n",
+                         "[--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]\n",
                          argv[0]);
             return 2;
         }
@@ -214,6 +219,10 @@ int main(int argc, char** argv) {
     onlooker_phone_link* link = nullptr;
     if (onlooker_phone_link_create(control_port, video_port, clock_now(), &link, message, sizeof message) != ONLOOKER_OK) {
         std::fprintf(stderr, "cannot listen: %s\n", message);
+        return 1;
+    }
+    if (onlooker_phone_link_set_key(link, key.c_str()) != ONLOOKER_OK) {
+        std::fprintf(stderr, "not a key: %s\n", key.c_str());
         return 1;
     }
     onlooker_phone_details details{};

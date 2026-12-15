@@ -178,6 +178,8 @@ void Aligner::unlock(double now) {
 
 void Aligner::lock(double now) {
     state_.locked = true;
+    aligned_world_ = world_;
+    forced_ = false;
     lock_time_ = now;
     state_.pairings++;
     Vec3 centre;
@@ -200,10 +202,54 @@ void Aligner::lock(double now) {
     events_.push_back(e);
 }
 
+void Aligner::restart_phone() {
+    poses_ = PoseHistory();
+    clock_ = ClockSync();
+    // Their phone poses are on the old clock.
+    pending_.clear();
+    readings_.clear();
+    points_.clear();
+    turns_.clear();
+}
+
+void Aligner::set_world(const std::string& world) {
+    world_ = world;
+    // A made-up alignment (force) is for whatever world the phone is in:
+    // it was fitted to none, so a new world cannot make it wrong.
+    if (forced_) {
+        aligned_world_ = world;
+        return;
+    }
+    if (world.empty() || aligned_world_.empty() || world == aligned_world_ || !state_.aligned) return;
+    // Another world: the alignment does not fit it. Wait for a scan, as at
+    // the first pairing; the count of pairings stays.
+    int pairings = state_.pairings;
+    state_ = AlignerState();
+    state_.pairings = pairings;
+    aligned_world_.clear();
+    pair_again_ = false;
+    repair_count_ = 0;
+    pending_.clear();
+    readings_.clear();
+    points_.clear();
+    turns_.clear();
+    checks_.clear();
+    miss_streak_ = 0;
+}
+
+void Aligner::restore(const Alignment& alignment, Vec3 centre, const std::string& world, double now) {
+    force(alignment, now);
+    state_.pairing_centre = centre;
+    aligned_world_ = world;
+    forced_ = false;   // fitted in that world, and in no other
+}
+
 void Aligner::force(const Alignment& alignment, double now) {
     state_.alignment = alignment;
     state_.aligned = true;
     state_.locked = true;
+    aligned_world_ = world_;
+    forced_ = true;
     state_.provisional = false;
     state_.pairings = std::max(state_.pairings, 1);
     lock_time_ = now;

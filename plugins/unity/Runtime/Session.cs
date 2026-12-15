@@ -10,12 +10,15 @@
 //    core's aligner, which finds where the phone is in the headset's space.
 // 4. Once the phone has sent its lens, renders the phone's view, one picture
 //    for each camera image the phone keeps, and sends it as video (ExtraView).
+// 5. Keeps the pairing at each lock: the core's record and the saved room
+//    anchor (Keep). An app started again loads both and calls the phone
+//    without a scan (PROTOCOL.md, "Keeping a pairing").
 //
 // For a test with nobody in the headset, the app can be started with
 //   adb shell am start -n <package>/<activity> --es onlooker_debug <address>
 // It then connects at once to a stand-in phone at that address
-// (core/tools/fake_phone.cpp) with a made-up alignment, asks for no
-// permission and reads no QR code.
+// (core/tools/fake_phone.cpp) with its default key and a made-up alignment,
+// asks for no permission, reads no QR code and keeps nothing.
 
 using System;
 using System.Collections.Generic;
@@ -32,6 +35,8 @@ namespace Onlooker
     internal sealed unsafe class Session : MonoBehaviour
     {
         const string PairPrefix = "onlooker://pair";
+        // The stand-ins' key (ONLOOKER_STAND_IN_KEY in the core's header).
+        const string StandInKey = "standinstandin00";
         const string ScenePermission = "com.oculus.permission.USE_SCENE";
 
         static readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -67,11 +72,17 @@ namespace Onlooker
         IntPtr link, aligner, motion;
         string pairedTo;   // host:port of the phone the link goes to
         string pairedCode; // that and the code's key: a new key is a new start
+        PairInfo pairInfo; // the code itself, for the kept record
         float qrSize;
         Transform room;
         OVRSpatialAnchor roomAnchor;
         double anchorStarted;
         bool roomReady;
+        bool roomLoading;  // a kept anchor is being loaded
+        Guid keptRoom;     // the saved anchor's id; empty until saved
+        int generation;    // goes up at each Unpair: work begun before is stale
+        bool wasLost, toldOld;
+        bool paused;       // the system paused the app: nothing is drawn
         float[] intr;
         ExtraView view;
         Coroutine rendering;
@@ -94,7 +105,7 @@ namespace Onlooker
             if (debugHost != null)
             {
                 Log.Info($"test run: straight to the stand-in phone at {debugHost}");
-                Pair($"{PairPrefix}?h={debugHost}&p=47800&s=50");
+                Pair($"{PairPrefix}?h={debugHost}&p=47800&k={StandInKey}&s=50");
                 float* offset = stackalloc float[3] { 0f, 0f, 0f };
                 Native.onlooker_aligner_force(aligner, 0f, 1f, offset, Now);
                 if (StartOption("onlooker_bench") != null)
@@ -109,6 +120,7 @@ namespace Onlooker
             if (!Permission.HasUserAuthorizedPermission(ScenePermission))
                 Permission.RequestUserPermission(ScenePermission);
             qr.Start();
+            if (Keep.TryLoad(out var anchor, out var record)) Resume(anchor, record);
         }
 
         // The native library is there, and its structures are the size this
@@ -128,8 +140,9 @@ namespace Onlooker
             }
             var sizes = new (string name, int have, int want)[]
             {
-                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 208),
-                ("link state", sizeof(HeadsetLinkState), 152), ("encoder settings", sizeof(EncoderSettings), 24),
+                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 248),
+                ("link state", sizeof(HeadsetLinkState), 208), ("pairing record", sizeof(PairingRecord), 156),
+                ("encoder settings", sizeof(EncoderSettings), 24),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
                 ("aligner state", sizeof(AlignerState), 168), ("picture", sizeof(Picture), 48),
@@ -160,27 +173,60 @@ namespace Onlooker
             string code = $"{to} {Native.Text(info.key, 32)}";
             if (code == pairedCode) return;
 
-            // Another phone, a restarted one, or the first: start again from nothing.
+            // Another phone, a new code, or the first: start again from nothing.
             if (link != IntPtr.Zero)
-                Log.Info(to == pairedTo ? "the phone shows a new code (its app restarted); pairing again from the start"
+                Log.Info(to == pairedTo ? "the phone shows a new code; pairing again from the start"
                                         : $"a different phone ({to}); pairing again from the start");
+            Forget(true);
             Unpair();
+            Open(info, false);
+        }
 
+        // A pairing kept from before the app started again: the link without
+        // a reset, the alignment as it was, and the room anchor it is in.
+        void Resume(Guid anchor, string text)
+        {
+            PairingRecord record;
+            var bytes = Encoding.UTF8.GetBytes(text);
+            Status read;
+            fixed (byte* t = bytes) read = Native.onlooker_pairing_record_read(t, (UIntPtr)bytes.Length, &record);
+            if (read != Status.Ok)
+            {
+                Log.Warning("the kept pairing cannot be read; waiting for the code");
+                Keep.Delete();
+                return;
+            }
+            PairInfo info = record.pair;
+            if (!Open(info, true)) return;
+            Native.onlooker_aligner_restore(aligner, &record, Now);
+            Log.Info($"coming back to the kept pairing with {pairedTo}, world {Native.Text(record.world, 17)}, " +
+                     $"heading {record.heading_degrees:F2} degrees");
+            take?.Room(Now, "kept");
+            LoadRoom(anchor);
+        }
+
+        bool Open(PairInfo info, bool resumed)
+        {
+            string host = Native.Text(info.host, 64);
+            string to = $"{host}:{info.port}";
             var message = new byte[256];
             IntPtr made;
             Status status;
             fixed (byte* m = message)
-                status = Native.onlooker_headset_link_create(&info, 0, Now, &made, m, (UIntPtr)message.Length);
+                status = resumed ? Native.onlooker_headset_link_create_resumed(&info, 0, Now, &made, m, (UIntPtr)message.Length)
+                                 : Native.onlooker_headset_link_create(&info, 0, Now, &made, m, (UIntPtr)message.Length);
             if (status != Status.Ok)
             {
                 fixed (byte* m = message) Log.Error($"cannot reach the phone at {to}: {Native.Text(m, message.Length)}");
-                return;
+                return false;
             }
             link = made;
             SoundTap.SendTo(link);
             SoundTap.TellDelay();
+            TellDrawing();
             pairedTo = to;
-            pairedCode = code;
+            pairedCode = $"{to} {Native.Text(info.key, 32)}";
+            pairInfo = info;
             qrSize = info.size_mm;
             take ??= TakeLog.Open();
             take?.Pair(Now, host, info.port, info.size_mm);
@@ -194,11 +240,44 @@ namespace Onlooker
             IntPtr hm;
             Native.onlooker_head_motion_create(&hm);
             motion = hm;
-            Log.Info($"pairing with the phone at {to}, code {qrSize:F0} mm");
+            Log.Info($"{(resumed ? "calling" : "pairing with")} the phone at {to}, code {qrSize:F0} mm");
+            return true;
+        }
+
+        // The kept pairing is dropped, and its anchor with it. `tell`: the
+        // phone is told, so that it drops its record too and shows its code
+        // (PROTOCOL.md, "Ending"); not when the phone is the one that said so.
+        // Call it before Unpair, which closes the link.
+        void Forget(bool tell)
+        {
+            if (tell && link != IntPtr.Zero) Native.onlooker_headset_link_send_bye(link, 1);
+            Keep.Delete();
+            if (keptRoom == Guid.Empty) return;
+            var id = keptRoom;
+            keptRoom = Guid.Empty;
+            Keep.EraseAnchor(id);
+        }
+
+        // After each lock: the record and the anchor's id, so that the app
+        // can come back. Not before the anchor is saved.
+        void KeepPairing()
+        {
+            if (debugHost != null || aligner == IntPtr.Zero || keptRoom == Guid.Empty) return;
+            PairingRecord record;
+            PairInfo info = pairInfo;
+            if (Native.onlooker_aligner_get_record(aligner, &info, &record) != Status.Ok) return;
+            var buffer = new byte[1024];
+            UIntPtr written;
+            Status status;
+            fixed (byte* b = buffer) status = Native.onlooker_pairing_record_write(&record, b, (UIntPtr)buffer.Length, &written);
+            if (status != Status.Ok) return;
+            Keep.Save(keptRoom, Encoding.UTF8.GetString(buffer, 0, (int)written));
+            Log.Info("pairing kept: the app can come back to it without a scan");
         }
 
         void Unpair()
         {
+            generation++;
             if (rendering != null) StopCoroutine(rendering);
             rendering = null;
             view?.Dispose();   // before the link: its thread sends on it
@@ -216,6 +295,9 @@ namespace Onlooker
             if (room != null) Destroy(room.gameObject);
             room = null;
             roomReady = false;
+            roomLoading = false;
+            keptRoom = Guid.Empty;
+            wasLost = toldOld = false;
         }
 
         // The headset's own coordinates move when the wearer recentres; a
@@ -227,7 +309,7 @@ namespace Onlooker
         // a real pairing waits for a QR reading, so tracking is running.
         void MakeRoom()
         {
-            if (room != null || !OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head)) return;
+            if (room != null || roomLoading || !OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head)) return;
             var head = Head();
             var at = head != null ? new Vector3(head.position.x, 0f, head.position.z) : Vector3.zero;
             var go = new GameObject("Onlooker Room") { hideFlags = HideFlags.HideInHierarchy };
@@ -248,6 +330,7 @@ namespace Onlooker
                 roomReady = true;
                 Log.Info("room anchor in place");
                 take?.Room(now, "anchored");
+                if (debugHost == null) SaveRoom();
             }
             else if (now - anchorStarted > Tuning.AnchorTimeout)
             {
@@ -256,6 +339,53 @@ namespace Onlooker
                 Log.Warning("no room anchor: a recentre will break the alignment");
                 take?.Room(now, "unanchored");
             }
+        }
+
+        // Saved, so that it outlives the app (spike 6: saved in 0.08 s).
+        void SaveRoom()
+        {
+            int mine = generation;
+            var anchor = roomAnchor;
+            Keep.SaveAnchor(anchor, (saved, status) =>
+            {
+                if (mine != generation) return;
+                if (!saved)
+                {
+                    Log.Warning($"the room anchor was not saved ({status}): a restart will need a scan");
+                    return;
+                }
+                keptRoom = anchor.Uuid;
+                KeepPairing();   // if the pairing locked before the anchor was saved
+            });
+        }
+
+        // Spike 6: back in 0.1 s, within 0.55 cm and 0.43 degrees.
+        void LoadRoom(Guid id)
+        {
+            int mine = generation;
+            roomLoading = true;
+            double started = Now;
+            Keep.LoadAnchor(id, (placed, unbound) =>
+            {
+                if (mine != generation) return;
+                if (!placed)
+                {
+                    Log.Warning("the kept room anchor did not come back; waiting for the code");
+                    Forget(true);
+                    Unpair();
+                    return;
+                }
+                var go = new GameObject("Onlooker Room") { hideFlags = HideFlags.HideInHierarchy };
+                DontDestroyOnLoad(go);
+                roomAnchor = go.AddComponent<OVRSpatialAnchor>();
+                unbound.BindTo(roomAnchor);
+                room = go.transform;
+                keptRoom = id;
+                roomLoading = false;
+                roomReady = true;
+                Log.Info($"kept room anchor back in {(Now - started) * 1000:F0} ms");
+                take?.Room(Now, "anchored");
+            });
         }
 
         static Transform Head() => Camera.main != null ? Camera.main.transform : null;
@@ -272,8 +402,10 @@ namespace Onlooker
             if (room != null) TrackHead(now);
             ReadQr(now);
             if (link == IntPtr.Zero) return;
+            TellDrawing();
             TapSound(now);
             ReadPhone(now);
+            if (!WatchLink()) return;
             Native.onlooker_aligner_update(aligner, now);
             TakeEvents();
             TellPairing();
@@ -385,6 +517,7 @@ namespace Onlooker
                     case EventKind.Lock:
                         Log.Info($"paired: heading {e.heading_degrees:F2} degrees from {(e.from == 2 ? "the code's orientation" : "positions")}, " +
                                  $"fit {e.error * 1000f:F1} mm, {e.used} readings");
+                        KeepPairing();
                         break;
                     case EventKind.Repair:
                         Log.Info("the code is shown again: pairing again");
@@ -399,14 +532,37 @@ namespace Onlooker
         }
 
         // The phone shows where the pairing stands and closes its code when
-        // pairing again has locked (PROTOCOL.md, `ping`). The link sends a
-        // ping only when this changes.
+        // pairing again has locked; and it goes by which of its worlds the
+        // alignment was made in, never by "locked" alone (PROTOCOL.md,
+        // `ping`). The link sends a ping only when this changes.
         void TellPairing()
         {
             AlignerState a;
             Native.onlooker_aligner_get_state(aligner, &a);
             int pairing = a.locked != 0 ? 2 : a.aligned != 0 ? 1 : 0;
-            Native.onlooker_headset_link_set_pairing(link, pairing, a.pairings);
+            byte* world = stackalloc byte[Native.IdLength + 1];
+            world[0] = 0;
+            Native.onlooker_aligner_get_world(aligner, world, (UIntPtr)(Native.IdLength + 1));
+            Native.onlooker_headset_link_set_pairing(link, pairing, a.pairings, world);
+        }
+
+        // Whether the app is drawing: not while the system has paused it,
+        // and not while the headset is off the wearer's head. The link's
+        // own thread goes on pinging then, so the phone is told (`dr`), and
+        // shows that the headset is away instead of waiting for pictures.
+        // Meta ("Application lifecycle handling"): a headset taken off
+        // pauses the app only after the time set for Auto Sleep; until then
+        // only its presence sensor says so.
+        void TellDrawing()
+        {
+            if (link == IntPtr.Zero) return;
+            Native.onlooker_headset_link_set_drawing(link, !paused && OVRPlugin.userPresent ? 1 : 0);
+        }
+
+        void OnApplicationPause(bool pause)
+        {
+            paused = pause;
+            TellDrawing();
         }
 
         void StartView()
@@ -528,6 +684,41 @@ namespace Onlooker
                            a.locked != 0 ? "locked" : a.aligned != 0 ? "aligning" : "waiting");
                 take.Flush();
             }
+        }
+
+        // The link's news: lost and back, a bye, an app too old. False if
+        // the phone dropped the pairing and it is gone.
+        bool WatchLink()
+        {
+            HeadsetLinkState s;
+            Native.onlooker_headset_link_get_state(link, &s);
+            if (s.version0 > 0 && !toldOld)
+            {
+                toldOld = true;
+                Log.Error("the phone's app speaks protocol version 0: update it");
+            }
+            if (s.bye != 0 && s.bye_forget != 0)
+            {
+                Log.Info("the phone dropped the pairing; waiting for a code");
+                Forget(false);
+                Unpair();
+                return false;
+            }
+            bool lost = s.lost != 0;
+            if (lost != wasLost)
+            {
+                wasLost = lost;
+                Log.Info(lost ? (s.bye != 0 ? "the phone said bye; calling it until it is back" : "the phone is lost; calling it")
+                              : $"the phone is back (run {s.phone_sessions})");
+            }
+            return true;
+        }
+
+        // Closed on purpose: tell the phone, which then shows the link lost
+        // at once. The pairing stays kept.
+        void OnApplicationQuit()
+        {
+            if (link != IntPtr.Zero) Native.onlooker_headset_link_send_bye(link, 0);
         }
 
         void OnDestroy()

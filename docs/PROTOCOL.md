@@ -103,7 +103,11 @@ Unknown fields must be ignored. Unknown messages must be ignored.
 | `t` | Fields | When |
 |---|---|---|
 | `hello` | `reset` (bool, optional) | First message after reading the QR, with `reset: true`. Repeated without `reset` every 0.5 s until an `info` with both `lever` and `intr` has arrived |
-| `ping` | `id` (int), `ts` (number: headset clock, seconds), `pa` (int, optional), `pn` (int, optional) | Every 0.2 s for the first 25, then every second, and at once when `pa` or `pn` changes |
+| `ping` | `id` (int), `ts` (number: headset clock, seconds), `pa` (int, optional), `pn` (int, optional), `pw` (string, optional), `dr` (int, optional) | Every 0.2 s for the first 25, then every second, and at once when `pa`, `pn`, `pw` or `dr` changes |
+| `bye` | `forget` (bool, optional) | Version 1: the headset's app is closing ("Ending") |
+
+In version 1, `hello` also carries `v: 1`, and its first one has no `reset`
+when the headset comes back to a kept pairing ("Keeping a pairing").
 
 `hello` with `reset: true` makes the phone restart its tracking with a clean
 map and count a new epoch (see `pose`). Pairing starts from a clean map so the
@@ -126,6 +130,23 @@ start a third pairing (DESIGN.md, "iPhone app"). When `pn` goes up while
 the phone shows the code again, it closes the code, which also stops the
 headset from seeing it and starting another pairing.
 
+Version 1 adds two more, so that the phone goes by what the headset says
+and never by a guess ("What the phone shows"):
+
+- `pw`: the world id (`w` of the phone's `info`) that the headset's
+  alignment was made in. Absent while the headset has no alignment. It is
+  there from the first lock on, and stays while pairing again, when the
+  old alignment is still in use. `pa: 2` alone does not say which of the
+  phone's worlds the lock is for; `pw` does.
+- `dr`: 1 while the headset's app is drawing its frames, 0 while it is
+  not: the app is paused, or the headset is off the wearer's head. The
+  link's own thread goes on pinging then, so a ping by itself does not
+  say that pictures can come. Absent: not said.
+
+A side that hears nothing of these knows nothing, and must not take
+silence for "locked" (the phone did until 2026-12-15, and showed a loading
+mark for good).
+
 ### Phone to headset
 
 | `t` | Fields | When |
@@ -133,6 +154,7 @@ headset from seeing it and starting another pairing.
 | `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd`, `dep`, `noh` (ints, each may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
 | `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
 | `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
+| `bye` | `forget` (bool, optional) | Version 1: the phone's session is stopping ("Ending") |
 
 `pt` is always the phone's clock in seconds: the time since the phone started,
 which is the clock its camera frames are stamped with. `pose`, `pong` and
@@ -162,6 +184,9 @@ to, sent with five decimals.
   not know them would close the connection on the first such frame's
   header, and would tint its picture if it did not. The headset goes by
   the newest `info`, as with `snd`.
+- `v`: 1, in version 1.
+- `w`: version 1, the phone's world id, 16 hex characters ("Keeping a
+  pairing").
 - `noh`: 1 if the phone wants its pictures without the hands the headset
   draws for the wearer. Absent or 0: the pictures have them, as the app
   draws them. It is about the picture sent to the phone only; the wearer
@@ -427,11 +452,13 @@ place; a wrapper asks for them (`onlooker_depth_rule_get`).
 
 ## Version 1
 
-**Proposed, 2026-12-15, for step 7.** Nothing here is built. It answers
-the first four rows of the table at the end of this page, and Privacy, which
-the user decided (2026-12-15): version 1 encrypts. Spike 6 (FINDINGS.md)
-measured that a restarted app can find its room again; the rest is
-unmeasured.
+**Built, 2026-12-15, for step 7; tested on the Mac only.** The core, the
+Unity package and the iPhone app speak it; the core's tests and the
+stand-ins check it over the loopback address. Not yet run on the devices,
+so nothing below is proven in a take. It answers the first four rows of
+the table at the end of this page, and Privacy, which the user decided
+(2026-12-15): version 1 encrypts. Spike 6 (FINDINGS.md) measured that a
+restarted app can find its room again.
 
 In short:
 
@@ -476,20 +503,20 @@ direction of use, so no two senders ever share a key and a nonce:
 |---|---|---|
 | 0 | 4 | The characters `OLC1` |
 | 4 | 24 | Nonce, random for each datagram |
-| 28 | n | The message, encrypted: the JSON object of version 0 |
-| 28 + n | 16 | Tag |
+| 28 | 8 + 8 + n | Encrypted: `sid`, `count`, then the message, the JSON object of version 0 |
+| 44 + n | 16 | Tag |
 
-44 bytes more than version 0: at 60 poses a second, 2.6 kB a second.
+60 bytes more than version 0: at 60 poses a second, 3.6 kB a second.
 
-Two fields join every message, inside the encryption:
+`sid` and `count` are 8 bytes each, little-endian, before the JSON:
 
-- `sid`: a random 64-bit number, as 16 hex characters, that the sender
-  picks when its app starts. A new `sid` from the peer means the peer's app
-  started again.
-- `n`: a counter from 0 that goes up by one for each datagram the sender
-  sends. The receiver drops a datagram whose `n`, for that `sid`, it has
-  seen already or that is more than 64 behind the highest. A recorded
-  datagram sent again is dropped.
+- `sid`: a random 64-bit number that the sender picks when its link
+  starts. A new `sid` from the peer means the peer's app started again.
+- `count`: from 0, up by one for each datagram the sender sends. The
+  receiver drops a datagram whose `count`, for that `sid`, it has seen
+  already or that is more than 64 behind the highest. A recorded datagram
+  sent again is dropped, and so is one from a `sid` the receiver has left
+  for a newer one.
 
 A datagram that starts with `{` is version 0. A version 1 side does not act
 on it, and shows that the other app is too old.
@@ -514,7 +541,8 @@ and after that one record for each packet of version 0:
 A record's nonce is the connection's prefix followed by the record's
 number, from 0, in 8 bytes little-endian. Neither is sent. The phone closes
 the connection when a record does not open, and takes the video channel
-only from the address that sent the last `hello` it could open.
+only from the address that sent the last `hello` it could open. The
+headset connects only once the phone's `info` has come.
 
 ### Version
 
@@ -529,8 +557,19 @@ read when the app starts:
 
 | Side | Keeps |
 |---|---|
-| Phone | `k`; its ARKit map, saved every 5 s (the last one that saved, when a save fails); a world id `w` |
+| Phone | `k`. Once a headset has lined up with its world (`pw` equal to its `w`): its ARKit map, saved every 5 s while tracking is normal (the last one that saved, when a save fails), and that `w` |
 | Headset | `k`; the phone's address and port; its room anchor's id; the alignment, in the anchor's frame; the `w` it was made with |
+
+The headset writes its part when the anchor is saved and at every lock,
+as the core's pairing record (`onlooker_pairing_record_write`, a JSON
+object with `"record":"onlooker pairing","v":1`) after the anchor's id,
+in one file in the app's own storage. The phone writes `pairing.json`
+(`k` and `w`) and `world.map` in its Application Support folder. `w` is
+written only together with its map, and only for a world a headset has
+lined up with: a map by itself is not a pairing (until 2026-12-15 any map
+was kept, and a phone that had never been paired came back to a loading
+mark and no code). A new world clears `w` in `pairing.json` at once, so an
+old map is never read with a new `w`.
 
 `w` is a random 64-bit number, as 16 hex characters, new whenever the phone
 starts a fresh map. The phone sends it in `info`. The headset uses its
@@ -538,19 +577,77 @@ saved alignment only for the same `w`; another `w` means the phone's world
 is not the one the alignment was made in, and the headset waits for a scan.
 
 **The phone's app starts again.** It reads its pairing and starts ARKit
-with the saved map. Until ARKit has found its place and settled, its poses
-carry `s: 1`, which the headset does not use, and the app shows the camera
-only, with a loading mark (the user's design, 2026-12-15). Settled is 3 s
-after ARKit first says `normal` (proposed: spike 6 saw the pose settled 5 s
-after, and nothing finer). If ARKit has not found its place within 10 s,
-the phone starts a fresh map with a new `w`, and shows the code.
+with the saved map. Until ARKit has found its place its poses carry
+`s: 1`, which the headset does not use. Found is ARKit's own word:
+tracking `normal` (Apple, `initialWorldMap`: "If successful, the tracking
+state becomes normal after a short time"; on the phone, 2026-12-15, 1.96
+to 2.91 s after the start in the four runs that found it, by the rule each
+build had). Until 2026-12-15 the map also had to be `mapped`, which nothing
+had measured a need for. Not measured: how far the pose is off in the
+first seconds after (spike 6: 3 to 4.5 cm at first, within 1 cm 5 s
+later). A map that cannot be read is a new world: a new `w`, and the code.
+
+**The phone's app comes back from the background.** iOS stops the camera
+of an app that is not in front. The app asks ARKit to find its place again
+(`sessionShouldAttemptRelocalization`), which is the same search as after
+a restart, in the same world. Without that, ARKit tries for a few seconds
+and then starts a new world by itself, and nothing tells the app (Apple's
+page for that call); the `w` would then name a world that is gone. Built
+2026-12-15. On the phone that day, two times in the background of 3.0 and
+3.3 s: ARKit did not look for its place at all (`limited.initializing`,
+then `normal` 1.2 s after the return), the world held, and the pictures
+were back 1.4 s after the return, both times. A longer time in the
+background, where ARKit does look for its place, is not yet run.
+
+**A search that does not end.** ARKit never says it has failed: it stays
+`relocalizing` "indefinitely" (Apple). No timer ends it here either. The
+screen shows the loading mark and a "Pair again" button for as long as it
+goes on; the button gives the map up for a new world with a new `w`, and
+the code shows. The headset can pair only with poses tracked normally, so
+the old world cannot be kept while pairing again.
+
+A new world is made in three cases only, and in one place in the app:
+`hello` with `reset: true`, "Pair again" while finding the room, and a kept
+map that cannot be read.
+
+### What the phone shows
+
+One stage at a time, worked out from facts, in the core
+(`onlooker_phone_stage_of`), so that every phone app shows the same. No
+timer is among the facts. The first row that fits is the stage:
+
+| Stage | When | The phone shows |
+|---|---|---|
+| Code | No headset has lined up with the phone's world: no `pw` equal to its `w` has been heard for it, in this run or a kept one | The code |
+| Finding the room | The phone's tracker is looking for its place in a map it had (a restart, or back from the background) | The camera, a loading mark, "Pair again" |
+| Not lined up | A headset is there (it said hello, and has not gone quiet or said `bye`), its pings say where its pairing stands, and its `pw` is not the phone's `w` | The camera, and a banner that offers to pair again. The code only when the person asks |
+| Receiving | Its pictures are arriving | The pictures |
+| Headset away | No headset has said hello in this run; or it went quiet (`kPhoneLostAfter`) or said `bye`; or its `dr` is 0 | The camera, and a banner that says so |
+| Connecting | The headset is there, drawing and lined up (or has not said yet), and no picture has come | The camera, a loading mark |
+
+Pictures arriving come before "Headset away" because they are a fact and
+`dr` is only what the headset said.
+
+The phone's record that a headset has lined up is set when a ping carries
+`pw` equal to the phone's `w`, and dropped with the world, or by a `bye`
+with `forget`. The pictures stopping does not drop it, and neither does a
+headset that is away: the code never comes back by itself once a headset
+has lined up.
+
+Until 2026-12-15 the phone went by flags and, before that, by three
+timers, all wrong on the devices: settled 3 s after `normal`; a fresh map
+10 s after the start, which counted time the app spent in the background
+without its camera and threw a good pairing away; the code 15 s after the
+start without pictures, shown to a phone whose headset was only off the
+wearer's head. The flags that replaced them took a kept map for a pairing
+and a silent headset for a locked one (docs/bugs/step7-coming-back.md).
 
 **The headset's app starts again.** It reads its pairing, loads its anchor
 (spike 6: 0.1 s), and calls the phone's saved address with `hello`, without
 `reset`. The phone opens it with `k` and answers with `info`; with the same
 `w` the alignment is used at once. If the anchor does not load, the headset
-waits for a scan as at first pairing, and the phone shows the code (`pa: 0`
-in `ping`).
+drops its pairing, says so with `bye` and `forget: true`, and waits for a
+scan as at first pairing; the phone then shows the code.
 
 `hello` with `reset: true` still means a fresh pairing: the phone starts a
 fresh map with a new `w`.
@@ -560,20 +657,28 @@ fresh map with a new `w`.
 | Side | Lost when | Then | Back when |
 |---|---|---|---|
 | Headset | Nothing from the phone for 2 s (it sends 60 poses a second) | Closes the video channel; keeps the alignment; sends `hello` every 0.5 s | A message from the phone opens |
-| Phone | No `ping` for 3 s (they come every second) | Shows the camera only, with the loading mark | A `hello` or `ping` opens |
+| Phone | No `ping` for 3 s (they come every second) | Says so in its log, and shows "Headset away" over the camera ("What the phone shows") | A `hello` or `ping` opens |
 
-Both are proposed and named constants in the core. The phone's state shows
-the person filming; the headset's goes in its log.
+Both are proposed and named constants in the core (`kHeadsetLostAfter`,
+`kPhoneLostAfter`). Both go in the logs. They say when a peer is gone,
+which is a fact about the link; they do not choose between screens that
+mean different things.
 
 The headset does not find a phone whose address has changed; that takes a
 new scan. Discovery on the network is left for later.
 
 ### Ending
 
-`bye`, either way, sent three times 0.1 s apart since a datagram can be
-lost. `forget: true` when the sender drops the pairing (the person chose to
-start over): the other side deletes its saved pairing too. Without it, the
-other side treats the sender as lost.
+`bye`, either way, sent three times at once, since a datagram can be lost
+(`kByeRepeats`). `forget: true` when the sender drops the pairing: the
+other side deletes its saved pairing too. Without it, the other side
+treats the sender as lost at once, without waiting. The phone sends `bye`
+when its session stops; the headset when its app quits. The headset sends
+`forget: true` when it drops its pairing: its kept room anchor did not
+come back, or it read another phone's code. A phone that is not running
+then does not hear it, and shows "Headset away" at its next start, where
+the person can pair again. The phone has no "start over" yet and sends
+`forget: true` never.
 
 ### What a second phone can do
 
@@ -581,6 +686,8 @@ Nothing: it does not have `k`. Its datagrams do not open, the headset
 connects to the paired phone's address only, and the video does not open
 without `k`. A second phone can still be paired by showing its code to the
 wearer, as today: that is the wearer's choice, and it replaces the first.
+Several phones at once is planned, not in version 1 (PLAN.md, phase 2,
+item 6).
 
 What is still open: `k` is on the phone's screen while the code shows, so
 someone who photographs it has the key. There is no forward secrecy: a

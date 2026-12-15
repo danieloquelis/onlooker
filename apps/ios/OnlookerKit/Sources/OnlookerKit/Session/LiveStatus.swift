@@ -35,10 +35,12 @@ public struct LiveStatus: Equatable, Sendable {
     /// Pairings made since the session started: goes up each time a headset
     /// reads the code.
     public var pairings = 0
-    /// The headset's pictures have arrived since the last pairing: it has
-    /// read the code enough times to line up. Until then the code must stay
-    /// in view (it needs a dozen readings or more, DESIGN.md "Alignment").
-    public var aligned = false
+    /// What the screen shows, one at a time (PROTOCOL.md, "What the phone
+    /// shows"): the core works it out from facts, and nothing here or in
+    /// the interface decides it again. `.code` until a headset has lined
+    /// up with the phone's world: the code must stay in view until then
+    /// (it needs a dozen readings or more, DESIGN.md "Alignment").
+    public var stage: PhoneStage = .code
     /// Where the headset's pairing stands, as its pings say. Nil if it has
     /// not said, which a headset older than 2026-12-13 never does.
     public var headsetPairing: HeadsetPairing?

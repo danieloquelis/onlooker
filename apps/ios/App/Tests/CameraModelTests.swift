@@ -16,6 +16,8 @@ private final class SilentSession: CameraControlling, @unchecked Sendable {
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool) { sound.append((sources, microphoneAllowed)) }
     func setHeadsetHands(shown: Bool) {}
     func returnedFromBackground() {}
+    private(set) var pairedAgain = 0
+    func pairAgain() { pairedAgain += 1 }
 }
 
 struct CameraModelTests {
@@ -48,21 +50,58 @@ struct CameraModelTests {
         #expect(!model.cameraCantSee)
     }
 
-    /// A hello is not enough: the code stays until the pictures come.
-    @Test func codeStaysUntilPicturesArrive() throws {
+    /// A hello is not enough: the code stays until the headset has lined up.
+    @Test func codeStaysUntilTheHeadsetIsLinedUp() throws {
         let model = try model()
         var status = LiveStatus.preview(.connected(headset: "Headset"))
         status.pairings = 1
         model.update(status)
         #expect(model.showsPairing)
         status.link = .receiving(headset: "Headset")
-        status.aligned = true
+        status.stage = .receiving
         model.update(status)
         #expect(!model.showsPairing)
         // Pictures stopping later does not bring the code back mid-take.
         status.link = .connected(headset: "Headset")
+        status.stage = .connecting
         model.update(status)
-        #expect(!model.showsPairing)
+        #expect(!model.showsPairing && model.showsMark && !model.offersFreshStart)
+    }
+
+    /// Each stage has its own view, and never two at once (PROTOCOL.md,
+    /// "What the phone shows").
+    @Test func eachStageHasItsOwnView() throws {
+        let model = try model()
+        func shown(_ stage: PhoneStage) -> [Bool] {
+            model.update(.preview(.connected(headset: "Headset"), stage: stage))
+            return [model.showsPairing, model.showsMark, model.showsHeadsetAway, model.showsNotLinedUp]
+        }
+        #expect(shown(.code) == [true, false, false, false])
+        #expect(shown(.findingRoom) == [false, true, false, false] && model.offersFreshStart)
+        #expect(shown(.connecting) == [false, true, false, false] && !model.offersFreshStart)
+        #expect(shown(.headsetAway) == [false, false, true, false])
+        #expect(shown(.notLinedUp) == [false, false, false, true])
+        #expect(shown(.receiving) == [false, false, false, false])
+        // Asked for, the code covers them all.
+        model.update(.preview(.connected(headset: "Headset"), stage: .headsetAway))
+        model.pairAgain()
+        #expect(model.showsPairing && !model.showsHeadsetAway && !model.showsMark)
+    }
+
+    /// "Pair again" while finding the room gives the kept map up (the
+    /// session's part), and the code that follows closes by itself once a
+    /// headset has lined up with the new world.
+    @Test func pairingAgainWhileFindingTheRoomStartsAfresh() throws {
+        let session = SilentSession()
+        let model = try model(session)
+        model.update(.preview(.connected(headset: "Headset"), stage: .findingRoom))
+        #expect(model.offersFreshStart)
+        model.pairAgain()
+        #expect(session.pairedAgain == 1 && model.showsPairing)
+        model.update(.preview(.connected(headset: "Headset"), stage: .code))
+        #expect(model.showsPairing)
+        model.update(.preview(.connected(headset: "Headset"), stage: .connecting))
+        #expect(!model.showsPairing && model.showsMark)
     }
 
     /// Pairing again closes once the new pairing's pictures come, not at its hello.
@@ -73,11 +112,11 @@ struct CameraModelTests {
         model.pairAgain()
         #expect(model.showsPairing)
         status.pairings += 1
-        status.aligned = false
+        status.stage = .code
         status.link = .connected(headset: "Headset")
         model.update(status)
         #expect(model.showsPairing)
-        status.aligned = true
+        status.stage = .receiving
         status.link = .receiving(headset: "Headset")
         model.update(status)
         #expect(!model.showsPairing)

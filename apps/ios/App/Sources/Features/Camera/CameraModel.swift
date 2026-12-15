@@ -14,6 +14,7 @@ protocol CameraControlling: AnyObject, Sendable {
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool)
     func setHeadsetHands(shown: Bool)
     func returnedFromBackground()
+    func pairAgain()
 }
 
 extension LiveSession: CameraControlling {}
@@ -51,7 +52,6 @@ final class CameraModel {
 
     let library: MediaLibrary
     private let session: CameraControlling
-    private var pairingsWhenAsked = 0
     private let log = Logger(subsystem: "dev.onlooker.app", category: "camera")
 
     init(session: CameraControlling, library: MediaLibrary, mode: Mode = .video, isRecording: Bool = false) {
@@ -68,22 +68,43 @@ final class CameraModel {
         }
     }
 
-    /// The code is shown until the headset's pictures arrive: saying hello
-    /// is not enough, it goes on reading the code to line up. Once lined up,
-    /// pictures that stop do not bring the code back (the headset pill says
-    /// so); only asking to pair again does.
-    var showsPairing: Bool { !status.aligned || isPairingAgain }
+    // What the screen shows follows the session's stage (PROTOCOL.md, "What
+    // the phone shows"), which the core works out. Nothing here decides a
+    // stage again; these only say which view stands for it.
+
+    /// The code is shown until a headset has lined up with the phone's
+    /// world: saying hello is not enough, it goes on reading the code to
+    /// line up. Once lined up, pictures that stop do not bring the code
+    /// back; only asking to pair again does.
+    var showsPairing: Bool { status.stage == .code || isPairingAgain }
 
     /// The lost-place notice: a banner on the camera screen, never a sheet,
     /// so it cannot stack on the library or settings (it did, 2026-12-13).
     var showsLostPlace: Bool { status.lostPlace && !showsPairing }
 
+    /// The headset has no alignment for this world: the same kind of
+    /// banner, and the code only when the person asks for it.
+    var showsNotLinedUp: Bool { status.stage == .notLinedUp && !showsPairing }
+
+    /// No headset is heard, or it is not drawing (off the wearer's head,
+    /// its app closed): a banner says so. Not a loading mark: nothing here
+    /// is working towards it.
+    var showsHeadsetAway: Bool { status.stage == .headsetAway && !showsPairing }
+
+    /// The loading mark: the phone is finding the room, or all is in place
+    /// and the first picture is on its way.
+    var showsMark: Bool { (status.stage == .findingRoom || status.stage == .connecting) && !showsPairing }
+
+    /// With the mark while finding the room: the way out of a search the
+    /// tracker never ends by itself. It gives the kept map up.
+    var offersFreshStart: Bool { status.stage == .findingRoom && !showsPairing }
+
     func pairAgain() {
-        pairingsWhenAsked = status.pairings
         locksWhenAsked = status.headsetPairing?.locks
         linedUpSince = nil
         isPairingAgain = true
         session.dismissLostPlace()
+        session.pairAgain()
     }
 
     /// The person closes the code after showing it again. The code also
@@ -134,7 +155,9 @@ final class CameraModel {
     func refreshLastItem() { lastItem = library.items().first }
 
     func update(_ new: LiveStatus, at now: ContinuousClock.Instant = .now) {
-        if isPairingAgain, new.pairings > pairingsWhenAsked, new.aligned { isPairingAgain = false }
+        // A pairing from the start (the code was the stage, and a headset
+        // has lined up since) closes the code that was asked for.
+        if isPairingAgain, status.stage == .code, new.stage != .code { donePairingAgain() }
         if isPairingAgain, let asked = locksWhenAsked, let pairing = new.headsetPairing,
            pairing.stage == .locked, pairing.locks > asked {
             let since = linedUpSince ?? now
@@ -179,11 +202,14 @@ final class PreviewCameraSession: CameraControlling, @unchecked Sendable {
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {}
     func setHeadsetHands(shown: Bool) {}
     func returnedFromBackground() {}
+    func pairAgain() {}
 }
 
 extension LiveStatus {
+    /// `stage` nil: the pictures if they are arriving, else the code.
     static func preview(_ link: Link = .receiving(headset: "Headset"), recording: Recording? = nil,
-                        lostPlace: Bool = false, tracking: TrackingState = .normal) -> LiveStatus {
+                        lostPlace: Bool = false, tracking: TrackingState = .normal,
+                        stage: PhoneStage? = nil) -> LiveStatus {
         var status = LiveStatus()
         status.link = link
         status.pairingURL = "onlooker://pair?h=192.0.2.1&p=47800&k=preview&s=50"
@@ -191,7 +217,7 @@ extension LiveStatus {
         status.delayMilliseconds = 61
         status.tracking = tracking
         status.recording = recording
-        status.aligned = link.isReceiving
+        status.stage = stage ?? (link.isReceiving ? .receiving : .code)
         status.lostPlace = lostPlace
         return status
     }

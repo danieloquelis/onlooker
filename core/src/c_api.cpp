@@ -1,7 +1,10 @@
 // The C API over the head motion tracker and the aligner.
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <new>
+#include <string>
 
 #include "aligner.hpp"
 #include "head_motion.hpp"
@@ -15,6 +18,7 @@ struct onlooker_head_motion {
 struct onlooker_aligner {
     explicit onlooker_aligner(const onlooker::TrackerProfile& profile) : aligner(profile) {}
     onlooker::Aligner aligner;
+    int phone_session = 0;   // of the newest message (onlooker_message.session)
 };
 
 static_assert(ONLOOKER_MAX_DELAYS == onlooker::tuning::kMaxDelays, "the header and tuning.hpp must agree");
@@ -141,6 +145,11 @@ onlooker_status onlooker_aligner_set_qr_in_camera(onlooker_aligner* a, const flo
 onlooker_status onlooker_aligner_add_message(onlooker_aligner* a, const onlooker_message* m, double arrival) {
     if (!a || !m) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
+        // The phone's app started again: a new clock and new poses.
+        if (m->session > 0 && m->session != a->phone_session) {
+            if (a->phone_session > 0) a->aligner.restart_phone();
+            a->phone_session = m->session;
+        }
         switch (m->type) {
             case ONLOOKER_MESSAGE_POSE: {
                 if (!usable(m->rotation) || !usable3(m->position) || !std::isfinite(m->pt))
@@ -161,6 +170,7 @@ onlooker_status onlooker_aligner_add_message(onlooker_aligner* a, const onlooker
             case ONLOOKER_MESSAGE_INFO:
                 // The first info with both the lever and the lens counts.
                 if (m->has_lever && m->has_intr && !a->aligner.has_lever()) a->aligner.set_lever(vec(m->lever));
+                a->aligner.set_world(std::string(m->world, strnlen(m->world, sizeof m->world)));
                 return ONLOOKER_OK;
             default:
                 return ONLOOKER_NO_RESULT;
@@ -224,6 +234,48 @@ onlooker_status onlooker_aligner_force(onlooker_aligner* a, float heading_degree
     al.offset = vec(offset);
     a->aligner.force(al, now);
     return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_aligner_get_record(const onlooker_aligner* a, const onlooker_pair_info* pair,
+                                            onlooker_pairing_record* out) {
+    if (!a || !pair || !out) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        const onlooker::AlignerState& s = a->aligner.state();
+        const std::string& world = a->aligner.aligned_world();
+        if (!s.locked || world.empty()) return ONLOOKER_NO_RESULT;
+        *out = onlooker_pairing_record{};
+        out->pair = *pair;
+        std::memcpy(out->world, world.c_str(), std::min(world.size(), sizeof out->world - 1));
+        out->heading_degrees = static_cast<float>(s.alignment.heading * onlooker::kDegrees);
+        out->scale = static_cast<float>(s.alignment.scale);
+        put(out->offset, s.alignment.offset);
+        put(out->centre, s.pairing_centre);
+        return ONLOOKER_OK;
+    });
+}
+
+onlooker_status onlooker_aligner_get_world(const onlooker_aligner* a, char* out, size_t capacity) {
+    if (!a || !out || capacity == 0) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        const std::string& world = a->aligner.aligned_world();
+        out[0] = 0;
+        if (world.size() + 1 > capacity) return ONLOOKER_ERROR_BUFFER;
+        std::memcpy(out, world.c_str(), world.size() + 1);
+        return ONLOOKER_OK;
+    });
+}
+
+onlooker_status onlooker_aligner_restore(onlooker_aligner* a, const onlooker_pairing_record* r, double now) {
+    if (!a || !r || !(r->scale > 0) || !std::isfinite(now) || !memchr(r->world, 0, sizeof r->world) || !r->world[0])
+        return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        onlooker::Alignment al;
+        al.heading = r->heading_degrees * onlooker::kRadians;
+        al.scale = r->scale;
+        al.offset = vec(r->offset);
+        a->aligner.restore(al, vec(r->centre), r->world, now);
+        return ONLOOKER_OK;
+    });
 }
 
 onlooker_status onlooker_aligner_next_event(onlooker_aligner* a, onlooker_event* out) {

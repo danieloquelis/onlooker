@@ -62,6 +62,11 @@ public enum Tuning {
     /// Decoding is never skipped: each frame builds on the one before (spike 5).
     public static let framesWaiting = 2
 
+    /// Coming back to a kept pairing (spike 6, spikes/FINDINGS.md). The map
+    /// is kept this often, in seconds: saving took 50 ms at most, the frame
+    /// rate held.
+    public static let mapSaveInterval: Double = 5
+
     /// How often the session reports its state to the interface.
     public static let statusInterval: Double = 0.5
     /// How often the session logs its rates. Chosen, not measured: often

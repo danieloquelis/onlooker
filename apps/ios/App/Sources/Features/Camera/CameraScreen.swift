@@ -39,7 +39,7 @@ struct CameraScreen: View {
                 // their places on the camera bar.
                 PairView(status: model.status, profile: profile, localNetwork: permissions.localNetwork,
                          cameraCantSee: model.cameraCantSee,
-                         done: model.isPairingAgain && model.status.aligned ? { model.donePairingAgain() } : nil,
+                         done: model.isPairingAgain && model.status.stage != .code ? { model.donePairingAgain() } : nil,
                          linedUp: model.linedUp) {
                     LastItemButton(item: model.lastItem, library: model.library) { showsLibrary = true }
                 } trailing: {
@@ -79,9 +79,9 @@ struct CameraScreen: View {
             }
         }
         .sensoryFeedback(.impact, trigger: model.isRecording)
-        // A tap when a pairing ends: the first one when the headset's pictures
-        // arrive, pairing again when the headset says it has locked.
-        .sensoryFeedback(.success, trigger: model.status.aligned) { was, now in !was && now }
+        // A tap when a pairing ends: the first one when the headset has
+        // lined up, pairing again when the headset says it has locked.
+        .sensoryFeedback(.success, trigger: model.status.stage != .code) { was, now in !was && now }
         .sensoryFeedback(.success, trigger: model.linedUp) { _, now in now }
     }
 
@@ -101,18 +101,57 @@ struct CameraScreen: View {
                     .padding(.top, 8)
             }
             if model.showsLostPlace {
-                LostPlaceBanner(pairAgain: { model.pairAgain() }, dismiss: { model.keepFilming() })
+                PairAgainBanner(title: "Lost its place", message: "Content may be off. Pair again to fix it.",
+                                pairAgain: { model.pairAgain() }, dismiss: { model.keepFilming() })
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if model.showsNotLinedUp {
+                PairAgainBanner(title: "Not lined up", message: "The headset needs to see the code again.",
+                                pairAgain: { model.pairAgain() })
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if model.showsHeadsetAway {
+                PairAgainBanner(title: "Headset away", message: "Put it on, or open its app.",
+                                pairAgain: { model.pairAgain() })
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer()
+            if model.showsMark {
+                // The camera only, with the mark: the phone is finding the
+                // room, or the first picture is on its way.
+                VStack(spacing: 20) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(.white)
+                        .accessibilityLabel(model.offersFreshStart ? "Finding the room" : "Waiting for the headset")
+                    if model.offersFreshStart {
+                        // The tracker never says it has failed: this is
+                        // what ends a search that does not end.
+                        Button("Pair again") { model.pairAgain() }
+                            .font(.outfit(15, .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 16)
+                            .frame(height: Metrics.chipHeight)
+                            .glassChip()
+                    }
+                }
+                .transition(.opacity)
+                Spacer()
+            }
             CameraBar(model: model,
                       openLibrary: { showsLibrary = true },
                       openSettings: { showsSettings = true },
                       shutter: { model.shutter(quality: quality) })
         }
         .animation(.smooth(duration: 0.3), value: model.showsLostPlace)
+        .animation(.smooth(duration: 0.3), value: model.showsNotLinedUp)
+        .animation(.smooth(duration: 0.3), value: model.showsHeadsetAway)
+        .animation(.smooth(duration: 0.3), value: model.status.stage)
         .transition(.opacity)
     }
 }
@@ -316,16 +355,19 @@ private struct LastItemButton: View {
 
 /// The phone jumped in its tracking: what is drawn may be off. A banner
 /// under the top bar, so filming, the library and settings go on.
-private struct LostPlaceBanner: View {
+private struct PairAgainBanner: View {
+    let title: LocalizedStringKey
+    let message: LocalizedStringKey
     let pairAgain: () -> Void
-    let dismiss: () -> Void
+    /// Nil where keeping on without pairing again makes no sense.
+    var dismiss: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Tile(glyph: .alert, tone: .warn, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Lost its place").font(.outfit(15, .semibold)).lineLimit(1)
-                Text("Content may be off. Pair again to fix it.")
+                Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                Text(message)
                     .font(.detail)
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -338,12 +380,14 @@ private struct LostPlaceBanner: View {
                 .padding(.horizontal, 12)
                 .frame(height: 34)
                 .background(.white.opacity(0.16), in: Capsule())
-            Button(action: dismiss) {
-                Glyph.close.view(size: 14).foregroundStyle(Palette.ink2).frame(width: 28, height: 34)
-                    .contentShape(Rectangle())
+            if let dismiss {
+                Button(action: dismiss) {
+                    Glyph.close.view(size: 14).foregroundStyle(Palette.ink2).frame(width: 28, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Keep filming")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Keep filming")
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)

@@ -35,6 +35,16 @@ public protocol PictureSink: AnyObject, Sendable {
 ///   asked, saved as a photo. A picture mostly gets here before its camera
 ///   image does, and waits for it. Until pictures arrive, the plain camera
 ///   is shown.
+/// - Coming back (PROTOCOL.md, "Keeping a pairing"): the key is kept, and
+///   once a headset has lined up with the phone's world, the tracking map
+///   and its id too. A session started from a kept map, or back from the
+///   background, finds its place in the room again; the tracker's poses
+///   say `limited` until it has, and the headset keeps its alignment for
+///   that world and draws again.
+/// - What the screen shows (PROTOCOL.md, "What the phone shows") is one
+///   stage, worked out by the core from three facts kept here (`paired`,
+///   `findingRoom`, pictures arriving) and the link's state. A new world
+///   is made in one place, `newWorld`.
 public final class LiveSession: @unchecked Sendable {
     public let statuses: AsyncStream<LiveStatus>
 
@@ -53,7 +63,10 @@ public final class LiveSession: @unchecked Sendable {
     /// The rule's numbers: the core's, or with the margin a take tries.
     private let rule: DepthRule
     private let link: PhoneLink
-    private let key = SessionKey.make()
+    private let key: String
+    private let keeper: PairingKeeping?
+    /// The map the session starts from: the one kept, for the world kept.
+    private var keptMap: Data?
     private let renderer = PictureRenderer()
     private let keyFrames = KeyFrameStore<KeyImage>()
     private let poses = PoseStore()
@@ -61,6 +74,9 @@ public final class LiveSession: @unchecked Sendable {
     private let keyFrameThread = WorkThread(name: "dev.onlooker.key-frames")
     private let pictureThread = WorkThread(name: "dev.onlooker.pictures")
     private let statusQueue = DispatchQueue(label: "dev.onlooker.status", qos: .utility)
+    /// Everything written to the keeper goes through here, in order: a
+    /// map's save and a new world's clearing of `w` cannot cross.
+    private let keepQueue = DispatchQueue(label: "dev.onlooker.keep", qos: .utility)
     private let continuation: AsyncStream<LiveStatus>.Continuation
     private let running = Atomic<Bool>(false)
     private let log = Logger(subsystem: "dev.onlooker.app", category: "session")
@@ -114,16 +130,34 @@ public final class LiveSession: @unchecked Sendable {
         var delaySum = 0.0, delayCount = 0
         var address: String?
         var pairings = 0
-        var aligned = false
         var headsetPairing: HeadsetPairing?
         var pairingURL: String?
         var linkState: PhoneLinkState?
+        /// The tracker's last words on its state, to log each change.
+        var trackingDetail: String?
+        /// The stage the last status said. Logged at each change.
+        var shownStage: PhoneStage?
         /// The person's choice: the headset is asked for its app's sound.
         var takesHeadsetSound = true
         /// The person's choice: pictures without the hands the headset draws.
         var withoutHands = false
         /// Counted since the last report (`Tuning.reportInterval`).
         var counts = Counts()
+        /// The id of the tracking map in use (PROTOCOL.md, `w`). It changes
+        /// in `newWorld` and nowhere else.
+        var world = WorldID.make()
+        /// The phone's record: a headset has said its alignment was made in
+        /// this world (its `pw`), in this run or a kept one. Only then is
+        /// there a pairing to come back to, and a map worth keeping.
+        var paired = false
+        /// The tracker is looking for its place in a map it had: started
+        /// from the kept one, or back from the background. Its own word
+        /// ends it (tracking normally); no clock does.
+        var findingRoom = false
+        /// `newWorld` asked the tracker to start afresh; frames from before
+        /// may still say it is looking for the old place.
+        var restarting = false
+        var lastMapSave = -Double.infinity
     }
 
     /// What the log reports every few seconds: the numbers a take is judged by.
@@ -169,7 +203,7 @@ public final class LiveSession: @unchecked Sendable {
     public init(profile: PhoneProfile, camera: CameraSource, microphone: MicrophoneSource? = nil,
                 library: MediaLibrary, sink: PictureSink, take: TakeLog? = nil, peopleInFront: Bool = false,
                 depth: Bool = false, depthMargin: Float? = nil, headsetHands: Bool = true,
-                controlPort: Int = 0, videoPort: Int = 0) throws {
+                keeper: PairingKeeping? = nil, controlPort: Int = 0, videoPort: Int = 0) throws {
         self.profile = profile
         self.take = take
         self.camera = camera
@@ -179,7 +213,22 @@ public final class LiveSession: @unchecked Sendable {
         self.peopleInFront = peopleInFront
         depthRule = depth
         rule = depthMargin.map(DepthRule.core.with(margin:)) ?? .core
+        self.keeper = keeper
+        let kept = keeper?.load()
+        key = kept?.key ?? SessionKey.make()
+        // A kept world is one a headset lined up with: `w` is written only
+        // then, and only with its map.
+        if let world = kept?.world, let map = keeper?.loadMap() {
+            keptMap = map
+            shared.withLock { s in
+                s.world = world
+                s.paired = true
+            }
+        } else if kept?.world != nil || (keeper != nil && kept == nil) {
+            keeper?.save(KeptPairing(key: key))
+        }
         link = try PhoneLink(controlPort: controlPort, videoPort: videoPort, now: PhoneClock.now)
+        try link.setKey(key)
         (statuses, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         shared.withLock { $0.withoutHands = !headsetHands }
         try sendDetails()
@@ -195,7 +244,23 @@ public final class LiveSession: @unchecked Sendable {
         take?.write("start", ["core": Core.version, "model": profile.identifier, "peopleInFront": peopleInFront,
                               "depth": depthRule, "margin": Double(rule.margin), "ramp": Double(rule.ramp),
                               "hands": !shared.withLock { $0.withoutHands }])
-        camera.start { [weak self] frame in self?.handOver(frame) }
+        let handler: @Sendable (CameraFrame) -> Void = { [weak self] frame in self?.handOver(frame) }
+        if let map = keptMap {
+            keptMap = nil
+            // Before the first frame can come.
+            shared.withLock { $0.findingRoom = true }
+            if camera.start(from: map, handler) {
+                log.info("starting from the kept map (\(map.count / 1024) KB)")
+                take?.write("restoring", ["bytes": map.count])
+            } else {
+                // The camera started in a world of its own.
+                log.error("the kept map could not be used; a fresh one")
+                take?.write("keptMapUnusable", ["bytes": map.count])
+                newWorld(restartTracking: false)
+            }
+        } else {
+            camera.start(handler)
+        }
         pictureThread.run { [self] in listen() }
         let thread = Thread { [weak self] in self?.videoLoop() }
         thread.name = "dev.onlooker.video"
@@ -210,6 +275,8 @@ public final class LiveSession: @unchecked Sendable {
 
     public func stop() {
         guard running.exchange(false, ordering: .relaxed) else { return }
+        // The headset shows the link lost at once, and keeps the pairing.
+        _ = try? link.sendBye(forget: false)
         camera.stop()
         microphone?.stop()
         frameThread.stop()
@@ -229,6 +296,48 @@ public final class LiveSession: @unchecked Sendable {
         do { try link.reopen() } catch {
             log.error("link not reopened: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// The person chose to pair again while the tracker is still looking
+    /// for its place: that map is given up for a fresh one, since the
+    /// headset can pair only with poses tracked normally. This is the only
+    /// thing that ends a search the tracker never finishes (ARKit does not
+    /// say it has failed). Once the place is found, pairing again keeps
+    /// the map, as at any other time.
+    public func pairAgain() {
+        guard shared.withLock({ $0.findingRoom }) else { return }
+        log.info("pairing again before the place was found; a fresh map")
+        take?.write("keptMapDropped")
+        newWorld(restartTracking: true)
+    }
+
+    /// The tracker's map is a new one: a new world id, and no headset is
+    /// lined up with it. The one place a world is made after the session
+    /// starts: a headset pairing afresh, the person giving up a search, and
+    /// a kept map that could not be used. The headset hears the new id in
+    /// the phone's details and drops an alignment made in another world.
+    private func newWorld(restartTracking: Bool) {
+        if restartTracking { camera.restartTracking() }
+        keyFrames.removeAll()
+        poses.removeAll()
+        pictureThread.run { [self] in held.removeAll() }
+        let world = shared.withLock { s -> String in
+            s.world = WorldID.make()
+            s.paired = false
+            s.findingRoom = false
+            s.restarting = restartTracking
+            s.epoch.restart()
+            s.lostPlace = false
+            // Pictures from before are of the old world.
+            s.lastPicture = -.infinity
+            s.lastMapSave = -.infinity
+            return s.world
+        }
+        // The old map is no more: `w` goes at once, so that it is never
+        // read with another world's id.
+        keepQueue.async { [keeper, key] in keeper?.save(KeptPairing(key: key)) }
+        take?.write("world", ["id": world])
+        try? sendDetails()
     }
 
     // MARK: the headset's hands
@@ -392,12 +501,38 @@ public final class LiveSession: @unchecked Sendable {
         let room = StackRoom.left()
         handleEvents(now: now)
 
-        var keyDue = false, showCamera = false, newLens = false
+        var keyDue = false, showCamera = false, newLens = false, found = false, looking = false, nothingToFind = false
+        var detailChanged: String?
         var epoch = 0, width = Tuning.defaultPictureWidth
+        let tracking = frame.tracking
         var broke: TrackingEpoch.Break?
         shared.withLock { s in
+            // Finding the room: the tracker's own word starts and ends it.
+            // While it looks, its poses say `limited` by themselves, so the
+            // headset draws nothing. No clock: it goes on looking for as
+            // long as it takes, and the person can pair again meanwhile.
+            if !frame.relocalizing { s.restarting = false }
+            if s.findingRoom {
+                if frame.tracking == .normal {
+                    s.findingRoom = false
+                    found = true
+                }
+            } else if frame.relocalizing, !s.restarting {
+                if s.paired {
+                    s.findingRoom = true
+                    looking = true
+                } else {
+                    // No headset is lined up with this map: there is no
+                    // place worth finding, and a fresh map is as good.
+                    nothingToFind = true
+                }
+            }
             if s.lens != frame.lens { s.lens = frame.lens; newLens = true }
             s.tracking = frame.tracking
+            if let detail = frame.trackingDetail, detail != s.trackingDetail {
+                s.trackingDetail = detail
+                detailChanged = detail
+            }
             s.counts.frameThreadRoom = min(s.counts.frameThreadRoom, room)
             broke = s.epoch.add(frame.position, trackingNormally: frame.tracking == .normal)
             if broke != nil {
@@ -410,6 +545,21 @@ public final class LiveSession: @unchecked Sendable {
             keyDue = frame.timestamp - s.lastKey >= Tuning.keyFrameDue
             showCamera = now - s.lastPicture > Tuning.pictureTimeout
             width = s.pictureWidth
+        }
+        if let detailChanged {
+            take?.write("tracking", at: now, ["state": detailChanged])
+        }
+        if found {
+            log.info("the place is found again")
+            take?.write("restored", at: now)
+        }
+        if looking {
+            log.info("looking for the place again (the camera was away)")
+            take?.write("lookingAgain", at: now)
+        }
+        if nothingToFind {
+            log.info("the camera was away and no headset is lined up; a fresh map")
+            newWorld(restartTracking: true)
         }
         if newLens { try? sendDetails() }
         if let d = frame.depth {
@@ -447,7 +597,7 @@ public final class LiveSession: @unchecked Sendable {
         }
         do {
             try link.sendPose(time: frame.timestamp, position: frame.position, rotation: frame.rotation,
-                              tracking: frame.tracking, epoch: epoch, isKey: isKey)
+                              tracking: tracking, epoch: epoch, isKey: isKey)
         } catch {
             log.error("pose not sent: \(String(describing: error), privacy: .public)")
         }
@@ -485,20 +635,22 @@ public final class LiveSession: @unchecked Sendable {
                 take?.write("hello", at: now, ["reset": reset])
                 if reset {
                     // A new pairing starts from a clean map, with nothing kept from before.
-                    camera.restartTracking()
-                    keyFrames.removeAll()
-                    poses.removeAll()
-                    pictureThread.run { [self] in held.removeAll() }
-                    shared.withLock { s in
-                        s.epoch.restart()
-                        s.lostPlace = false
-                        s.pairings += 1
-                        // Pictures from before are of the old pairing.
-                        s.aligned = false
-                        s.lastPicture = -.infinity
-                    }
+                    shared.withLock { $0.pairings += 1 }
+                    newWorld(restartTracking: true)
                 }
                 _ = address
+            case let .lost(_, time):
+                log.info("headset lost")
+                take?.write("lost", at: time)
+            case let .bye(_, forget, time):
+                log.info("headset closed\(forget ? ", pairing dropped" : "", privacy: .public)")
+                take?.write("bye", at: time, ["forget": forget])
+                if forget {
+                    // The headset dropped its pairing: there is none here
+                    // either, and the code shows. The world stays.
+                    shared.withLock { $0.paired = false }
+                    keepQueue.async { [keeper, key] in keeper?.save(KeptPairing(key: key)) }
+                }
             case .videoOpened:
                 log.info("video opened")
                 take?.write("videoOpen", at: now)
@@ -513,10 +665,12 @@ public final class LiveSession: @unchecked Sendable {
     /// The phone's details as they are now; the link tells the headset if
     /// they changed.
     private func sendDetails() throws {
-        let (lens, sound, withoutHands) = shared.withLock { ($0.lens, $0.takesHeadsetSound, $0.withoutHands) }
+        let (lens, sound, withoutHands, world) = shared.withLock {
+            ($0.lens, $0.takesHeadsetSound, $0.withoutHands, $0.world)
+        }
         try link.setDetails(PhoneDetails(model: profile.identifier, qrMillimetres: Tuning.qrMillimetres,
                                          leverMillimetres: profile.leverMillimetres, lens: lens, takesSound: sound,
-                                         takesDepth: depthRule, withoutHands: withoutHands))
+                                         takesDepth: depthRule, withoutHands: withoutHands, world: world))
     }
 
     // MARK: video
@@ -673,7 +827,6 @@ public final class LiveSession: @unchecked Sendable {
             ])
             shared.withLock { s in
                 s.lastPicture = now
-                s.aligned = true
                 s.pictures += 1
                 s.counts.pictures += 1
                 s.delaySum += now - time
@@ -698,6 +851,22 @@ public final class LiveSession: @unchecked Sendable {
     }
 
     // MARK: status
+
+    /// The map as it is now, kept with its world's id if that is still the
+    /// one in use and a headset is still lined up with it. The last good
+    /// map stays if ARKit gives none. The map first, then its id: an id is
+    /// never on file without its map.
+    private func saveMap(world: String) {
+        guard let keeper else { return }
+        camera.currentMap { [weak self] map in
+            guard let self, let map else { return }
+            keepQueue.async { [self] in
+                guard shared.withLock({ $0.world == world && $0.paired }) else { return }
+                keeper.saveMap(map)
+                keeper.save(KeptPairing(key: key, world: world))
+            }
+        }
+    }
 
     /// One log line with the rates a take is judged by.
     private func report(_ c: Counts, until now: Double) {
@@ -730,7 +899,28 @@ public final class LiveSession: @unchecked Sendable {
             status.tracking = s.tracking
             status.lostPlace = s.lostPlace
             status.pairings = s.pairings
-            status.aligned = s.aligned
+            // The phone's record of the pairing: set when the headset says
+            // its alignment was made in this world, and not by anything
+            // less (a kept map, pictures, a headset that says nothing).
+            if !s.paired, let linkState, linkState.linedUp(with: s.world) {
+                s.paired = true
+                s.lastMapSave = -.infinity   // its map is worth keeping from now
+                log.info("a headset is lined up with this world")
+                take?.write("paired", at: now, ["world": s.world])
+            }
+            // The stage is the core's to say (PROTOCOL.md, "What the phone
+            // shows"): one rule, from these facts and the link's state.
+            status.stage = PhoneStage.of(paired: s.paired, findingRoom: s.findingRoom,
+                                         pictures: now - s.lastPicture < Tuning.pictureTimeout,
+                                         link: linkState, world: s.world)
+            if status.stage != s.shownStage {
+                s.shownStage = status.stage
+                take?.write("screen", at: now, ["shows": String(describing: status.stage)])
+            }
+            if s.paired, !s.findingRoom, s.tracking == .normal, now - s.lastMapSave >= Tuning.mapSaveInterval {
+                s.lastMapSave = now
+                saveMap(world: s.world)
+            }
             status.headsetPairing = linkState?.headsetPairing
             if status.headsetPairing != s.headsetPairing {
                 s.headsetPairing = status.headsetPairing
@@ -753,10 +943,20 @@ public final class LiveSession: @unchecked Sendable {
                     "headset": linkState.headset != nil, "video": linkState.videoOpen,
                     "pairing": linkState.headsetPairing.map { String(describing: $0.stage) } ?? "unknown",
                     "locks": linkState.headsetPairing?.locks ?? 0,
+                    // Which of the phone's worlds its alignment is for, and
+                    // whether its app is drawing; "none" and "unknown" as said.
+                    "pairingWorld": linkState.headsetPairing?.world ?? "none",
+                    "drawing": linkState.headsetDrawing.map { $0 ? "yes" : "no" } ?? "unknown",
                     "hellos": linkState.hellos, "pings": linkState.pings, "poses": linkState.posesSent,
                     "packets": linkState.videoPackets, "dropped": linkState.videoDropped,
                     "sound": linkState.soundPackets, "soundDropped": linkState.soundDropped,
                     "reopened": linkState.socketsReopened,
+                    // Version 1: a headset gone quiet, the headset sessions
+                    // seen, and what was refused (no key, version 0, video
+                    // from an address that said no good hello).
+                    "lost": linkState.lost, "sessions": linkState.headsetSessions,
+                    "unopened": linkState.unopened, "version0": linkState.version0,
+                    "videoRefused": linkState.videoRefused,
                 ])
             }
             if now - s.counts.since >= Tuning.reportInterval {

@@ -1,23 +1,31 @@
 // The headset's side of the link. PROTOCOL.md: the headset says hello to the
 // address in the QR, pings, takes the phone's messages, and opens one TCP
-// connection to the phone for the video.
+// connection to the phone for the video. Version 1: all of it sealed with
+// keys made from the QR's `k`; a phone gone quiet is called lost, and the
+// headset calls it with hellos until it answers.
 
 #include <poll.h>
 #include <sys/socket.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 
 #include "link.hpp"
 #include "tuning.hpp"
 
 namespace onlooker::link {
 
-std::unique_ptr<HeadsetLink> HeadsetLink::open(const sockaddr_in& control, const sockaddr_in& video, double now,
-                                               std::string& error) {
+std::unique_ptr<HeadsetLink> HeadsetLink::open(const sockaddr_in& control, const sockaddr_in& video,
+                                               const std::string& key, bool resumed, double now, std::string& error) {
+    Keys keys = derive_keys(key);
+    if (!keys.valid) {
+        error = "no key: version 1 needs the QR's k";
+        return nullptr;
+    }
     Fd fd = udp_connected(control, error);
     if (!fd) return nullptr;
-    std::unique_ptr<HeadsetLink> link(new HeadsetLink(std::move(fd), video, now));
+    std::unique_ptr<HeadsetLink> link(new HeadsetLink(std::move(fd), video, keys, resumed, now));
     if (!link->waker_.valid()) {
         error = "no pipe for the link's thread";
         return nullptr;
@@ -26,8 +34,13 @@ std::unique_ptr<HeadsetLink> HeadsetLink::open(const sockaddr_in& control, const
     return link;
 }
 
-HeadsetLink::HeadsetLink(Fd control, const sockaddr_in& video, double now)
-    : control_(std::move(control)), video_address_(video), video_queue_(tuning::kVideoQueued) {
+HeadsetLink::HeadsetLink(Fd control, const sockaddr_in& video, const Keys& keys, bool resumed, double now)
+    : control_(std::move(control)),
+      video_address_(video),
+      keys_(keys),
+      resumed_(resumed),
+      sid_(random_u64()),
+      video_queue_(tuning::kVideoQueued) {
     clock_.set(now);
 }
 
@@ -113,20 +126,47 @@ HeadsetState HeadsetLink::state() {
     return s;
 }
 
-void HeadsetLink::set_pairing(int pairing, int pairings) {
+void HeadsetLink::set_pairing(int pairing, int pairings, const std::string& world) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (pairing == pairing_ && pairings == pairings_) return;
+        if (pairing == pairing_ && pairings == pairings_ && world == pairing_world_) return;
         pairing_ = pairing;
         pairings_ = pairings;
+        pairing_world_ = world;
         ping_soon_ = true;
     }
     waker_.wake();
 }
 
+void HeadsetLink::set_drawing(bool drawing) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (drawing_ == (drawing ? 1 : 0)) return;
+        drawing_ = drawing ? 1 : 0;
+        ping_soon_ = true;
+    }
+    waker_.wake();
+}
+
+void HeadsetLink::send_bye(bool forget) {
+    char text[64];
+    size_t n = 0;
+    if (onlooker_encode_bye(forget ? 1 : 0, text, sizeof text, &n) != ONLOOKER_OK) return;
+    for (int i = 0; i < tuning::kByeRepeats; i++) send_control(text, n);
+}
+
 void HeadsetLink::send_control(const char* text, size_t size) {
+    uint8_t sealed[tuning::kMaxDatagram];
+    size_t n = seal_datagram(keys_.headset_control, sid_, count_++, text, size, sealed, sizeof sealed);
     // A refused or lost datagram is the protocol's to repeat, not ours.
-    send_bytes(control_.get(), text, size);
+    if (n > 0) send_bytes(control_.get(), sealed, n);
+}
+
+void HeadsetLink::lose_phone() {
+    state_.lost = true;
+    // Hellos again until the phone answers with its info.
+    state_.has_details = false;
+    close_video_soon_ = true;
 }
 
 void HeadsetLink::run() {
@@ -135,33 +175,46 @@ void HeadsetLink::run() {
     while (running_) {
         double steady = steady_seconds();
 
-        bool has_details, ping_now;
-        int pairing, pairings;
+        bool has_details, ping_now, lost, close_now;
+        int pairing, pairings, drawing;
+        std::string pairing_world;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (heard_ && !state_.lost && steady - last_heard_ > tuning::kHeadsetLostAfter) lose_phone();
             has_details = state_.has_details;
+            lost = state_.lost;
             ping_now = ping_soon_;
             ping_soon_ = false;
+            close_now = close_video_soon_;
+            close_video_soon_ = false;
             pairing = pairing_;
             pairings = pairings_;
+            pairing_world = pairing_world_;
+            drawing = drawing_;
         }
+        if (close_now && video_) close_video(steady);
         if (!has_details && steady >= next_hello_) {
-            bool first = next_hello_ == 0;
-            onlooker_encode_hello(first ? 1 : 0, text, sizeof text, &n);
+            // The first hello asks for a clean map, unless the pairing was kept.
+            bool reset = first_hello_ && !resumed_;
+            first_hello_ = false;
+            onlooker_encode_hello(reset ? 1 : 0, text, sizeof text, &n);
             send_control(text, n);
             next_hello_ = steady + tuning::kHelloInterval;
             std::lock_guard<std::mutex> lock(mutex_);
             state_.hellos++;
         }
         if (ping_now || steady >= next_ping_) {
-            onlooker_encode_ping(ping_id_, clock_.at(steady), pairing, pairings, text, sizeof text, &n);
+            onlooker_encode_ping(ping_id_, clock_.at(steady), pairing, pairings, pairing_world.c_str(), drawing, text,
+                                 sizeof text, &n);
             send_control(text, n);
             next_ping_ = steady + (ping_id_ < tuning::kPingFastCount ? tuning::kPingFastInterval : tuning::kPingInterval);
             ping_id_++;
             std::lock_guard<std::mutex> lock(mutex_);
             state_.pings++;
         }
-        if (!video_ && steady >= next_connect_) {
+        // The phone takes the video only from the address that said hello,
+        // so wait until it has answered one.
+        if (!video_ && has_details && !lost && steady >= next_connect_) {
             video_ = tcp_connect_start(video_address_);
             connecting_ = static_cast<bool>(video_);
             connect_deadline_ = steady + tuning::kVideoConnectTimeout;
@@ -181,8 +234,12 @@ void HeadsetLink::run() {
             fds[2].events = static_cast<short>(POLLIN | (want_write ? POLLOUT : 0));
             count = 3;
         }
+        // A connection not yet allowed is no reason to wake: counting its
+        // time, long past, made this loop spin a whole core (a test, 2026-12-15).
+        bool may_connect = has_details && !lost;
         double wake = std::min({has_details ? steady + tuning::kLinkIdle : next_hello_, next_ping_,
-                                video_ ? (connecting_ ? connect_deadline_ : steady + tuning::kLinkIdle) : next_connect_});
+                                video_ ? (connecting_ ? connect_deadline_ : steady + tuning::kLinkIdle)
+                                       : (may_connect ? next_connect_ : steady + tuning::kLinkIdle)});
         int timeout = static_cast<int>(std::clamp((wake - steady) * 1000.0 + 1.0, 0.0, tuning::kLinkIdle * 1000.0));
         if (poll(fds, count, timeout) < 0 && errno != EINTR) break;
 
@@ -193,27 +250,65 @@ void HeadsetLink::run() {
 }
 
 void HeadsetLink::receive_control() {
-    char data[tuning::kMaxDatagram];
+    uint8_t data[tuning::kMaxDatagram];
+    std::string text;
     for (;;) {
         ssize_t n = recv(control_.get(), data, sizeof data, 0);
         if (n < 0) return;   // nothing more, or the phone is not there yet (refused)
         double arrival = clock_.now();
+        size_t size = static_cast<size_t>(n);
+        if (is_version0(data, size)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            state_.version0++;
+            continue;
+        }
+        uint64_t sid = 0, number = 0;
+        if (!open_datagram(keys_.phone_control, data, size, sid, number, text)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            state_.unopened++;
+            continue;
+        }
         onlooker_message m;
-        onlooker_status status = onlooker_message_decode(data, static_cast<size_t>(n), &m);
+        onlooker_status status = onlooker_message_decode(text.data(), text.size(), &m);
         std::lock_guard<std::mutex> lock(mutex_);
+        Replay::Verdict verdict = replay_.check(sid, number);
+        if (verdict == Replay::Verdict::Drop) continue;
+        if (verdict == Replay::Verdict::NewSid) {
+            state_.phone_sessions++;
+            if (state_.phone_sessions > 1) {
+                // The phone's app started again: its clock starts afresh,
+                // and it has to say its details again.
+                clock_sync_ = ClockSync();
+                state_.has_details = false;
+                next_hello_ = 0;   // at once
+            }
+        }
+        heard_ = true;
+        last_heard_ = steady_seconds();
         if (status == ONLOOKER_ERROR_FORMAT) state_.bad_messages++;
         if (status != ONLOOKER_OK) continue;
+        m.session = state_.phone_sessions;
+        if (m.type != ONLOOKER_MESSAGE_BYE) {
+            state_.lost = false;
+            state_.bye = state_.bye_forget = false;
+        }
         if (m.type == ONLOOKER_MESSAGE_INFO) {
             state_.infos++;
             if (m.has_lever && m.has_intr) state_.has_details = true;
             state_.takes_sound = m.sound != 0;
             state_.takes_depth = m.depth != 0;
             state_.no_hands = m.no_hands != 0;
+            state_.world.assign(m.world, strnlen(m.world, sizeof m.world));
         } else if (m.type == ONLOOKER_MESSAGE_PONG) {
             state_.pongs++;
             clock_sync_.add_pong(m.ts, m.pt, arrival);
         } else if (m.type == ONLOOKER_MESSAGE_POSE) {
             state_.poses++;
+        } else if (m.type == ONLOOKER_MESSAGE_BYE) {
+            state_.bye = true;
+            state_.bye_forget = m.forget != 0;
+            lose_phone();
+            waker_.wake();
         } else {
             continue;   // a headset's message: not for us
         }
@@ -234,7 +329,9 @@ void HeadsetLink::video_step(short events, double steady) {
         }
         connecting_ = false;
         written_ = 0;
-        current_.clear();
+        // The connection opens with the nonce prefix, in the clear.
+        sealer_.start(keys_.video, current_);
+        current_kind_ = Current::Start;
         std::lock_guard<std::mutex> lock(mutex_);
         video_queue_.restart();
         sound_queue_.clear();
@@ -257,21 +354,24 @@ void HeadsetLink::video_step(short events, double steady) {
     }
     if (!(events & POLLOUT)) return;
     // Write until the socket is full. A packet is taken off its queue under
-    // the lock and written outside it, whole, before the next is taken.
-    // Sound goes first: its packets are small, and a key frame would hold
-    // them back for long.
+    // the lock, sealed and written outside it, whole, before the next is
+    // taken. Sound goes first: its packets are small, and a key frame would
+    // hold them back for long.
     for (;;) {
         if (current_.empty()) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!sound_queue_.empty()) {
-                current_ = std::move(sound_queue_.front());
-                sound_queue_.pop_front();
-                current_sound_ = true;
-            } else if (video_queue_.pop(current_)) {
-                current_sound_ = false;
-            } else {
-                return;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (!sound_queue_.empty()) {
+                    plain_ = std::move(sound_queue_.front());
+                    sound_queue_.pop_front();
+                    current_kind_ = Current::Sound;
+                } else if (video_queue_.pop(plain_)) {
+                    current_kind_ = Current::Video;
+                } else {
+                    return;
+                }
             }
+            sealer_.seal(plain_.data(), plain_.size(), current_);
             written_ = 0;
         }
         long n = send_bytes(video_.get(), current_.data() + written_, current_.size() - written_);
@@ -281,13 +381,14 @@ void HeadsetLink::video_step(short events, double steady) {
         }
         written_ += static_cast<size_t>(n);
         if (written_ < current_.size()) return;
-        size_t size = current_.size();
+        Current kind = current_kind_;
+        size_t size = plain_.size();
         current_.clear();
         written_ = 0;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (current_sound_) {
+        if (kind == Current::Sound) {
             state_.sound_sent++;
-        } else {
+        } else if (kind == Current::Video) {
             state_.video_sent++;
             state_.video_bytes += size;
         }

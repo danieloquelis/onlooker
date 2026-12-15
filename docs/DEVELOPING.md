@@ -355,7 +355,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 44 tests, about 11 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 52 tests, about 40 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -487,7 +487,9 @@ The simulator has no camera to track and its models have no profile, so on
 its own it stops at the first screens. Debug builds take `-demo <screen>`,
 which opens one screen with made-up state and the iPhone 15 Pro's figures:
 `welcome`, `permissions`, `refused`, `unsupported`, `pair`, `pairCantSee`,
-`camera`, `photo`, `recording`, `lostPlace`, `library`, `settings`. A made-up
+`camera`, `photo`, `recording`, `lostPlace`, `library`, `settings`, and one
+for each stage of coming back (PROTOCOL.md, "What the phone shows"):
+`findingRoom`, `headsetAway`, `notLinedUp`, `connecting`. A made-up
 camera picture goes through the real display layer, so the blur and the
 layout are what the phone shows.
 
@@ -538,6 +540,18 @@ core/build/onlooker_fake_headset 127.0.0.1 spikes/05-hardware-encode/Captures/he
 ```
 
 Both print a summary at the end. `--control` and `--video` change the ports.
+
+Version 1 encrypts with the QR's key (PROTOCOL.md, "Version 1"). The
+stand-ins and the package's test run (`--es onlooker_debug`) share a fixed
+key, `ONLOOKER_STAND_IN_KEY` in the core's header; `--key` gives the
+stand-ins another. The iPhone app makes its own key and keeps it; started
+with `-standInKey YES` it uses the stand-ins' key for that run instead,
+and keeps nothing:
+
+```sh
+xcrun devicectl device process launch --terminate-existing \
+    --device <phone identifier> -- dev.onlooker.app -standInKey YES
+```
 The phone stand-in's summary judges the pictures' times (PROTOCOL.md, "The
 timestamp and the pose age"): how far each picture's moment is from its key
 image, key images that got two pictures or none, and whether each picture
@@ -666,8 +680,18 @@ What the lines of a picture say, the ones the judging reads:
 | Phone | `microphoneFormat` | The first block after the microphone starts or changes: its `rate`, `channels`, the time of its `first` sample, how many `samples` it has, and `latency`, what the system says the microphone's input latency is, in seconds (not taken off the times). `first` against the `microphone` line before it is how long the microphone took to start |
 | Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
 | Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
-| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background) |
+| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background); `lost`, the headset gone quiet; `sessions`, headset sessions seen; `pairingWorld`, the world the headset says its alignment was made in (`pw`; `none`: it has no alignment), and `drawing`, whether it says its app is drawing (`dr`: `yes`, `no`, or `unknown` when it has not said); `unopened`, datagrams that did not open (no key); `version0`, datagrams in version 0; `videoRefused`, video connections from an address that said no good hello |
 | Phone | `depth` | Once a second, when the camera was asked for people or depth: the person mask's size (`maskWidth`, `maskHeight`), the share of it that is a person (`personShare`), the phone's estimate of the people's distance in metres (`personDepth`, median); the scene depth's size, its value at the middle (`sceneCentre`), the shares the sensor is sure and half sure of (`sceneSure`, `sceneHalfSure`), and the sensor's distance where the mask says person (`sceneAtPeople`). -1 where there is none |
+| Phone | `tracking` | Each change in what ARKit says of its tracking and its map, as `state`: `limited.relocalizing, map extending` and the like |
+| Phone | `screen` | The stage, at each change (`shows`): `code`, `findingRoom`, `headsetAway`, `notLinedUp`, `connecting` or `receiving` (PROTOCOL.md, "What the phone shows"). The core works it out from the facts in the lines below; nothing else decides what the screen shows |
+| Phone | `restoring` | At the start: ARKit was started from the kept map, of `bytes` |
+| Phone | `keptMapUnusable` | At the start: the kept map could not be read, so a new world is made |
+| Phone | `restored` | ARKit says it tracks normally again: the search for the room is over |
+| Phone | `lookingAgain` | ARKit lost its place and looks for it in the same map (back from the background, mostly): finding the room again |
+| Phone | `keptMapDropped` | The person tapped "Pair again" while the phone was finding the room |
+| Phone | `world` | A new world was made, with its `id`: tracking started afresh, the record of the pairing dropped. The line before says why: `keptMapUnusable`, `keptMapDropped`, or `hello` with `reset`. With none of them, the camera was away with no headset lined up, so there was no place to find |
+| Phone | `paired` | A headset's ping said its alignment is for this `world`: the pairing is on record from here, and the map is kept |
+| Phone | `bye` | The headset said it is closing; `forget`: it dropped its pairing, and so does the phone |
 | Phone | `returned` | The app is in front again after the background; the link is told to make its sockets again |
 
 Take logs from a test app built before the fix of 2026-12-13 (the one on

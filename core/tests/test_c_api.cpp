@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <string>
 
 #include "onlooker/onlooker.h"
 #include "test.hpp"
@@ -217,4 +218,92 @@ TEST(c_api, picture_correction) {
     const float none[4] = {0, 0, 0, 0};
     CHECK(onlooker_picture_correction(intr, none, same, m) == ONLOOKER_ERROR_ARGUMENT);
     CHECK(onlooker_picture_correction(nullptr, same, same, m) == ONLOOKER_ERROR_ARGUMENT);
+}
+
+// PROTOCOL.md, "Keeping a pairing".
+TEST(c_api, a_kept_pairing_comes_back_for_its_world_only) {
+    onlooker_aligner* a = nullptr;
+    onlooker_tracker_profile profile;
+    onlooker_tracker_profile_quest3(&profile);
+    CHECK(onlooker_aligner_create(&profile, &a) == ONLOOKER_OK);
+    onlooker_pair_info pair{};
+    std::strcpy(pair.host, "192.0.2.7");
+    pair.port = 47800;
+    std::strcpy(pair.key, "abc123def456ghi7");
+    pair.size_mm = 50;
+    onlooker_pairing_record r{};
+    // A made-up alignment knows no world: it cannot be kept.
+    float offset[3] = {1, 2, 3};
+    char world[ONLOOKER_ID_LENGTH + 1] = "x";
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && !world[0]);   // no alignment yet
+    onlooker_aligner_force(a, 90, 1, offset, 1.0);
+    CHECK(onlooker_aligner_get_record(a, &pair, &r) == ONLOOKER_NO_RESULT);
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && !world[0]);
+
+    r.pair = pair;
+    std::strcpy(r.world, "00000000000000aa");
+    r.heading_degrees = -35.83f;
+    r.scale = 1;
+    r.offset[1] = -1.5f;
+    r.centre[2] = 0.75f;
+    CHECK(onlooker_aligner_restore(a, &r, 2.0) == ONLOOKER_OK);
+    onlooker_aligner_state s;
+    onlooker_aligner_get_state(a, &s);
+    CHECK(s.aligned && s.locked);
+    CHECK_NEAR(s.heading_degrees, -35.83, 1e-4);
+    CHECK_NEAR(s.offset[1], -1.5, 1e-6);
+    CHECK_NEAR(s.pairing_centre[2], 0.75, 1e-6);
+    onlooker_pairing_record back{};
+    CHECK(onlooker_aligner_get_record(a, &pair, &back) == ONLOOKER_OK);
+    CHECK(std::string(back.world) == "00000000000000aa" && std::string(back.pair.key) == "abc123def456ghi7");
+    CHECK_NEAR(back.heading_degrees, -35.83, 1e-4);
+    // What the pings carry as `pw`.
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && std::string(world) == "00000000000000aa");
+    char small[4];
+    CHECK(onlooker_aligner_get_world(a, small, sizeof small) == ONLOOKER_ERROR_BUFFER);
+    CHECK(onlooker_aligner_get_world(nullptr, world, sizeof world) == ONLOOKER_ERROR_ARGUMENT);
+
+    auto add = [&](const char* text, int session, double arrival) {
+        onlooker_message m;
+        CHECK(onlooker_message_decode(text, std::strlen(text), &m) == ONLOOKER_OK);
+        m.session = session;
+        CHECK(onlooker_aligner_add_message(a, &m, arrival) == ONLOOKER_OK);
+    };
+    // The same world: the alignment stays. A pong teaches the clock.
+    add(R"({"t":"info","v":1,"model":"x","qrMM":50,"lever":[47,-21,8],"intr":[1,1,1,1,4,3],"w":"00000000000000aa","pt":5})", 1, 3.0);
+    add(R"({"t":"pong","id":1,"ts":3.0,"pt":100.0})", 1, 3.01);
+    add(R"({"t":"pose","pt":100.0,"p":[1,0,0],"q":[0,0,0,1],"s":2,"e":3,"k":1})", 1, 3.02);
+    onlooker_aligner_get_state(a, &s);
+    CHECK(s.aligned && s.locked && s.clock_known && s.epoch == 3);
+
+    // The phone's app starts again: a new clock, no poses, the alignment kept.
+    add(R"({"t":"pose","pt":0.5,"p":[1,0,0],"q":[0,0,0,1],"s":1,"e":0,"k":0})", 2, 10.0);
+    onlooker_aligner_get_state(a, &s);
+    CHECK(s.aligned && s.locked && !s.clock_known && s.epoch == 0);
+
+    // ...and it found its saved map: the same world. Still kept.
+    add(R"({"t":"info","v":1,"model":"x","qrMM":50,"lever":[47,-21,8],"intr":[1,1,1,1,4,3],"w":"00000000000000aa","pt":1})", 2, 10.1);
+    onlooker_aligner_get_state(a, &s);
+    CHECK(s.aligned && s.locked);
+
+    // Another world: the phone started a fresh map. Wait for a scan.
+    add(R"({"t":"info","v":1,"model":"x","qrMM":50,"lever":[47,-21,8],"intr":[1,1,1,1,4,3],"w":"00000000000000bb","pt":2})", 2, 11.0);
+    onlooker_aligner_get_state(a, &s);
+    CHECK(!s.aligned && !s.locked && s.pairings >= 1);
+    CHECK(onlooker_aligner_get_record(a, &pair, &back) == ONLOOKER_NO_RESULT);
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && !world[0]);
+
+    // A made-up alignment (the stand-ins, the package's test run) is for
+    // whatever world the phone is in, so that the phone hears it is lined
+    // up; a new world does not drop it.
+    onlooker_aligner_force(a, 90, 1, offset, 11.5);
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && std::string(world) == "00000000000000bb");
+    add(R"({"t":"info","v":1,"model":"x","qrMM":50,"lever":[47,-21,8],"intr":[1,1,1,1,4,3],"w":"00000000000000cc","pt":3})", 2, 12.0);
+    onlooker_aligner_get_state(a, &s);
+    CHECK(s.aligned && s.locked);
+    CHECK(onlooker_aligner_get_world(a, world, sizeof world) == ONLOOKER_OK && std::string(world) == "00000000000000cc");
+
+    r.world[0] = 0;
+    CHECK(onlooker_aligner_restore(a, &r, 12.0) == ONLOOKER_ERROR_ARGUMENT);
+    onlooker_aligner_destroy(a);
 }

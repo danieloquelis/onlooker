@@ -64,8 +64,29 @@ number.
   declarations against the core's header: a changed argument list
   crashed the headset app (2026-12-15).
 
-Next, by the plan: steps 7 and 8, and step 6's open points when the user
-comes back to them.
+- **Step 7 (protocol version 1): passed on the devices** (2026-12-15;
+  PROTOCOL.md, "Version 1"). Encrypted with
+  keys made from the QR's `k`; each side keeps its pairing and comes back
+  after a restart without a scan (the headset by its saved room anchor,
+  the phone by its saved ARKit map); lost and `bye` on both sides. The
+  stand-ins and the package's test run share `ONLOOKER_STAND_IN_KEY`; the
+  iPhone app takes it with `-standInKey YES`. On the devices (2026-12-15):
+  the key keeps a stranger out, and the headset comes back after a kill
+  without a scan. The phone coming back failed there (wrong states, a
+  loading mark for good) and was built again the same day: the headset's
+  ping says which world it is lined up with (`pw`) and whether it draws
+  (`dr`), and the phone shows one stage that the core works out
+  (PROTOCOL.md, "What the phone shows"). One take with that build works:
+  the phone's app opened again shows the pictures at 2.04 s, no scan, and
+  the code never showed. Not tried on the devices: the app opened in
+  another room and "Pair again" under the loading mark, a first pairing
+  from the code with this build, more than 3 s in the background, a
+  headset that drops its pairing. Not known: why ARKit did not find a kept
+  map in 3 of 7 starts with the first build (2 of 2 found with this one).
+  `docs/bugs/step7-coming-back.md` has all of it.
+
+Next, by the plan: step 8, what step 7's take did not try, and step 6's
+open points when the user comes back to them.
 
 Nothing in `spikes/` is product code.
 

@@ -1,5 +1,6 @@
-// The wire format of docs/PROTOCOL.md, version 0: the pairing URL, the
-// control messages and the video packet header.
+// The wire format of docs/PROTOCOL.md: the pairing URL, the control
+// messages and the video packet header. Version 1 seals these (link/secure);
+// what is inside is version 0's, with `v`, `w` and `bye` added.
 
 #include <charconv>
 #include <cmath>
@@ -151,6 +152,7 @@ onlooker_status onlooker_pair_url_format(const onlooker_pair_info* info, char* b
         }
         s += "&s=";
         append_float(s, info->size_mm);
+        s += "&v=1";
         return deliver(s, buffer, capacity, written);
     });
 }
@@ -168,10 +170,18 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
         if (!t || !t->is_string()) return ONLOOKER_ERROR_FORMAT;
         const std::string& type = t->string;
 
+        // Absent is 0; anything but a whole number is not a message.
+        if (!get_int(m, "v", out->version, false)) return ONLOOKER_ERROR_FORMAT;
         if (type == "hello") {
             out->type = ONLOOKER_MESSAGE_HELLO;
             const Value* reset = m.find("reset");
             out->reset = reset && reset->type == Value::Type::Bool && reset->boolean ? 1 : 0;
+            return ONLOOKER_OK;
+        }
+        if (type == "bye") {
+            out->type = ONLOOKER_MESSAGE_BYE;
+            const Value* forget = m.find("forget");
+            out->forget = forget && forget->type == Value::Type::Bool && forget->boolean ? 1 : 0;
             return ONLOOKER_OK;
         }
         if (type == "ping" || type == "pong") {
@@ -186,6 +196,17 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
                     out->has_pairing = 1;
                     out->pairing = pairing;
                     out->pairings = pairings;
+                }
+            }
+            if (type == "ping") {
+                // Optional too: what this version cannot read is left out, not an error.
+                const Value* world = m.find("pw");
+                if (world && world->is_string() && world->string.size() <= ONLOOKER_ID_LENGTH)
+                    copy_text(world->string, out->world, sizeof out->world);
+                int drawing = 0;
+                if (m.find("dr") && get_int(m, "dr", drawing, false) && (drawing == 0 || drawing == 1)) {
+                    out->has_drawing = 1;
+                    out->drawing = drawing;
                 }
             }
             return ONLOOKER_OK;
@@ -236,6 +257,10 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             int no_hands = 0;
             if (m.find("noh") && !get_int(m, "noh", no_hands, false)) return ONLOOKER_ERROR_FORMAT;
             out->no_hands = no_hands != 0;
+            if (const Value* world = m.find("w")) {
+                if (!world->is_string() || world->string.size() > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_FORMAT;
+                copy_text(world->string, out->world, sizeof out->world);
+            }
             return ONLOOKER_OK;
         }
         return ONLOOKER_NO_RESULT;   // a message this version does not know: ignore it
@@ -244,29 +269,43 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
 
 onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, size_t* written) {
     return guarded([&] {
-        return deliver(reset ? "{\"t\":\"hello\",\"reset\":true}" : "{\"t\":\"hello\"}", buffer, capacity, written);
+        return deliver(reset ? "{\"t\":\"hello\",\"v\":1,\"reset\":true}" : "{\"t\":\"hello\",\"v\":1}", buffer,
+                       capacity, written);
     });
 }
 
-onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, char* buffer, size_t capacity,
-                                     size_t* written) {
+onlooker_status onlooker_encode_bye(int forget, char* buffer, size_t capacity, size_t* written) {
+    return guarded([&] {
+        return deliver(forget ? "{\"t\":\"bye\",\"forget\":true}" : "{\"t\":\"bye\"}", buffer, capacity, written);
+    });
+}
+
+onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, const char* world, int drawing,
+                                     char* buffer, size_t capacity, size_t* written) {
     if (!std::isfinite(ts) || pairing > ONLOOKER_PAIRING_LOCKED || (pairing >= 0 && pairings < 0))
         return ONLOOKER_ERROR_ARGUMENT;
+    if (world && std::strlen(world) > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
         std::string s = "{\"t\":\"ping\",\"id\":" + std::to_string(id) + ",\"ts\":";
         onlooker::json::append_number(s, ts, 5);
         if (pairing >= 0) s += ",\"pa\":" + std::to_string(pairing) + ",\"pn\":" + std::to_string(pairings);
+        if (world && world[0]) {
+            s += ",\"pw\":";
+            onlooker::json::append_string(s, world);
+        }
+        if (drawing >= 0) s += drawing ? ",\"dr\":1" : ",\"dr\":0";
         s += "}";
         return deliver(s, buffer, capacity, written);
     });
 }
 
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3], const float intr[6],
-                                     int sound, int depth, int no_hands, double pt, char* buffer,
-                                     size_t capacity, size_t* written) {
+                                     int sound, int depth, int no_hands, const char* world, double pt,
+                                     char* buffer, size_t capacity, size_t* written) {
     if (!model || !lever_mm || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
+    if (world && std::strlen(world) > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        std::string s = "{\"t\":\"info\",\"model\":";
+        std::string s = "{\"t\":\"info\",\"v\":1,\"model\":";
         onlooker::json::append_string(s, model);
         s += ",\"qrMM\":";
         append_float(s, qr_mm);
@@ -287,6 +326,10 @@ onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float
         if (sound) s += ",\"snd\":1";
         if (depth) s += ",\"dep\":1";
         if (no_hands) s += ",\"noh\":1";
+        if (world && world[0]) {
+            s += ",\"w\":";
+            onlooker::json::append_string(s, world);
+        }
         s += ",\"pt\":";
         onlooker::json::append_number(s, pt);
         s += '}';
@@ -326,6 +369,78 @@ onlooker_status onlooker_encode_pose(double pt, const float position[3], const f
         }
         s += "],\"s\":" + std::to_string(state) + ",\"e\":" + std::to_string(epoch) + ",\"k\":" + std::to_string(key) + "}";
         return deliver(s, buffer, capacity, written);
+    });
+}
+
+/* ------------------------------------------------------- a kept pairing */
+
+onlooker_status onlooker_pairing_record_write(const onlooker_pairing_record* r, char* buffer, size_t capacity,
+                                              size_t* written) {
+    if (!r || !memchr(r->pair.host, 0, sizeof r->pair.host) || !memchr(r->pair.key, 0, sizeof r->pair.key) ||
+        !memchr(r->world, 0, sizeof r->world))
+        return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        // Full precision: this is read back, not shown.
+        std::string s = "{\"record\":\"onlooker pairing\",\"v\":1,\"h\":";
+        onlooker::json::append_string(s, r->pair.host);
+        s += ",\"p\":" + std::to_string(r->pair.port) + ",\"k\":";
+        onlooker::json::append_string(s, r->pair.key);
+        s += ",\"s\":";
+        append_float(s, r->pair.size_mm);
+        s += ",\"w\":";
+        onlooker::json::append_string(s, r->world);
+        s += ",\"heading\":";
+        append_float(s, r->heading_degrees);
+        s += ",\"scale\":";
+        append_float(s, r->scale);
+        s += ",\"offset\":[";
+        for (int i = 0; i < 3; i++) {
+            if (i) s += ',';
+            append_float(s, r->offset[i]);
+        }
+        s += "],\"centre\":[";
+        for (int i = 0; i < 3; i++) {
+            if (i) s += ',';
+            append_float(s, r->centre[i]);
+        }
+        s += "]}";
+        return deliver(s, buffer, capacity, written);
+    });
+}
+
+onlooker_status onlooker_pairing_record_read(const char* text, size_t size, onlooker_pairing_record* out) {
+    if (!text || !out) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        *out = onlooker_pairing_record{};
+        Value m;
+        if (!onlooker::json::parse(std::string_view(text, size), m) || m.type != Value::Type::Object)
+            return ONLOOKER_ERROR_FORMAT;
+        const Value* kind = m.find("record");
+        int version = 0;
+        if (!kind || !kind->is_string() || kind->string != "onlooker pairing" || !get_int(m, "v", version, true) ||
+            version != 1)
+            return ONLOOKER_ERROR_FORMAT;
+        const Value* host = m.find("h");
+        const Value* key = m.find("k");
+        const Value* world = m.find("w");
+        const Value* offset = m.find("offset");
+        const Value* centre = m.find("centre");
+        double size_mm = 0, heading = 0, scale = 0;
+        if (!host || !host->is_string() || !key || !key->is_string() || !world || !world->is_string() ||
+            !offset || !centre || !get_int(m, "p", out->pair.port, true) || !get_number(m, "s", size_mm) ||
+            !get_number(m, "heading", heading) || !get_number(m, "scale", scale) ||
+            !get_floats(*offset, out->offset, 3) || !get_floats(*centre, out->centre, 3) ||
+            !copy_text(host->string, out->pair.host, sizeof out->pair.host) ||
+            !copy_text(key->string, out->pair.key, sizeof out->pair.key) ||
+            !copy_text(world->string, out->world, sizeof out->world))
+            return ONLOOKER_ERROR_FORMAT;
+        if (host->string.empty() || key->string.empty() || world->string.empty() || out->pair.port < 1 ||
+            out->pair.port > 65535 || !(size_mm > 0) || !(scale > 0))
+            return ONLOOKER_ERROR_FORMAT;
+        out->pair.size_mm = static_cast<float>(size_mm);
+        out->heading_degrees = static_cast<float>(heading);
+        out->scale = static_cast<float>(scale);
+        return ONLOOKER_OK;
     });
 }
 

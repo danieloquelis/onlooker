@@ -30,6 +30,7 @@ private let repository = URL(fileURLWithPath: #filePath)
 
     func pair() throws -> (PhoneLink, HeadsetLink) {
         let phone = try PhoneLink(controlPort: Self.control, videoPort: Self.video, now: now())
+        try phone.setKey("k")
         try phone.setDetails(PhoneDetails(
             model: "Test1,1", qrMillimetres: 50, leverMillimetres: [47, -21, 8],
             lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440])))
@@ -71,6 +72,7 @@ private let repository = URL(fileURLWithPath: #filePath)
     /// time on the phone's clock, and they follow one another on a track.
     @Test func soundArrivesWithItsTimes() throws {
         let phone = try PhoneLink(controlPort: Self.control, videoPort: Self.video, now: now())
+        try phone.setKey("k")
         try phone.setDetails(PhoneDetails(
             model: "Test1,1", qrMillimetres: 50, leverMillimetres: [47, -21, 8],
             lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),

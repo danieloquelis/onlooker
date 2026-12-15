@@ -54,12 +54,19 @@ extern "C" {
 
 // ---------------------------------------------------------------- headset
 
-onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
-                                             onlooker_headset_link** out, char* message, size_t capacity) {
+namespace {
+
+onlooker_status headset_create(const onlooker_pair_info* pair, int video_port, double now, bool resumed,
+                               onlooker_headset_link** out, char* message, size_t capacity) {
     copy_text("", message, capacity);
     if (!out) return ONLOOKER_ERROR_ARGUMENT;
     *out = nullptr;
     if (!pair || !std::isfinite(now) || video_port < 0 || video_port > 65535) return ONLOOKER_ERROR_ARGUMENT;
+    std::string key(pair->key, strnlen(pair->key, sizeof pair->key));
+    if (key.empty()) {
+        copy_text("no key in the pairing: version 1 needs the QR's k", message, capacity);
+        return ONLOOKER_ERROR_ARGUMENT;
+    }
     return guarded([&] {
         std::string host(pair->host, strnlen(pair->host, sizeof pair->host));
         sockaddr_in control, video;
@@ -69,12 +76,32 @@ onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int
             return ONLOOKER_ERROR_NETWORK;
         }
         std::string error;
-        auto link = onlooker::link::HeadsetLink::open(control, video, now, error);
+        auto link = onlooker::link::HeadsetLink::open(control, video, key, resumed, now, error);
         if (!link) {
             copy_text(error, message, capacity);
             return ONLOOKER_ERROR_NETWORK;
         }
         *out = new onlooker_headset_link{std::move(link)};
+        return ONLOOKER_OK;
+    });
+}
+
+}  // namespace
+
+onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
+                                             onlooker_headset_link** out, char* message, size_t capacity) {
+    return headset_create(pair, video_port, now, false, out, message, capacity);
+}
+
+onlooker_status onlooker_headset_link_create_resumed(const onlooker_pair_info* pair, int video_port, double now,
+                                                     onlooker_headset_link** out, char* message, size_t capacity) {
+    return headset_create(pair, video_port, now, true, out, message, capacity);
+}
+
+onlooker_status onlooker_headset_link_send_bye(onlooker_headset_link* link, int forget) {
+    if (!link) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->send_bye(forget != 0);
         return ONLOOKER_OK;
     });
 }
@@ -121,6 +148,13 @@ onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onl
         out->no_hands = s.no_hands;
         out->sound_sent = s.sound_sent;
         out->sound_dropped = s.sound_dropped;
+        out->lost = s.lost;
+        out->phone_sessions = s.phone_sessions;
+        copy_text(s.world, out->world, sizeof out->world);
+        out->bye = s.bye;
+        out->bye_forget = s.bye_forget;
+        out->unopened = s.unopened;
+        out->version0 = s.version0;
         return ONLOOKER_OK;
     });
 }
@@ -192,9 +226,23 @@ onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const
         details.takes_sound = d->takes_sound != 0;
         details.takes_depth = d->takes_depth != 0;
         details.no_hands = d->no_hands != 0;
+        details.world.assign(d->world, strnlen(d->world, sizeof d->world));
         link->link->set_details(details);
         return ONLOOKER_OK;
     });
+}
+
+onlooker_status onlooker_phone_link_set_key(onlooker_phone_link* link, const char* key) {
+    if (!link || !key || !key[0] || std::strlen(key) > 64) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->set_key(key);
+        return ONLOOKER_OK;
+    });
+}
+
+onlooker_status onlooker_phone_link_send_bye(onlooker_phone_link* link, int forget) {
+    if (!link) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] { return link->link->send_bye(forget != 0) ? ONLOOKER_OK : ONLOOKER_NO_RESULT; });
 }
 
 onlooker_status onlooker_phone_link_send_pose(onlooker_phone_link* link, double pt, const float position[3],
@@ -216,6 +264,7 @@ onlooker_status onlooker_phone_link_next_event(onlooker_phone_link* link, double
         out->reset = e.reset;
         copy_text(e.address, out->address, sizeof out->address);
         out->time = e.time;
+        out->forget = e.forget;
         return ONLOOKER_OK;
     });
 }
@@ -246,13 +295,45 @@ onlooker_status onlooker_phone_link_next_sound(onlooker_phone_link* link, onlook
     });
 }
 
-onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings) {
-    if (!link || pairing < ONLOOKER_PAIRING_WAITING || pairing > ONLOOKER_PAIRING_LOCKED || pairings < 0)
+onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings,
+                                                  const char* world) {
+    if (!link || pairing < ONLOOKER_PAIRING_WAITING || pairing > ONLOOKER_PAIRING_LOCKED || pairings < 0 ||
+        (world && strnlen(world, ONLOOKER_ID_LENGTH + 1) > ONLOOKER_ID_LENGTH))
         return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        link->link->set_pairing(pairing, pairings);
+        link->link->set_pairing(pairing, pairings, world ? world : "");
         return ONLOOKER_OK;
     });
+}
+
+onlooker_status onlooker_headset_link_set_drawing(onlooker_headset_link* link, int drawing) {
+    if (!link) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] {
+        link->link->set_drawing(drawing != 0);
+        return ONLOOKER_OK;
+    });
+}
+
+// ------------------------------------------------- what the phone shows
+
+int onlooker_phone_lined_up(const onlooker_phone_link_state* link, const char* world) {
+    if (!link || !world || !world[0]) return 0;
+    if (!link->headset_known || link->lost || !link->pairing_known) return 0;
+    return std::strncmp(link->pairing_world, world, sizeof link->pairing_world) == 0 ? 1 : 0;
+}
+
+// PROTOCOL.md, "What the phone shows": the first row that fits. Facts
+// only; a time is not one of them.
+onlooker_phone_stage onlooker_phone_stage_of(const onlooker_phone_facts* facts,
+                                             const onlooker_phone_link_state* link, const char* world) {
+    if (!facts || !link || !world || !facts->paired) return ONLOOKER_PHONE_CODE;
+    if (facts->finding_room) return ONLOOKER_PHONE_FINDING_ROOM;
+    bool there = link->headset_known && !link->lost;
+    if (there && link->pairing_known && !onlooker_phone_lined_up(link, world)) return ONLOOKER_PHONE_NOT_LINED_UP;
+    // Pictures arriving are a fact; "not drawing" is only what was said.
+    if (facts->pictures) return ONLOOKER_PHONE_RECEIVING;
+    if (!there || link->drawing == 0) return ONLOOKER_PHONE_HEADSET_AWAY;
+    return ONLOOKER_PHONE_CONNECTING;
 }
 
 onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooker_phone_link_state* out) {
@@ -266,6 +347,8 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->pairing_known = s.pairing_known;
         out->pairing = s.pairing;
         out->pairings = s.pairings;
+        copy_text(s.pairing_world, out->pairing_world, sizeof out->pairing_world);
+        out->drawing = s.drawing;
         out->hellos = s.hellos;
         out->pings = s.pings;
         out->poses_sent = s.poses_sent;
@@ -278,6 +361,12 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->sound_packets = s.sound_packets;
         out->sound_dropped = s.sound_dropped;
         out->sockets_reopened = s.sockets_reopened;
+        out->has_key = s.has_key;
+        out->lost = s.lost;
+        out->headset_sessions = s.headset_sessions;
+        out->unopened = s.unopened;
+        out->version0 = s.version0;
+        out->video_refused = s.video_refused;
         return ONLOOKER_OK;
     });
 }

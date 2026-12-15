@@ -7,7 +7,10 @@ import SwiftUI
 ///
 ///     xcrun simctl launch <simulator> dev.onlooker.app -demo camera
 enum Demo: String, CaseIterable {
-    case welcome, permissions, refused, unsupported, pair, pairCantSee, camera, photo, recording, lostPlace, library, settings
+    case welcome, permissions, refused, unsupported, pair, pairCantSee, camera, photo, recording, lostPlace
+    /// One for each stage that is not the code or the pictures (PROTOCOL.md, "What the phone shows").
+    case findingRoom, headsetAway, notLinedUp, connecting
+    case library, settings
 
     static var current: Demo? {
         #if DEBUG
@@ -31,6 +34,10 @@ enum Demo: String, CaseIterable {
         case .pairCantSee: .preview(.waiting, tracking: .limited)
         case .recording: .preview(recording: .init(seconds: 42, dropped: 3))
         case .lostPlace: .preview(lostPlace: true)
+        case .findingRoom: .preview(.connected(headset: "Headset"), stage: .findingRoom)
+        case .headsetAway: .preview(.waiting, stage: .headsetAway)
+        case .notLinedUp: .preview(.connected(headset: "Headset"), stage: .notLinedUp)
+        case .connecting: .preview(.connected(headset: "Headset"), stage: .connecting)
         default: .preview()
         }
     }

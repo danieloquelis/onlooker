@@ -1,5 +1,6 @@
-// The link: the two sockets of PROTOCOL.md, version 0, on either device.
-// DESIGN.md, "Link".
+// The link: the two sockets of PROTOCOL.md, version 1, on either device.
+// DESIGN.md, "Link". Everything on them is sealed with keys made from the
+// QR's `k` (secure.hpp).
 //
 // Each side runs one thread of its own. It answers what must be answered at
 // once (a pong, the phone's info), keeps the protocol's timers (hellos,
@@ -22,6 +23,7 @@
 #include "clock.hpp"
 #include "net.hpp"
 #include "onlooker/onlooker.h"
+#include "secure.hpp"
 #include "sound.hpp"
 
 namespace onlooker::link {
@@ -79,14 +81,21 @@ struct HeadsetState {
     bool takes_depth = false;   // the phone's info says so
     bool no_hands = false;      // the phone's info asks for pictures without the drawn hands
     uint64_t sound_sent = 0, sound_dropped = 0;
+    bool lost = false;          // heard once, then nothing for kHeadsetLostAfter, or a bye
+    int phone_sessions = 0;     // the phone's sids heard
+    std::string world;          // from the newest info
+    bool bye = false, bye_forget = false;
+    uint64_t unopened = 0, version0 = 0;
 };
 
 class HeadsetLink {
 public:
     // `control`: the phone's address and control port, from the QR. `video`:
     // the same address, the video port. Null and `error` on failure.
-    static std::unique_ptr<HeadsetLink> open(const sockaddr_in& control, const sockaddr_in& video, double now,
-                                             std::string& error);
+    // `key`: the QR's `k`. `resumed`: a kept pairing, so the first hello
+    // has no reset.
+    static std::unique_ptr<HeadsetLink> open(const sockaddr_in& control, const sockaddr_in& video,
+                                             const std::string& key, bool resumed, double now, std::string& error);
     ~HeadsetLink();
 
     // The oldest message not yet taken, with when it arrived on the caller's
@@ -101,18 +110,29 @@ public:
     void set_sound_delay(double seconds);
     HeadsetState state();
     // Carried by every ping from now on; a change sends one at once.
-    void set_pairing(int pairing, int pairings);
+    // `world`: the phone's world the alignment in use was made in, or empty.
+    void set_pairing(int pairing, int pairings, const std::string& world);
+    // Whether the app is drawing its frames; the same.
+    void set_drawing(bool drawing);
+    // From the caller's thread, at once (PROTOCOL.md, "Ending").
+    void send_bye(bool forget);
 
 private:
-    HeadsetLink(Fd control, const sockaddr_in& video, double now);
+    HeadsetLink(Fd control, const sockaddr_in& video, const Keys& keys, bool resumed, double now);
     void run();
     void receive_control();
     void video_step(short events, double steady);
     void close_video(double steady);
     void send_control(const char* text, size_t size);
+    // With the lock held: the phone is gone, or said bye.
+    void lose_phone();
 
     Fd control_;
     sockaddr_in video_address_;
+    const Keys keys_;
+    const bool resumed_;
+    const uint64_t sid_;
+    std::atomic<uint64_t> count_{0};   // of datagrams sent, from any thread
     Waker waker_;
     CallerClock clock_;
     std::atomic<bool> running_{true};
@@ -128,15 +148,24 @@ private:
     HeadsetState state_;
     ClockSync clock_sync_;
     int pairing_ = -1, pairings_ = 0;   // -1: not set, pings leave them out
+    std::string pairing_world_;         // empty: no alignment, pings leave it out
+    int drawing_ = -1;                  // -1: not set, pings leave it out
     bool ping_soon_ = false;
+    Replay replay_;
+    bool heard_ = false;
+    double last_heard_ = 0;   // steady clock
+    bool close_video_soon_ = false;
 
     // The thread's own.
     Fd video_;
     bool connecting_ = false;
-    std::vector<uint8_t> current_;   // the packet being written; empty between two
-    bool current_sound_ = false;
+    StreamSealer sealer_;
+    std::vector<uint8_t> current_;   // the record being written; empty between two
+    std::vector<uint8_t> plain_;     // the packet it was sealed from
+    enum class Current { Start, Video, Sound } current_kind_ = Current::Start;
     size_t written_ = 0;             // of it
     double next_connect_ = 0, connect_deadline_ = 0, next_hello_ = 0, next_ping_ = 0;
+    bool first_hello_ = true;
     int ping_id_ = 0;
 };
 
@@ -151,11 +180,12 @@ struct PhoneDetails {
     bool takes_sound = false;
     bool takes_depth = false;
     bool no_hands = false;
+    std::string world;
 
     bool operator==(const PhoneDetails& o) const {
         return model == o.model && qr_mm == o.qr_mm && std::equal(lever_mm, lever_mm + 3, o.lever_mm) &&
                has_intr == o.has_intr && std::equal(intr, intr + 6, o.intr) && takes_sound == o.takes_sound &&
-               takes_depth == o.takes_depth && no_hands == o.no_hands;
+               takes_depth == o.takes_depth && no_hands == o.no_hands && world == o.world;
     }
 };
 
@@ -164,6 +194,7 @@ struct LinkEvent {
     bool reset = false;     // hello
     std::string address;    // the headset's
     double time = 0;        // caller's clock
+    bool forget = false;    // bye
 };
 
 struct PhoneState {
@@ -172,10 +203,16 @@ struct PhoneState {
     bool video_open = false;
     bool pairing_known = false;   // from the headset's pings
     int pairing = 0, pairings = 0;
+    std::string pairing_world;    // the world its alignment was made in; empty: none
+    int drawing = -1;             // its app is drawing: 1, 0, or -1 not said
     uint64_t hellos = 0, pings = 0, poses_sent = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_packets = 0, video_bytes = 0, video_dropped = 0, bad_packets = 0;
     uint64_t sound_packets = 0, sound_dropped = 0;
     uint64_t sockets_reopened = 0;   // a listening socket died and was made again
+    bool has_key = false;
+    bool lost = false;               // heard once, then no ping for kPhoneLostAfter, or a bye
+    int headset_sessions = 0;        // the headset's sids heard
+    uint64_t unopened = 0, version0 = 0, video_refused = 0;
 };
 
 class PhoneLink {
@@ -184,6 +221,10 @@ public:
     ~PhoneLink();
 
     void set_details(const PhoneDetails& details);
+    // The QR's `k`. Nothing is taken before. Another key forgets the headset.
+    void set_key(const std::string& key);
+    // False if no headset has said hello.
+    bool send_bye(bool forget);
     // False if no headset has said hello yet.
     bool send_pose(double pt, const float position[3], const float rotation[4], int state, int epoch, int key);
     bool next_event(double now, LinkEvent& event);
@@ -211,21 +252,30 @@ private:
     bool reopen(bool control);
     void read_video();
     void close_video(bool bad);
-    void push_event(int kind, bool reset, const std::string& address);
+    void push_event(int kind, bool reset, const std::string& address, bool forget = false);
+    // Seals and sends one message to `to`, from any thread.
+    void send_sealed(const char* text, size_t size, const sockaddr_in& to);
     // With the lock held: the info for `details_`. 0 if it does not fit.
     size_t encode_info(double now, char* out, size_t capacity);
 
     Fd control_, listener_;
     const int control_port_, video_port_;
     std::atomic<bool> reopen_asked_{false};
+    std::atomic<bool> reopen_asked_video_{false};   // close the video: the key changed
     Waker waker_;
     CallerClock clock_;
     std::atomic<bool> running_{true};
     std::thread thread_;
 
+    const uint64_t sid_;
+    std::atomic<uint64_t> count_{0};   // of datagrams sent, from any thread
+
     std::mutex mutex_;   // guards everything below
+    Keys keys_;
+    Replay replay_;
     bool has_peer_ = false;
     sockaddr_in peer_{};
+    double last_ping_ = 0;   // steady clock
     bool has_details_ = false;
     PhoneDetails details_;
     int info_due_ = 0;   // pings still to be followed by an info (PROTOCOL.md, `info`)
@@ -237,8 +287,12 @@ private:
     // The thread's own.
     Fd video_;
     std::string video_peer_;
-    std::vector<uint8_t> incoming_;   // header, then header and payload
+    Key video_key_{};
+    StreamOpener opener_;
+    enum class Reading { Start, Length, Record } reading_ = Reading::Start;
+    std::vector<uint8_t> incoming_;   // what is being read: the start, a length, or a record
     size_t have_ = 0;
+    std::vector<uint8_t> packet_;     // a record, opened
 };
 
 }  // namespace onlooker::link

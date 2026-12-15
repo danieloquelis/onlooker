@@ -78,13 +78,14 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
                      "usage: %s <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms] [--sound] "
-                     "[--control port] [--video port]\n",
+                     "[--control port] [--video port] [--key k]\n",
                      argv[0]);
         return 2;
     }
     double seconds = 20, hz = 72, lead = 0.040;
     bool sound = false;
     int control_port = ONLOOKER_CONTROL_PORT, video_port = 0;
+    std::string key = ONLOOKER_STAND_IN_KEY;   // the QR's `k` (PROTOCOL.md, "Version 1")
     for (int i = 3; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
@@ -94,6 +95,7 @@ int main(int argc, char** argv) {
         else if (a == "--sound") sound = true;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
+        else if (a == "--key" && more) key = argv[++i];
         else {
             std::fprintf(stderr, "unknown option %s\n", a.c_str());
             return 2;
@@ -114,6 +116,7 @@ int main(int argc, char** argv) {
     onlooker_pair_info pair{};
     std::snprintf(pair.host, sizeof pair.host, "%s", argv[1]);
     pair.port = control_port;
+    std::snprintf(pair.key, sizeof pair.key, "%s", key.c_str());
     pair.size_mm = 50;
     char message[256];
     onlooker_headset_link* link = nullptr;
@@ -130,6 +133,8 @@ int main(int argc, char** argv) {
     onlooker_aligner_create(&profile, &aligner);
     const float no_offset[3] = {0, 0, 0};
     onlooker_aligner_force(aligner, 0, 1, no_offset, clock_now());
+    // A stand-in is always drawing.
+    onlooker_headset_link_set_drawing(link, 1);
 
     size_t next = 0;
     bool told_info = false, was_open = false;
@@ -147,6 +152,11 @@ int main(int argc, char** argv) {
         double now = clock_now();
         onlooker_message m;
         double arrival;
+        // As the package does once a frame: where the pairing stands, and
+        // for which of the phone's worlds (PROTOCOL.md, `ping`).
+        char world[ONLOOKER_ID_LENGTH + 1];
+        if (onlooker_aligner_get_world(aligner, world, sizeof world) == ONLOOKER_OK)
+            onlooker_headset_link_set_pairing(link, ONLOOKER_PAIRING_LOCKED, 1, world);
         while (onlooker_headset_link_next_message(link, now, &m, &arrival) == ONLOOKER_OK) {
             onlooker_aligner_add_message(aligner, &m, arrival);
             if (m.type == ONLOOKER_MESSAGE_INFO && m.has_lever && m.has_intr && !told_info) {

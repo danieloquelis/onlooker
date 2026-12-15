@@ -10,6 +10,8 @@ public enum Core {
 
     /// The protocol version the core speaks (PROTOCOL.md).
     public static let protocolVersion = Int(ONLOOKER_PROTOCOL_VERSION)
+    /// The key the stand-ins use (core/tools): for tests only.
+    public static let standInKey = ONLOOKER_STAND_IN_KEY
 
     /// The phone's two ports (PROTOCOL.md, "Roles").
     public static let controlPort = Int(ONLOOKER_CONTROL_PORT)

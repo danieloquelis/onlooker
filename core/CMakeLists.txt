@@ -6,7 +6,7 @@ if(NOT CMAKE_SYSTEM_NAME AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(onlooker VERSION 0.1.0 LANGUAGES CXX)
+project(onlooker VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,7 @@ add_library(onlooker STATIC
     src/link/net.cpp
     src/link/packet_queue.cpp
     src/link/phone_link.cpp
+    src/link/secure.cpp
     src/link_api.cpp
     src/picture.cpp
     src/pose_history.cpp
@@ -40,6 +41,10 @@ add_library(onlooker STATIC
     src/video/settings.cpp
     src/video_api.cpp
 )
+
+# The cipher (src/link/secure.cpp), as it comes: third_party/monocypher.
+target_sources(onlooker PRIVATE third_party/monocypher/monocypher.c)
+set_source_files_properties(third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
 
 # The video backends: one per OS, each behind its interface in src/video.
 if(APPLE)

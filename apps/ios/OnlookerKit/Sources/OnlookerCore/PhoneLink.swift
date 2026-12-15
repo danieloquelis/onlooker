@@ -19,9 +19,12 @@ public struct PhoneDetails: Equatable, Sendable {
     /// Asks the headset for pictures without the hands it draws for its
     /// wearer (docs/PROTOCOL.md, `noh`).
     public var withoutHands: Bool
+    /// The id of the phone's tracking map, 16 characters (PROTOCOL.md, `w`):
+    /// a headset keeps its alignment only for the map it was made in.
+    public var world: String
 
     public init(model: String, qrMillimetres: Float, leverMillimetres: SIMD3<Float>, lens: Lens? = nil,
-                takesSound: Bool = false, takesDepth: Bool = false, withoutHands: Bool = false) {
+                takesSound: Bool = false, takesDepth: Bool = false, withoutHands: Bool = false, world: String = "") {
         self.model = model
         self.qrMillimetres = qrMillimetres
         self.leverMillimetres = leverMillimetres
@@ -29,6 +32,7 @@ public struct PhoneDetails: Equatable, Sendable {
         self.takesSound = takesSound
         self.takesDepth = takesDepth
         self.withoutHands = withoutHands
+        self.world = world
     }
 }
 
@@ -56,6 +60,10 @@ public enum LinkEvent: Equatable, Sendable {
     case hello(address: String, reset: Bool, time: Double)
     case videoOpened(address: String, time: Double)
     case videoClosed(address: String, time: Double)
+    /// No ping from the headset for a while (PROTOCOL.md, "Version 1").
+    case lost(address: String, time: Double)
+    /// The headset closed. `forget`: it dropped the pairing too.
+    case bye(address: String, forget: Bool, time: Double)
 }
 
 /// Where the headset's pairing stands, from its pings (PROTOCOL.md, `ping`).
@@ -71,11 +79,32 @@ public struct HeadsetPairing: Equatable, Sendable {
     public var stage: Stage
     /// How many times the alignment has locked since the headset's link started.
     public var locks: Int
+    /// The id of the phone's world the headset's alignment was made in
+    /// (PROTOCOL.md, `pw`). Nil: it has no alignment.
+    public var world: String?
 
-    public init(stage: Stage, locks: Int) {
+    public init(stage: Stage, locks: Int, world: String? = nil) {
         self.stage = stage
         self.locks = locks
+        self.world = world
     }
+}
+
+/// What the phone shows, one at a time (PROTOCOL.md, "What the phone
+/// shows"). Worked out by the core from facts; no time is among them.
+public enum PhoneStage: Int32, Sendable {
+    /// No headset has lined up with the phone's world: the code.
+    case code = 0
+    /// The tracker is looking for its place in a map it had.
+    case findingRoom = 1
+    /// No headset heard, or it went quiet, said bye, or is not drawing.
+    case headsetAway = 2
+    /// The headset says it has no alignment for the phone's world.
+    case notLinedUp = 3
+    /// All is in place and no picture has come yet.
+    case connecting = 4
+    /// The headset's pictures are arriving.
+    case receiving = 5
 }
 
 /// The phone's side of the link, at a moment.
@@ -84,6 +113,10 @@ public struct PhoneLinkState: Equatable, Sendable {
     public var videoOpen: Bool
     /// Nil until the headset's pings say; a headset that never does leaves it nil.
     public var headsetPairing: HeadsetPairing?
+    /// Whether the headset's app is drawing its frames (PROTOCOL.md, `dr`):
+    /// false while it is paused or off the wearer's head. Nil until its
+    /// pings say.
+    public var headsetDrawing: Bool?
     public var hellos, pings, posesSent, badMessages: UInt64
     public var videoConnections, videoPackets, videoBytes, videoDropped, badPackets: UInt64
     /// Sound packets read, and those of them not taken in time.
@@ -91,6 +124,13 @@ public struct PhoneLinkState: Equatable, Sendable {
     /// Listening sockets that died and were made again: iOS takes them from
     /// an app that was in the background.
     public var socketsReopened: UInt64
+    /// The headset has not pinged for a while.
+    public var lost: Bool
+    /// How many runs of the headset's app have spoken to this link.
+    public var headsetSessions: Int
+    /// Datagrams that did not open with the key; of them, ones in protocol
+    /// version 0 (an app too old); video connections from someone else.
+    public var unopened, version0, videoRefused: UInt64
 }
 
 /// One packet of the headset app's sound, as the core read it. Its samples
@@ -169,6 +209,19 @@ public final class PhoneLink: @unchecked Sendable {
 
     deinit { onlooker_phone_link_destroy(handle) }
 
+    /// The pairing code's key. Nothing is taken until it is set; a new one
+    /// forgets the headset.
+    public func setKey(_ key: String) throws {
+        _ = try key.withCString { try onlooker_phone_link_set_key(handle, $0).check() }
+    }
+
+    /// Tells the headset the phone is closing. `forget`: the pairing is
+    /// dropped and the headset waits for a new scan. False if no headset.
+    @discardableResult
+    public func sendBye(forget: Bool) throws -> Bool {
+        try onlooker_phone_link_send_bye(handle, forget ? 1 : 0).check()
+    }
+
     /// Makes the link's listening sockets again. iOS takes them from an app
     /// that is not in front, and the one for video then only stops taking
     /// connections: call this when the app is in front again.
@@ -188,6 +241,7 @@ public final class PhoneLink: @unchecked Sendable {
         d.takes_sound = details.takesSound ? 1 : 0
         d.takes_depth = details.takesDepth ? 1 : 0
         d.no_hands = details.withoutHands ? 1 : 0
+        CText.write(details.world, into: &d.world)
         try onlooker_phone_link_set_details(handle, &d).check()
     }
 
@@ -209,6 +263,8 @@ public final class PhoneLink: @unchecked Sendable {
         switch e.kind {
         case Int32(ONLOOKER_LINK_HELLO.rawValue): return .hello(address: address, reset: e.reset != 0, time: e.time)
         case Int32(ONLOOKER_LINK_VIDEO_OPENED.rawValue): return .videoOpened(address: address, time: e.time)
+        case Int32(ONLOOKER_LINK_LOST.rawValue): return .lost(address: address, time: e.time)
+        case Int32(ONLOOKER_LINK_BYE.rawValue): return .bye(address: address, forget: e.forget != 0, time: e.time)
         default: return .videoClosed(address: address, time: e.time)
         }
     }
@@ -242,12 +298,55 @@ public final class PhoneLink: @unchecked Sendable {
         return PhoneLinkState(
             headset: s.headset_known != 0 ? CText.read(s.headset) : nil, videoOpen: s.video_open != 0,
             headsetPairing: s.pairing_known != 0
-                ? HeadsetPairing.Stage(rawValue: s.pairing).map { HeadsetPairing(stage: $0, locks: Int(s.pairings)) }
+                ? HeadsetPairing.Stage(rawValue: s.pairing).map {
+                    let world = CText.read(s.pairing_world)
+                    return HeadsetPairing(stage: $0, locks: Int(s.pairings), world: world.isEmpty ? nil : world)
+                }
                 : nil,
+            headsetDrawing: s.drawing < 0 ? nil : s.drawing != 0,
             hellos: s.hellos, pings: s.pings, posesSent: s.poses_sent, badMessages: s.bad_messages,
             videoConnections: s.video_connections, videoPackets: s.video_packets, videoBytes: s.video_bytes,
             videoDropped: s.video_dropped, badPackets: s.bad_packets,
             soundPackets: s.sound_packets, soundDropped: s.sound_dropped,
-            socketsReopened: s.sockets_reopened)
+            socketsReopened: s.sockets_reopened, lost: s.lost != 0, headsetSessions: Int(s.headset_sessions),
+            unopened: s.unopened, version0: s.version0, videoRefused: s.video_refused)
+    }
+}
+
+public extension PhoneStage {
+    /// The stage for these facts and the link's state: the core's rule
+    /// (`onlooker_phone_stage_of`). `paired`: the phone's own record that a
+    /// headset has lined up with `world`. `findingRoom`: the tracker is
+    /// looking for its place in a map it had. `link` nil: no link to ask.
+    static func of(paired: Bool, findingRoom: Bool, pictures: Bool, link: PhoneLinkState?, world: String) -> PhoneStage {
+        var facts = onlooker_phone_facts(paired: paired ? 1 : 0, finding_room: findingRoom ? 1 : 0,
+                                         pictures: pictures ? 1 : 0)
+        var state = link?.forTheCore ?? onlooker_phone_link_state()
+        if link == nil { state.drawing = -1 }
+        let stage = world.withCString { onlooker_phone_stage_of(&facts, &state, $0) }
+        return PhoneStage(rawValue: Int32(stage.rawValue)) ?? .code
+    }
+}
+
+public extension PhoneLinkState {
+    /// A headset is there and says its alignment was made in `world`
+    /// (`onlooker_phone_lined_up`): the moment the phone records that it is
+    /// paired for that world.
+    func linedUp(with world: String) -> Bool {
+        var state = forTheCore
+        return world.withCString { onlooker_phone_lined_up(&state, $0) } != 0
+    }
+
+    /// The part of the state the core's stage rule reads, as the core has it.
+    fileprivate var forTheCore: onlooker_phone_link_state {
+        var s = onlooker_phone_link_state()
+        s.headset_known = headset != nil ? 1 : 0
+        s.lost = lost ? 1 : 0
+        s.pairing_known = headsetPairing != nil ? 1 : 0
+        s.pairing = headsetPairing?.stage.rawValue ?? 0
+        s.pairings = Int32(headsetPairing?.locks ?? 0)
+        CText.write(headsetPairing?.world ?? "", into: &s.pairing_world)
+        s.drawing = headsetDrawing.map { $0 ? 1 : 0 } ?? -1
+        return s
     }
 }

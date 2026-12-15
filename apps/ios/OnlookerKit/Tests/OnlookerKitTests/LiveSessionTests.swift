@@ -8,6 +8,10 @@ import Testing
 
 /// A camera that makes up grey frames, 60 a second unless told, standing in one
 /// place and turning about the vertical at `turning` radians a second.
+///
+/// It can do what ARKit does with a map (docs/bugs/step7-coming-back.md):
+/// look for its place and find it, look and never find it, be taken away
+/// and come back looking, and fail to read a kept map.
 private final class FakeCamera: CameraSource, @unchecked Sendable {
     let times = Mutex<[Double]>([])
     let restarts = Atomic<Int>(0)
@@ -16,10 +20,19 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
     private let turning: Float
     private let rate: Double
 
-    /// `rate`: frames a second.
-    init(turning: Float = 0, rate: Double = 60) {
+    private let findsAfter: Double?
+    private let mapUsable: Bool
+    /// Looking for its place, and when it will find it (nil: never by itself).
+    private let looking = Mutex<(on: Bool, until: Double?)>((false, nil))
+
+    /// `rate`: frames a second. `findsAfter`: started from a kept map, the
+    /// seconds before it finds its place; nil, it goes on looking, as ARKit
+    /// does when it cannot. `mapUsable` false: a kept map that cannot be read.
+    init(turning: Float = 0, rate: Double = 60, findsAfter: Double? = 0, mapUsable: Bool = true) {
         self.turning = turning
         self.rate = rate
+        self.findsAfter = findsAfter
+        self.mapUsable = mapUsable
         var made: CVPixelBuffer?
         CVPixelBufferCreate(nil, 1920, 1440, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
@@ -34,17 +47,40 @@ private final class FakeCamera: CameraSource, @unchecked Sendable {
                 let now = PhoneClock.now
                 let first = times.withLock { list -> Double in list.append(now); return list[0] }
                 let turn = simd_quatf(angle: turning * Float(now - first), axis: [0, 1, 0])
+                let relocalizing = looking.withLock { l -> Bool in
+                    if l.on, let until = l.until, now >= until { l = (false, nil) }
+                    return l.on
+                }
                 handler(CameraFrame(
                     timestamp: now, image: image.buffer, transform: simd_float4x4(turn),
                     lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),
-                    tracking: .normal))
+                    tracking: relocalizing ? .limited : .normal, relocalizing: relocalizing))
                 Thread.sleep(forTimeInterval: 1.0 / rate)
             }
         }
     }
 
+    func start(from map: Data, _ handler: @escaping @Sendable (CameraFrame) -> Void) -> Bool {
+        if mapUsable { looking.withLock { $0 = (true, findsAfter.map { PhoneClock.now + $0 }) } }
+        start(handler)
+        return mapUsable
+    }
+
+    /// A map whenever asked, as ARKit gives once its map is good.
+    func currentMap(_ done: @escaping @Sendable (Data?) -> Void) { done(Data([7, 7, 7])) }
+
     func stop() { running.store(false, ordering: .relaxed) }
-    func restartTracking() { restarts.add(1, ordering: .relaxed) }
+
+    /// A fresh map tracks normally at once, and ends any search.
+    func restartTracking() {
+        restarts.add(1, ordering: .relaxed)
+        looking.withLock { $0 = (false, nil) }
+    }
+
+    /// The camera was taken away and is back (the app was in the
+    /// background): it looks for its place until `find`.
+    func interrupt() { looking.withLock { $0 = (true, nil) } }
+    func find() { looking.withLock { $0 = (false, nil) } }
 
     /// The times of the key frames made so far: by the session's rule, a
     /// frame at least `Tuning.keyFrameDue` after the last key frame.
@@ -135,6 +171,18 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
     }
 }
 
+/// The next status that fits, taking statuses as they come (two a second)
+/// for `seconds` at most; nil if none did. `pump` runs before each.
+private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within seconds: Double,
+                    pump: () throws -> Void = {}, where fits: (LiveStatus) -> Bool) async throws -> LiveStatus? {
+    let began = PhoneClock.now
+    while PhoneClock.now - began < seconds {
+        try pump()
+        if let status = await statuses.next(), fits(status) { return status }
+    }
+    return nil
+}
+
 @Suite(.serialized) struct LiveSessionTests {
     @Test func picturesArriveAndRecord() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -144,7 +192,8 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
         let log = try #require(TakeLog(folder: folder.appending(path: "Logs")))
         let session = try LiveSession(profile: profile, camera: camera, library: try MediaLibrary(folder: folder),
-                                      sink: sink, take: log, controlPort: 48_810, videoPort: 48_811)
+                                      sink: sink, take: log, keeper: PairingInMemory(KeptPairing(key: "k")),
+                                      controlPort: 48_810, videoPort: 48_811)
         session.start()
         defer { session.stop() }
 
@@ -180,20 +229,20 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         }
         try await Task.sleep(for: .milliseconds(200))
         let composited = sink.shown.load(ordering: .relaxed) - before
-        var aligned = false
-        for await status in session.statuses {
-            if status.aligned { aligned = true; break }
-        }
-        #expect(aligned)
+        // Pictures alone are not a pairing: the headset has not said it is
+        // lined up with this world, so the code stays.
+        var statuses = session.statuses.makeAsyncIterator()
+        #expect(await statuses.next()?.stage == .code)
 
-        // The headset's pairing, from its pings, reaches the status.
-        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1))
-        var pairing: HeadsetPairing?
-        for await status in session.statuses {
-            try headset.drainMessages(now: PhoneClock.now)
-            if let p = status.headsetPairing { pairing = p; break }
+        // The headset's pairing, from its pings, reaches the status, and
+        // its word that the lock is for this world ends the code.
+        let world = try headset.state().world
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: world))
+        let paired = try await status(&statuses, within: 3, pump: { try headset.drainMessages(now: PhoneClock.now) }) {
+            $0.stage != .code
         }
-        #expect(pairing == HeadsetPairing(stage: .locked, locks: 1))
+        #expect(paired?.headsetPairing == HeadsetPairing(stage: .locked, locks: 1, world: world))
+        #expect(paired?.stage == .connecting || paired?.stage == .receiving)
         let video = await session.stopRecording()
 
         // 90 frames sent over 3 s; the plain camera stops once they arrive.
@@ -236,7 +285,7 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         let log = try #require(TakeLog(folder: folder.appending(path: "Logs")))
         let session = try LiveSession(profile: profile, camera: FakeCamera(), microphone: microphone,
                                       library: try MediaLibrary(folder: folder), sink: CountingSink(), take: log,
-                                      controlPort: 48_830, videoPort: 48_831)
+                                      keeper: PairingInMemory(KeptPairing(key: "k")), controlPort: 48_830, videoPort: 48_831)
         session.start()
         defer { session.stop() }
         let code = PairingCode(host: "127.0.0.1", port: 48_830, key: "k", sizeMillimetres: 50)
@@ -303,7 +352,7 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         let port = rate == 30 ? 48_840 : 48_842
         let session = try LiveSession(profile: profile, camera: FakeCamera(rate: rate),
                                       library: try MediaLibrary(folder: folder), sink: CountingSink(),
-                                      controlPort: port, videoPort: port + 1)
+                                      keeper: PairingInMemory(KeptPairing(key: "k")), controlPort: port, videoPort: port + 1)
         session.start()
         defer { session.stop() }
         let code = PairingCode(host: "127.0.0.1", port: port, key: "k", sizeMillimetres: 50)
@@ -317,12 +366,296 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
             try await Task.sleep(for: .milliseconds(10))
         }
         // The made-up camera sleeps between frames, so it is a little slow.
-        #expect(Double(poses) > rate * 1.5)
+        #expect(Double(poses) > rate * 1.5, "\(poses) poses, \(keys) key poses in 2 s")
         if rate == 30 {
             #expect(keys == poses)
         } else {
             #expect(abs(Double(keys) - Double(poses) / 2) <= Double(poses) * 0.1)
         }
+    }
+
+    // Coming back (PROTOCOL.md, "Keeping a pairing" and "What the phone
+    // shows"). Each of these failed on the devices or by reading the code
+    // before 2026-12-15 (docs/bugs/step7-coming-back.md).
+
+    /// A session with what a kept pairing leaves behind, and a headset that
+    /// comes back to it.
+    private func keptSession(camera: FakeCamera, keeper: PairingInMemory, port: Int) throws -> LiveSession {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
+        return try LiveSession(profile: profile, camera: camera, library: try MediaLibrary(folder: folder),
+                               sink: CountingSink(), keeper: keeper, controlPort: port, videoPort: port + 1)
+    }
+
+    private func kept(world: String) -> PairingInMemory {
+        PairingInMemory(KeptPairing(key: "k", world: world), map: Data([1, 2, 3]))
+    }
+
+    private func comingBack(to port: Int) throws -> HeadsetLink {
+        try HeadsetLink(pairing: PairingCode(host: "127.0.0.1", port: port, key: "k", sizeMillimetres: 50),
+                        videoPort: port + 1, resumed: true, now: PhoneClock.now)
+    }
+
+    /// The app starts again with a kept pairing: the same key, the kept
+    /// world in its details, never the code; finding the room first, with
+    /// poses that say `limited` until the tracker has found its place.
+    @Test func aKeptPairingComesBackWithoutTheCode() async throws {
+        let profile = try #require(PhoneProfile.profile(for: "iPhone16,1"))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The first run makes a key and keeps it, and nothing else.
+        let first = PairingInMemory()
+        do {
+            _ = try LiveSession(profile: profile, camera: FakeCamera(), library: try MediaLibrary(folder: folder),
+                                sink: CountingSink(), keeper: first, controlPort: 48_852, videoPort: 48_853)
+        }
+        #expect(first.load()?.key.isEmpty == false && first.load()?.world == nil)
+
+        let keeper = kept(world: "00000000000000aa")
+        let session = try keptSession(camera: FakeCamera(findsAfter: 1.5), keeper: keeper, port: 48_850)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        #expect(await statuses.next()?.stage == .findingRoom)
+        let seen = Mutex<[PhoneStage]>([])
+        let watch = Task { [statuses] in
+            var statuses = statuses
+            while let status = await statuses.next() { seen.withLock { $0.append(status.stage) } }
+        }
+        defer { watch.cancel() }
+
+        // A headset with the kept key hears the kept world, and says its
+        // alignment is for it.
+        let headset = try comingBack(to: 48_850)
+        try headset.setDrawing(true)
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000aa"))
+        var normal = 0, limited = 0
+        let began = PhoneClock.now
+        while PhoneClock.now - began < 3 {
+            let got = try headset.drainPoses(now: PhoneClock.now)
+            normal += got.normal
+            limited += got.poses - got.normal
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(try headset.state().world == "00000000000000aa")
+        // Looking for 1.5 s, then found: limited until then, then normal.
+        #expect(limited > 50 && normal > 50)
+        let stages = seen.withLock { $0 }
+        // The mark while it looks; then the headset is waited for, with no
+        // pictures yet in this test. Never the code.
+        #expect(!stages.contains(.code), "\(stages)")
+        #expect(stages.first == .findingRoom && stages.last == .connecting, "\(stages)")
+    }
+
+    /// A map alone is not a pairing. A phone that was never paired kept its
+    /// map and came back to a loading mark and no code.
+    @Test func aMapIsKeptOnlyOnceAHeadsetIsLinedUp() async throws {
+        let keeper = PairingInMemory(KeptPairing(key: "k"))
+        let session = try keptSession(camera: FakeCamera(), keeper: keeper, port: 48_860)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        // Tracking normally, with a map to give, and nobody paired: nothing kept.
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(keeper.load()?.world == nil && keeper.loadMap() == nil)
+        #expect(await statuses.next()?.stage == .code)
+
+        // A headset that is there and silent about its pairing changes nothing.
+        let headset = try comingBack(to: 48_860)
+        let still = try await status(&statuses, within: 1.5, pump: { try headset.drainMessages(now: PhoneClock.now) }) {
+            $0.stage != .code
+        }
+        #expect(still == nil)
+        #expect(keeper.load()?.world == nil)
+
+        // Lined up with this world: the pairing is on record, and its map kept.
+        let world = try headset.state().world
+        try headset.setDrawing(true)
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: world))
+        let paired = try await status(&statuses, within: 3, pump: { try headset.drainMessages(now: PhoneClock.now) }) {
+            $0.stage == .connecting
+        }
+        #expect(paired != nil)
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(keeper.load()?.world == world && keeper.loadMap() == Data([7, 7, 7]))
+    }
+
+    /// The headset's word decides, and silence is not "locked": nobody
+    /// there, not drawing, without alignment, lined up, gone quiet. Each
+    /// its own stage, and none of them the code.
+    @Test func whatTheHeadsetSaysDecidesTheStage() async throws {
+        let session = try keptSession(camera: FakeCamera(), keeper: kept(world: "00000000000000bb"), port: 48_854)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        var headset: HeadsetLink?
+        func next(_ wanted: PhoneStage, within seconds: Double = 3) async throws -> LiveStatus? {
+            try await status(&statuses, within: seconds, pump: { _ = try headset?.drainPoses(now: PhoneClock.now) }) {
+                $0.stage == wanted
+            }
+        }
+        // The room is found at once, and no headset has spoken: away. Before
+        // 2026-12-15 this was a loading mark for good.
+        #expect(try await next(.headsetAway) != nil)
+
+        // It is there, and its app does not draw: off the wearer's head, its
+        // link still pinging "locked".
+        headset = try comingBack(to: 48_854)
+        try headset?.setDrawing(false)
+        try headset?.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000bb"))
+        #expect(try await next(.connecting, within: 1.5) == nil)
+        #expect(try await next(.headsetAway) != nil)
+
+        // Worn again, lined up with this world: only the pictures are missing.
+        try headset?.setDrawing(true)
+        #expect(try await next(.connecting) != nil)
+
+        // No alignment, or one made in another world: pairing again is offered.
+        try headset?.setPairing(HeadsetPairing(stage: .waiting, locks: 1))
+        #expect(try await next(.notLinedUp) != nil)
+        try headset?.setPairing(HeadsetPairing(stage: .locked, locks: 2, world: "00000000000000cc"))
+        #expect(try await next(.connecting, within: 1.5) == nil)
+        try headset?.setPairing(HeadsetPairing(stage: .locked, locks: 3, world: "00000000000000bb"))
+        #expect(try await next(.connecting) != nil)
+
+        // Its app is gone without a word: away again, once the link calls it lost.
+        headset = nil
+        #expect(try await next(.headsetAway, within: 6) != nil)
+    }
+
+    /// A tracker that never finds its place is waited for, with no limit;
+    /// pairing again is what ends it: the kept map is given up for a fresh
+    /// one, the code shows, and the headset hears the new world.
+    @Test func pairingAgainEndsASearchThatNeverDoes() async throws {
+        let keeper = kept(world: "00000000000000cc")
+        let camera = FakeCamera(findsAfter: nil)
+        let session = try keptSession(camera: camera, keeper: keeper, port: 48_856)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        let headset = try comingBack(to: 48_856)
+        try headset.setDrawing(true)
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000cc"))
+        var normal = 0
+        let began = PhoneClock.now
+        while PhoneClock.now - began < 2 {
+            normal += try headset.drainPoses(now: PhoneClock.now).normal
+            #expect(await statuses.next()?.stage == .findingRoom)
+        }
+        #expect(normal == 0)   // still looking: nothing for the headset to draw from
+        #expect(try headset.state().world == "00000000000000cc")
+
+        session.pairAgain()
+        let code = try await status(&statuses, within: 2, pump: { normal += try headset.drainPoses(now: PhoneClock.now).normal }) {
+            $0.stage == .code
+        }
+        #expect(code != nil)
+        let after = PhoneClock.now
+        while PhoneClock.now - after < 1 {
+            normal += try headset.drainPoses(now: PhoneClock.now).normal
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(camera.restarts.load(ordering: .relaxed) == 1)
+        #expect(keeper.load()?.world == nil && keeper.load()?.key == "k")
+        #expect(try headset.state().world != "00000000000000cc")
+        #expect(normal > 30)
+        // Asked again with nothing to find, it does nothing.
+        session.pairAgain()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(camera.restarts.load(ordering: .relaxed) == 1)
+    }
+
+    /// The app in the background loses its camera. Back in front, the
+    /// tracker looks for its place in the same map: the same stage as
+    /// after a restart, the same world, and no new map behind the app's back.
+    @Test func backFromTheBackgroundIsTheSameSearch() async throws {
+        let keeper = kept(world: "00000000000000dd")
+        let camera = FakeCamera()
+        let session = try keptSession(camera: camera, keeper: keeper, port: 48_862)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        let headset = try comingBack(to: 48_862)
+        try headset.setDrawing(true)
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000dd"))
+        let pump = { _ = try headset.drainPoses(now: PhoneClock.now) }
+        #expect(try await status(&statuses, within: 3, pump: pump) { $0.stage == .connecting } != nil)
+
+        camera.interrupt()
+        #expect(try await status(&statuses, within: 2, pump: pump) { $0.stage == .findingRoom } != nil)
+        _ = try headset.drainPoses(now: PhoneClock.now)
+        try await Task.sleep(for: .milliseconds(300))
+        let looking = try headset.drainPoses(now: PhoneClock.now)
+        #expect(looking.poses > 5 && looking.normal == 0)
+
+        camera.find()
+        #expect(try await status(&statuses, within: 2, pump: pump) { $0.stage == .connecting } != nil)
+        #expect(try headset.state().world == "00000000000000dd")
+        #expect(camera.restarts.load(ordering: .relaxed) == 0)
+    }
+
+    /// The same, with no headset lined up: there is no place worth finding,
+    /// so the tracker starts a fresh map at once and the code stays.
+    @Test func backFromTheBackgroundUnpairedStartsAFreshMap() async throws {
+        let camera = FakeCamera()
+        let session = try keptSession(camera: camera, keeper: PairingInMemory(KeptPairing(key: "k")), port: 48_864)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        let headset = try comingBack(to: 48_864)
+        var world = ""
+        for _ in 0..<100 where world.isEmpty {
+            try headset.drainMessages(now: PhoneClock.now)
+            world = try headset.state().world
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!world.isEmpty)
+        camera.interrupt()
+        let seen = try await status(&statuses, within: 2, pump: { try headset.drainMessages(now: PhoneClock.now) }) {
+            $0.stage != .code
+        }
+        #expect(seen == nil)   // never the loading mark: nothing to come back to
+        #expect(camera.restarts.load(ordering: .relaxed) == 1)
+        #expect(try headset.state().world != world)
+    }
+
+    /// A kept map that cannot be read starts a world of its own. The app
+    /// took it for the kept one and said the place was found.
+    @Test func aKeptMapThatCannotBeReadIsANewWorld() async throws {
+        let keeper = kept(world: "00000000000000ee")
+        let session = try keptSession(camera: FakeCamera(mapUsable: false), keeper: keeper, port: 48_866)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        let headset = try comingBack(to: 48_866)
+        try headset.setDrawing(true)
+        // The headset still has its alignment for the old world, and says so.
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000ee"))
+        let other = try await status(&statuses, within: 2, pump: { try headset.drainMessages(now: PhoneClock.now) }) {
+            $0.stage != .code
+        }
+        #expect(other == nil)
+        #expect(try headset.state().world != "00000000000000ee" && !(try headset.state().world.isEmpty))
+        #expect(keeper.load()?.world == nil)
+    }
+
+    /// The headset drops its pairing and says so (`bye` with `forget`):
+    /// the phone has none either, and shows the code.
+    @Test func aHeadsetThatForgetsBringsTheCodeBack() async throws {
+        let keeper = kept(world: "00000000000000ff")
+        let session = try keptSession(camera: FakeCamera(), keeper: keeper, port: 48_868)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        let headset = try comingBack(to: 48_868)
+        try headset.setDrawing(true)
+        try headset.setPairing(HeadsetPairing(stage: .locked, locks: 1, world: "00000000000000ff"))
+        let pump = { _ = try headset.drainPoses(now: PhoneClock.now) }
+        #expect(try await status(&statuses, within: 3, pump: pump) { $0.stage == .connecting } != nil)
+        try headset.sendBye(forget: true)
+        #expect(try await status(&statuses, within: 3) { $0.stage == .code } != nil)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(keeper.load()?.world == nil && keeper.load()?.key == "k")
     }
 
     @Test func photoOfThePicture() async throws {

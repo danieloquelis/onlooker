@@ -1,3 +1,4 @@
+import OnlookerCore
 import OnlookerKit
 import os
 import SwiftUI
@@ -97,11 +98,17 @@ final class AppModel {
             let hands = defaults.string(forKey: PreferenceKey.headsetHands).flatMap(HeadsetHands.init) ?? .hidden
             if peopleInFront { extras.insert(.people) }
             if depth { extras.formUnion([.people, .scene]) }
+            // The key and the tracking map, kept so that the headset can come back without a scan.
+            // `-standInKey YES` at launch: the stand-ins' key, kept for that run only (DEVELOPING.md).
+            let keeper: PairingKeeping? = defaults.bool(forKey: "standInKey")
+                ? PairingInMemory(KeptPairing(key: Core.standInKey))
+                : try? PairingStore(folder: URL.applicationSupportDirectory.appending(path: "Pairing"))
             let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate, extras: extras),
                                           microphone: PhoneMicrophone(),
                                           library: library, sink: display, take: TakeLog(),
                                           peopleInFront: peopleInFront, depth: depth,
-                                          depthMargin: margin.metres, headsetHands: hands == .shown)
+                                          depthMargin: margin.metres, headsetHands: hands == .shown,
+                                          keeper: keeper)
             camera = CameraModel(session: session, library: library)
             session.start()
         } catch {

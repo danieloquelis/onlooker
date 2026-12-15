@@ -13,11 +13,15 @@ public final class HeadsetLink: @unchecked Sendable {
         public var soundSent: UInt64
         /// The phone asked for pictures without the drawn hands.
         public var withoutHands: Bool
+        /// The id of the phone's tracking map, from its details.
+        public var world: String
     }
 
     private let handle: OpaquePointer
 
-    public init(pairing: PairingCode, videoPort: Int = 0, now: Double) throws {
+    /// `resumed`: a headset coming back to a kept pairing, whose first
+    /// hello asks for no clean map (`onlooker_headset_link_create_resumed`).
+    public init(pairing: PairingCode, videoPort: Int = 0, resumed: Bool = false, now: Double) throws {
         var info = onlooker_pair_info()
         CText.write(pairing.host, into: &info.host)
         CText.write(pairing.key, into: &info.key)
@@ -25,7 +29,8 @@ public final class HeadsetLink: @unchecked Sendable {
         info.size_mm = pairing.sizeMillimetres
         var made: OpaquePointer?
         let (status, message) = CText.withMessage { buffer, capacity in
-            onlooker_headset_link_create(&info, Int32(videoPort), now, &made, buffer, capacity)
+            resumed ? onlooker_headset_link_create_resumed(&info, Int32(videoPort), now, &made, buffer, capacity)
+                    : onlooker_headset_link_create(&info, Int32(videoPort), now, &made, buffer, capacity)
         }
         try status.check(message)
         guard let made else { throw OnlookerError(ONLOOKER_ERROR_INTERNAL) }
@@ -45,17 +50,20 @@ public final class HeadsetLink: @unchecked Sendable {
     }
 
     /// Takes the phone's messages waiting, as `drainMessages` does, and
-    /// counts the poses among them and how many of those are key poses.
-    public func drainPoses(now: Double) throws -> (poses: Int, keys: Int) {
-        var poses = 0, keys = 0
+    /// counts the poses among them, how many of those are key poses, and
+    /// how many say the phone tracks normally.
+    @discardableResult
+    public func drainPoses(now: Double) throws -> (poses: Int, keys: Int, normal: Int) {
+        var poses = 0, keys = 0, normal = 0
         var message = onlooker_message()
         var arrival = 0.0
         while try onlooker_headset_link_next_message(handle, now, &message, &arrival).check() {
             guard message.type == ONLOOKER_MESSAGE_POSE.rawValue else { continue }
             poses += 1
             if message.key != 0 { keys += 1 }
+            if message.state == TrackingState.normal.rawValue { normal += 1 }
         }
-        return (poses, keys)
+        return (poses, keys, normal)
     }
 
     /// One whole packet, its 24-byte header included. False if it was left out.
@@ -76,15 +84,30 @@ public final class HeadsetLink: @unchecked Sendable {
         }
     }
 
-    /// Where the pairing stands, carried by the pings.
+    /// Where the pairing stands and which of the phone's worlds its
+    /// alignment is for, carried by the pings.
     public func setPairing(_ pairing: HeadsetPairing) throws {
-        try onlooker_headset_link_set_pairing(handle, pairing.stage.rawValue, Int32(pairing.locks)).check()
+        _ = try (pairing.world ?? "").withCString {
+            try onlooker_headset_link_set_pairing(handle, pairing.stage.rawValue, Int32(pairing.locks), $0).check()
+        }
+    }
+
+    /// Whether the headset's app is drawing its frames, carried by the pings.
+    public func setDrawing(_ drawing: Bool) throws {
+        _ = try onlooker_headset_link_set_drawing(handle, drawing ? 1 : 0).check()
+    }
+
+    /// Tells the phone the headset's app is closing. `forget`: it drops
+    /// the pairing, and the phone shows its code again.
+    public func sendBye(forget: Bool) throws {
+        _ = try onlooker_headset_link_send_bye(handle, forget ? 1 : 0).check()
     }
 
     public func state() throws -> State {
         var s = onlooker_headset_link_state()
         try onlooker_headset_link_get_state(handle, &s).check()
         return State(hasDetails: s.has_details != 0, videoOpen: s.video_open != 0, poses: s.poses, videoSent: s.video_sent,
-                     takesSound: s.takes_sound != 0, soundSent: s.sound_sent, withoutHands: s.no_hands != 0)
+                     takesSound: s.takes_sound != 0, soundSent: s.sound_sent, withoutHands: s.no_hands != 0,
+                     world: CText.read(s.world))
     }
 }

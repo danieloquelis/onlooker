@@ -51,7 +51,7 @@ typedef enum onlooker_status {
 } onlooker_status;
 
 /* The protocol version this library speaks. */
-#define ONLOOKER_PROTOCOL_VERSION 0
+#define ONLOOKER_PROTOCOL_VERSION 1
 /* Ports on the phone (PROTOCOL.md, "Roles"). */
 #define ONLOOKER_CONTROL_PORT 47800
 #define ONLOOKER_VIDEO_PORT 47801
@@ -84,8 +84,17 @@ typedef enum onlooker_message_type {
     ONLOOKER_MESSAGE_PING = 2,    /* headset to phone */
     ONLOOKER_MESSAGE_INFO = 3,    /* phone to headset */
     ONLOOKER_MESSAGE_PONG = 4,    /* phone to headset */
-    ONLOOKER_MESSAGE_POSE = 5     /* phone to headset */
+    ONLOOKER_MESSAGE_POSE = 5,    /* phone to headset */
+    ONLOOKER_MESSAGE_BYE = 6      /* either way (version 1) */
 } onlooker_message_type;
+
+/* The length of a sid or a world id as text, without the nul (PROTOCOL.md,
+ * "Version 1"). */
+#define ONLOOKER_ID_LENGTH 16
+
+/* The key the stand-ins and the package's test run use when none is given.
+ * For tests only: a real phone makes a random one for each pairing. */
+#define ONLOOKER_STAND_IN_KEY "standinstandin00"
 
 /* One decoded control message. Only the fields of its type are set; the rest
  * are zero. Positions and rotations are as sent, in phone space. */
@@ -112,6 +121,16 @@ typedef struct onlooker_message {
     int pairings;        /* ping: locks since the link started */
     int depth;           /* info: 1 if the phone takes frames that carry distances */
     int no_hands;        /* info: 1 if the phone wants pictures without the hands the headset draws */
+    int version;         /* hello, info: `v`; 0 if absent */
+    char world[ONLOOKER_ID_LENGTH + 1]; /* info: the phone's world id `w`. ping: `pw`, the world the
+                                          * headset's alignment was made in. Empty if absent */
+    int forget;          /* bye: the sender drops the pairing */
+    int has_drawing;     /* ping: the headset said whether its app is drawing (`dr`) */
+    int drawing;         /* ping: 1 drawing, 0 paused or off the wearer's head */
+    /* Set by the link, not sent: which of the sender's runs this came from,
+     * counting from 1. It goes up when the sender's app starts again (a new
+     * sid). 0 from the decoder alone. */
+    int session;
 } onlooker_message;
 
 /* Where the headset's pairing stands (PROTOCOL.md, `ping`). */
@@ -130,21 +149,26 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
  * `written` (optional) gets its length without the nul, or on
  * ONLOOKER_ERROR_BUFFER the size needed. */
 
-/* Headset to phone. */
+/* Headset to phone. Carries `v: 1`. */
 onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, size_t* written);
+/* Either way. */
+onlooker_status onlooker_encode_bye(int forget, char* buffer, size_t capacity, size_t* written);
 /* `pairing` (onlooker_pairing) and `pairings` are sent as `pa` and `pn`;
- * a negative `pairing` leaves both out. */
-onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, char* buffer, size_t capacity,
-                                     size_t* written);
+ * a negative `pairing` leaves both out. `world`: the world id the
+ * headset's alignment was made in, sent as `pw`; null or empty leaves it
+ * out. `drawing`: 1 or 0, sent as `dr`; negative leaves it out. */
+onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairings, const char* world, int drawing,
+                                     char* buffer, size_t capacity, size_t* written);
 
 /* Phone to headset. Positions and rotations in phone space; `lever_mm` in
  * millimetres; `intr` may be null before the first camera frame. `sound`
  * and `depth`: 1 if the phone takes sound packets, and frames that carry
  * distances. `no_hands`: 1 if it wants pictures without the hands the
- * headset draws. */
+ * headset draws. `world`: the phone's world id, or null or empty to leave
+ * it out. Carries `v: 1`. */
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3],
-                                     const float intr[6], int sound, int depth, int no_hands, double pt,
-                                     char* buffer, size_t capacity, size_t* written);
+                                     const float intr[6], int sound, int depth, int no_hands, const char* world,
+                                     double pt, char* buffer, size_t capacity, size_t* written);
 onlooker_status onlooker_encode_pong(int id, double ts, double pt, char* buffer, size_t capacity,
                                      size_t* written);
 onlooker_status onlooker_encode_pose(double pt, const float position[3], const float rotation[4],
@@ -450,8 +474,9 @@ onlooker_status onlooker_video_frame_unmap(const onlooker_video_frame* frame);
 
 /* ------------------------------------------------------------- the link */
 
-/* The two channels of PROTOCOL.md, version 0, on either device: control
- * over UDP, video over TCP. Each link runs one thread of its own, which
+/* The two channels of PROTOCOL.md, version 1, on either device: control
+ * over UDP, video over TCP, both encrypted with keys made from the QR's
+ * `k`. A datagram or a video record that does not open is dropped. Each link runs one thread of its own, which
  * answers at once what must be answered at once (pongs, the phone's info),
  * keeps the protocol's timers (hellos, pings, reconnecting the video) and
  * notes when each message arrived. The caller polls for the rest.
@@ -467,7 +492,9 @@ onlooker_status onlooker_video_frame_unmap(const onlooker_video_frame* frame);
 typedef enum onlooker_link_event_kind {
     ONLOOKER_LINK_HELLO = 1,          /* phone: a headset said hello; `reset` asks for a clean map */
     ONLOOKER_LINK_VIDEO_OPENED = 2,   /* phone: a headset opened the video connection */
-    ONLOOKER_LINK_VIDEO_CLOSED = 3    /* phone: it closed, or sent a bad header and was closed */
+    ONLOOKER_LINK_VIDEO_CLOSED = 3,   /* phone: it closed, or sent a bad header and was closed */
+    ONLOOKER_LINK_LOST = 4,           /* phone: no ping for 3 s; a hello or ping that opens ends it */
+    ONLOOKER_LINK_BYE = 5             /* phone: the headset said bye; `forget`: drop the pairing */
 } onlooker_link_event_kind;
 
 typedef struct onlooker_link_event {
@@ -475,6 +502,7 @@ typedef struct onlooker_link_event {
     int reset;              /* hello */
     char address[64];       /* the headset's */
     double time;            /* the caller's clock */
+    int forget;             /* bye */
 } onlooker_link_event;
 
 /* ---- the headset's side */
@@ -497,6 +525,13 @@ typedef struct onlooker_headset_link_state {
     uint64_t sound_dropped;     /* blocks left out: no connection, no room, or the clocks not yet known */
     int takes_depth;            /* the phone's info says it takes frames that carry distances */
     int no_hands;               /* the phone's info asks for pictures without the hands the headset draws */
+    int lost;                   /* heard from the phone once, and not for the lost time since (or it said bye) */
+    int phone_sessions;         /* the phone's runs heard so far: 2 or more means its app started again */
+    char world[ONLOOKER_ID_LENGTH + 1]; /* the phone's world id, from its newest info */
+    int bye;                    /* the phone said bye, and nothing since */
+    int bye_forget;             /* that bye asked to drop the pairing */
+    uint64_t unopened;          /* datagrams that did not open with the key: another phone, or a wrong key */
+    uint64_t version0;          /* version 0 messages, in the clear: the phone's app is too old */
 } onlooker_headset_link_state;
 
 /* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
@@ -504,9 +539,19 @@ typedef struct onlooker_headset_link_state {
  * arrive, pings, and the video connection, retried every second.
  * `video_port` 0 is the protocol's. `now` is the headset's clock.
  * ONLOOKER_ERROR_NETWORK if the address is not usable; `message` (optional)
- * says why. To pair with another phone, destroy it and make a new one. */
+ * says why. To pair with another phone, destroy it and make a new one.
+ * ONLOOKER_ERROR_ARGUMENT if `pair` has no key: version 1 needs one. */
 onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
                                              onlooker_headset_link** out, char* message, size_t capacity);
+/* The same for a pairing kept from before the app started again
+ * (onlooker_pairing_record): the first hello has no reset, so the phone
+ * keeps its map. */
+onlooker_status onlooker_headset_link_create_resumed(const onlooker_pair_info* pair, int video_port, double now,
+                                                     onlooker_headset_link** out, char* message,
+                                                     size_t capacity);
+/* Sends `bye` three times at once (PROTOCOL.md, "Ending"). `forget`: the
+ * phone should drop the pairing too. */
+onlooker_status onlooker_headset_link_send_bye(onlooker_headset_link* link, int forget);
 void onlooker_headset_link_destroy(onlooker_headset_link* link);
 
 /* The oldest message from the phone not yet taken (info, pong, pose), and
@@ -548,12 +593,22 @@ onlooker_status onlooker_headset_link_set_sound_delay(onlooker_headset_link* lin
 
 onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onlooker_headset_link_state* out);
 
-/* Where the pairing stands (onlooker_pairing), and how many times the
- * alignment has locked: carried by every ping, and a ping goes at once when
- * either changes. Until this is called, pings carry neither. Call it once a
- * frame with the aligner's state. ONLOOKER_ERROR_ARGUMENT for a pairing
- * outside the enum or a negative count. */
-onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings);
+/* Where the pairing stands (onlooker_pairing), how many times the
+ * alignment has locked, and the phone's world the alignment in use was
+ * made in (onlooker_aligner_get_world; null or empty: there is none):
+ * carried by every ping, and a ping goes at once when any of them changes.
+ * Until this is called, pings carry none. Call it once a frame with the
+ * aligner's state. ONLOOKER_ERROR_ARGUMENT for a pairing outside the enum,
+ * a negative count or a world longer than an id. */
+onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings,
+                                                  const char* world);
+
+/* Whether the headset's app is drawing its frames: 0 while it is paused or
+ * the headset is off the wearer's head. Carried by every ping (`dr`), and
+ * a ping goes at once when it changes. The link's own thread goes on
+ * pinging while the app does not draw, so without this the phone cannot
+ * tell. Until it is called, pings do not say. */
+onlooker_status onlooker_headset_link_set_drawing(onlooker_headset_link* link, int drawing);
 
 /* ---- the phone's side */
 
@@ -569,6 +624,7 @@ typedef struct onlooker_phone_details {
     int takes_sound;        /* 1: tell the headset to send its app's sound (onlooker_phone_link_next_sound) */
     int takes_depth;        /* 1: tell the headset to put its content's distances in the frames */
     int no_hands;           /* 1: ask the headset for pictures without the hands it draws for the wearer */
+    char world[ONLOOKER_ID_LENGTH + 1]; /* the world id of the phone's map; empty: none sent */
 } onlooker_phone_details;
 
 typedef struct onlooker_phone_link_state {
@@ -578,6 +634,8 @@ typedef struct onlooker_phone_link_state {
     int pairing_known;      /* the headset's pings say where its pairing stands */
     int pairing;            /* onlooker_pairing, from its latest ping */
     int pairings;           /* locks since its link started, from its latest ping */
+    char pairing_world[ONLOOKER_ID_LENGTH + 1]; /* the world its alignment was made in (`pw`); empty: it has none */
+    int drawing;            /* its app is drawing: 1, 0, or -1 if its pings do not say */
     uint64_t hellos, pings, poses_sent, bad_messages;
     uint64_t video_connections, video_packets, video_bytes;
     uint64_t video_dropped;     /* packets not taken in time, and the frames after them until a key frame */
@@ -585,7 +643,42 @@ typedef struct onlooker_phone_link_state {
     uint64_t sound_packets;     /* sound packets read */
     uint64_t sound_dropped;     /* of those, not taken in time: the oldest go */
     uint64_t sockets_reopened;  /* a listening socket died (the system took it) and was made again */
+    int has_key;            /* onlooker_phone_link_set_key was called; nothing is taken before */
+    int lost;               /* a headset was heard, and no ping for the lost time since (or it said bye) */
+    int headset_sessions;   /* the headset's runs heard so far: 2 or more means its app started again */
+    uint64_t unopened;      /* datagrams that did not open with the key */
+    uint64_t version0;      /* version 0 messages, in the clear: the headset's app is too old */
+    uint64_t video_refused; /* video connections from an address that has not said hello */
 } onlooker_phone_link_state;
+
+/* ---- what the phone shows (PROTOCOL.md, "What the phone shows") */
+
+typedef enum onlooker_phone_stage {
+    ONLOOKER_PHONE_CODE = 0,            /* no headset has lined up with the phone's world: the code */
+    ONLOOKER_PHONE_FINDING_ROOM = 1,    /* the tracker is looking for its place in a map it had */
+    ONLOOKER_PHONE_HEADSET_AWAY = 2,    /* no pictures, and no headset heard, or gone quiet, or not drawing */
+    ONLOOKER_PHONE_NOT_LINED_UP = 3,    /* the headset is there and says it has no alignment for the phone's world */
+    ONLOOKER_PHONE_CONNECTING = 4,      /* all is in place and no picture has come yet */
+    ONLOOKER_PHONE_RECEIVING = 5        /* the headset's pictures are arriving */
+} onlooker_phone_stage;
+
+/* The facts the stage is worked out from. None of them is a time. */
+typedef struct onlooker_phone_facts {
+    int paired;         /* the phone's own record: a headset has lined up with the world the phone is in */
+    int finding_room;   /* the phone's tracker is looking for its place in a map it had */
+    int pictures;       /* the headset's pictures are arriving */
+} onlooker_phone_facts;
+
+/* 1 if the link's state says a headset is there (heard, and not lost) and
+ * its alignment was made in `world`, else 0. The phone sets its record
+ * (onlooker_phone_facts.paired) when this is first 1 for its world. */
+int onlooker_phone_lined_up(const onlooker_phone_link_state* link, const char* world);
+
+/* The stage for `facts`, the link's state and the phone's world id: the
+ * first row that fits in PROTOCOL.md's table. A pure function. Null
+ * arguments give ONLOOKER_PHONE_CODE. */
+onlooker_phone_stage onlooker_phone_stage_of(const onlooker_phone_facts* facts,
+                                             const onlooker_phone_link_state* link, const char* world);
 
 /* Listens on both ports (0: the protocol's). `now` is the phone's clock: the
  * one its camera frames are stamped with, which pongs and info carry.
@@ -597,6 +690,15 @@ void onlooker_phone_link_destroy(onlooker_phone_link* link);
 /* Copied. Hellos are answered only once these are set; set them again when
  * the lens is known. */
 onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const onlooker_phone_details* details);
+
+/* The key the QR shows (`k`). Nothing is taken until it is set. Setting
+ * another one forgets the headset: it must scan the new code. */
+onlooker_status onlooker_phone_link_set_key(onlooker_phone_link* link, const char* key);
+
+/* Sends `bye` three times at once to the headset that said hello last.
+ * `forget`: the headset should drop the pairing too. ONLOOKER_NO_RESULT if
+ * no headset has said hello. */
+onlooker_status onlooker_phone_link_send_bye(onlooker_phone_link* link, int forget);
 
 /* Makes the link's two listening sockets again on their ports, on its own
  * thread, within a moment. For a system that takes an app's sockets while
@@ -815,6 +917,45 @@ typedef struct onlooker_aligner_state {
 } onlooker_aligner_state;
 
 onlooker_status onlooker_aligner_get_state(const onlooker_aligner* aligner, onlooker_aligner_state* out);
+
+/* ---- keeping a pairing (PROTOCOL.md, "Keeping a pairing") */
+
+/* What the headset keeps so that it can come back after its app starts
+ * again, without a scan. The alignment is in headset space, which is the
+ * room anchor's frame: the wrapper keeps the anchor itself, beside this. */
+typedef struct onlooker_pairing_record {
+    onlooker_pair_info pair;    /* the phone's address, port, key, and the code's size */
+    char world[ONLOOKER_ID_LENGTH + 1]; /* the phone's world id the alignment was made in */
+    float heading_degrees;
+    float scale;
+    float offset[3];
+    float centre[3];            /* where the pairing was, headset space */
+} onlooker_pairing_record;
+
+/* The aligner's locked alignment as a record for `pair`.
+ * ONLOOKER_NO_RESULT if it is not locked, or the phone has sent no world
+ * id: such an alignment cannot be used again. */
+onlooker_status onlooker_aligner_get_record(const onlooker_aligner* aligner, const onlooker_pair_info* pair,
+                                            onlooker_pairing_record* out);
+
+/* The phone's world id the alignment in use was made in, nul-terminated:
+ * what the headset's pings carry as `pw` (onlooker_headset_link_set_pairing).
+ * Empty while there is no alignment, and after the phone has named another
+ * world. Unlike the record, it is also there while pairing again, when the
+ * old alignment is still in use. ONLOOKER_ERROR_BUFFER if it does not fit. */
+onlooker_status onlooker_aligner_get_world(const onlooker_aligner* aligner, char* out, size_t capacity);
+
+/* A record as text to keep in a file, nul-terminated, and back.
+ * ONLOOKER_ERROR_FORMAT if the text is not a record of this version. */
+onlooker_status onlooker_pairing_record_write(const onlooker_pairing_record* record, char* buffer,
+                                              size_t capacity, size_t* written);
+onlooker_status onlooker_pairing_record_read(const char* text, size_t size, onlooker_pairing_record* out);
+
+/* Locks the aligner at a kept alignment, for the phone's world in the
+ * record. If the phone's info then names another world, the aligner drops
+ * the alignment and waits for a scan. */
+onlooker_status onlooker_aligner_restore(onlooker_aligner* aligner, const onlooker_pairing_record* record,
+                                         double now);
 
 /* ------------------------------------------------------------ pictures */
 

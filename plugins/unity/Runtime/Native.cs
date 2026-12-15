@@ -21,7 +21,7 @@ namespace Onlooker
         ErrorNetwork = -6,
     }
 
-    internal enum MessageType { Hello = 1, Ping = 2, Info = 3, Pong = 4, Pose = 5 }
+    internal enum MessageType { Hello = 1, Ping = 2, Info = 3, Pong = 4, Pose = 5, Bye = 6 }
 
     internal enum EventKind { Fit = 0, Lock = 1, Check = 2, Repair = 3 }
 
@@ -63,10 +63,16 @@ namespace Onlooker
         public int pairings;
         public int depth;
         public int no_hands;
+        public int version;
+        public fixed byte world[17];   // ONLOOKER_ID_LENGTH + 1
+        public int forget;
+        public int has_drawing;
+        public int drawing;
+        public int session;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct HeadsetLinkState
+    internal unsafe struct HeadsetLinkState
     {
         public int has_details;
         public int video_open;
@@ -82,6 +88,24 @@ namespace Onlooker
         public ulong sound_sent, sound_dropped;
         public int takes_depth;
         public int no_hands;
+        public int lost;
+        public int phone_sessions;
+        public fixed byte world[17];
+        public int bye;
+        public int bye_forget;
+        public ulong unopened;
+        public ulong version0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct PairingRecord
+    {
+        public PairInfo pair;
+        public fixed byte world[17];
+        public float heading_degrees;
+        public float scale;
+        public fixed float offset[3];
+        public fixed float centre[3];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -205,6 +229,8 @@ namespace Onlooker
     internal static unsafe class Native
     {
         const string Lib = "onlooker";
+        /// ONLOOKER_ID_LENGTH: a world id as text, without the nul.
+        public const int IdLength = 16;
 
         [DllImport(Lib)] public static extern IntPtr onlooker_version();
 
@@ -213,7 +239,7 @@ namespace Onlooker
         // Messages, encoded again for the take log.
         [DllImport(Lib)] public static extern Status onlooker_encode_pose(double pt, float* position, float* rotation, int state, int epoch, int key, byte* buffer, UIntPtr capacity, UIntPtr* written);
         [DllImport(Lib)] public static extern Status onlooker_encode_pong(int id, double ts, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
-        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, byte* world, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
         // The depth experiment: a distance as the level that carries it.
@@ -228,7 +254,11 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_sound(IntPtr link, double now, double sampleTime, int rate, int channels, float* samples, UIntPtr frames);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_sound_delay(IntPtr link, double seconds);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_get_state(IntPtr link, HeadsetLinkState* state);
-        [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings);
+        // `world`: nul-terminated, IdLength characters at most; null for none.
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings, byte* world);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_set_drawing(IntPtr link, int drawing);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_create_resumed(PairInfo* pair, int videoPort, double now, IntPtr* link, byte* message, UIntPtr capacity);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_send_bye(IntPtr link, int forget);
 
         // The encoder.
         [DllImport(Lib)] public static extern Status onlooker_encoder_create(EncoderSettings* settings, IntPtr* encoder, byte* message, UIntPtr capacity);
@@ -253,6 +283,11 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_aligner_force(IntPtr aligner, float headingDegrees, float scale, float* offset, double now);
         [DllImport(Lib)] public static extern Status onlooker_aligner_next_event(IntPtr aligner, AlignerEvent* ev);
         [DllImport(Lib)] public static extern Status onlooker_aligner_get_state(IntPtr aligner, AlignerState* state);
+        [DllImport(Lib)] public static extern Status onlooker_aligner_get_record(IntPtr aligner, PairInfo* pair, PairingRecord* record);
+        [DllImport(Lib)] public static extern Status onlooker_aligner_get_world(IntPtr aligner, byte* world, UIntPtr capacity);
+        [DllImport(Lib)] public static extern Status onlooker_aligner_restore(IntPtr aligner, PairingRecord* record, double now);
+        [DllImport(Lib)] public static extern Status onlooker_pairing_record_write(PairingRecord* record, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_pairing_record_read(byte* text, UIntPtr size, PairingRecord* record);
         [DllImport(Lib)] public static extern Status onlooker_aligner_picture(IntPtr aligner, double contentTime, double framePeriod, double after, double leastGap, Picture* picture);
 
         public static string Text(byte* bytes, int capacity)

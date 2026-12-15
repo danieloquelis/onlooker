@@ -10,6 +10,7 @@
 #pragma once
 
 #include <deque>
+#include <string>
 #include <vector>
 
 #include "alignment.hpp"
@@ -121,6 +122,18 @@ public:
     // A made-up alignment, locked at once. For tests without a QR.
     void force(const Alignment& alignment, double now);
 
+    // The phone's app started again: its clock and poses start afresh. The
+    // alignment stays, until the phone names another world (set_world).
+    void restart_phone();
+    // The phone's world id, from its info. An alignment made in another
+    // world is dropped, and the aligner waits for a scan. Empty: the phone
+    // does not say, and nothing is dropped.
+    void set_world(const std::string& world);
+    // The world the alignment was made in; empty if none is known.
+    const std::string& aligned_world() const { return aligned_world_; }
+    // A kept alignment, locked at once, for `world` (PROTOCOL.md, "Keeping a pairing").
+    void restore(const Alignment& alignment, Vec3 centre, const std::string& world, double now);
+
     bool next_event(AlignerEvent& event);
     const AlignerState& state() const { return state_; }
     const ClockSync& clock() const { return clock_; }
@@ -195,6 +208,10 @@ private:
     std::deque<double> checks_;
     int miss_streak_ = 0;
     double miss_since_ = 0;
+
+    std::string world_;           // the phone's, from its newest info
+    std::string aligned_world_;   // the one the alignment was made in
+    bool forced_ = false;         // the alignment is made up (force), for any world
 
     AlignerState state_;
     std::deque<AlignerEvent> events_;

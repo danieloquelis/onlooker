@@ -217,7 +217,7 @@ preview and recording on the phone. Content always drawn in front of the
 camera image.
 
 Not in: depth, sound, the moving mode, encoding without a copy, output to a
-screen, other engines, headsets or phones. (Depth and sound were built
+screen, other engines, headsets or phones, several phones at once. (Depth and sound were built
 ahead of steps 7 and 8, on the user's word of 2026-12-13: phase 2, items 1
 and 2, both done.)
 
@@ -232,7 +232,7 @@ when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
 | 4 | **Unity package.** First the unknowns listed in DESIGN.md, then the package | A new, empty project with the package added and no scene changes builds an app that pairs with the spike 5 phone app and sends the picture. The bench is no worse than spike 5's table | Headset; the user for one pairing |
 | 5 | **iPhone app.** Mockups of its screens first, then the app, with photos as well as video | It pairs with the Unity package's test app (the spike 5 headset app is off the headset since 2026-12-08), shows 30 pictures a second, its recording plays and a photo saves | Phone; the user for one pairing |
 | 6 | **Together** | One take with the user. 30 frames a second, none lost. Content stays on a fast hand in every frame (proposed 2026-12-13, to be confirmed: within 2 cm at 1 m/s or faster). Pairing within 8 s. A re-scan 2 m from the pairing spot is within 5 cm. Judged by `tools/take.py` from both devices' take logs | The user |
-| 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A second phone on the network cannot join | Both devices |
+| 7 | **Protocol version 1**: version, key, losing and regaining the link | Kill either app during a take and start it again: the picture returns without a new scan. A phone on the network without the key cannot join. One phone at a time: pairing another replaces it | Both devices |
 | 8 | **Installed, not coded.** | The package added by Git URL to a project that is not ours (one of Meta's samples) works with no edits. The README's three steps are true | The user |
 
 Steps 4 and 5 do not depend on each other. Their parts that need no core
@@ -287,6 +287,26 @@ when they are chosen. Proposed, for the user to decide: judge step 6
 without the hand mark, and keep the offset as a known flaw of "Shown".
 Next after step 6: steps 7 and 8.
 
+**Step 7, 2026-12-15:** built (PROTOCOL.md, "Version 1"), on the user's
+word, with encryption (their choice: encrypt in version 1). Tested on the
+Mac: the core's tests (119, also under ASan and TSan), the stand-ins
+against each other, the iPhone app's package tests (52), and both apps
+build. On the devices the same day: a phone without the key cannot join,
+and the headset comes back after a kill without a scan. The phone coming
+back failed: its states were wrong and its loading mark could stay for
+good (`docs/bugs/step7-coming-back.md`). Its states were built again (one
+stage from the core, the headset saying which world it is lined up with
+and whether it draws; PROTOCOL.md, "What the phone shows"). **The check
+on the devices passed with that build (2026-12-15, 16:06):** the phone's
+app closed and opened again showed the pictures at 2.04 s without a scan;
+the headset's app closed and opened again, the pictures 0.8 s after its
+hello; back from 3 s in the background, the pictures 1.4 s after the
+return, twice; the code never showed. Not tried: the app opened in another
+room and "Pair again" under the loading mark; a first pairing from the
+code with this build; a longer time in the background; a headset that
+drops its pairing (the bug page, "The take"). Several phones at once is
+not in version 1 (the user, 2026-12-15): phase 2, item 6.
+
 ### 2. Quality
 
 In this order:
@@ -337,6 +357,15 @@ In this order:
 3. The moving mode: correcting the phone's pose while it is carried.
 4. Encoding on the headset without the copy through memory.
 5. Saved layers for post-production, output to a screen.
+6. Several phones at once, each filming from its own angle (the user,
+   2026-12-15). Each phone shows its own code and gets its own key and
+   alignment; all of them align to the one room anchor. The headset
+   renders, copies and encodes one view per phone, and keeps a list of
+   pairings. The protocol needs little or no change: each phone already
+   has its own link. First, measure: the headset already runs at about
+   25 frames a second with one phone against a stand-in, and two
+   encodes at once on the Quest 3 are not measured. Not decided: how
+   many phones.
 
 Open measurement, to run at some point: one pairing, five minutes of walking
 the phone round the whole room, the QR shown again at the end. It says how

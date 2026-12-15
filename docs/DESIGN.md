@@ -516,21 +516,57 @@ Until version 1 (step 7), the link reports what it knows: whether the
 phone's details have arrived, whether video is connected, and counts. The
 wrappers show those; `lost` needs the timeouts version 1 adds.
 
-**Coming back after a restart. Proposed for step 7** (PROTOCOL.md, "Version
-1"; spike 6 in FINDINGS.md has the numbers). What is the same on every
-device goes in the core; what depends on the device's tracker goes in its
-wrapper, as everywhere else ("Conventions").
+**Coming back after a restart. Built for step 7** (2026-12-15;
+PROTOCOL.md, "Version 1"; spike 6 in FINDINGS.md has the numbers). On the
+devices the headset came back after a kill without a scan. The phone's
+side was built twice: the first build's states were wrong
+(`docs/bugs/step7-coming-back.md`), and the second, described here, is
+tested on the Mac only. What is the same on every device goes in the core;
+what depends on the device's tracker goes in its wrapper, as everywhere
+else ("Conventions").
 
 | Part | Where |
 |---|---|
-| The key, the cipher, the `sid` and counters, the timers for lost, `bye`, the states | Core |
+| The key, the cipher, the `sid` and counters, the timers for lost, `bye` | Core |
+| What the phone shows: one stage, worked out from facts by one rule (`onlooker_phone_stage_of`; PROTOCOL.md, "What the phone shows") | Core |
+| The facts: whether a headset lined up with this world (from the headset's own word, `pw`), whether the tracker is finding its place, whether pictures arrive | Each phone app |
 | The pairing record: the key, the alignment, the phone's `w`, the phone's address. The core gives it as bytes and takes it back | Core |
 | Keeping those bytes in a file | Each wrapper |
 | A room reference that outlives the app: the Quest's saved spatial anchor (`SaveAnchorAsync`, SDK 210), the iPhone's saved ARKit map | Each wrapper |
-| Waiting for ARKit to settle before the poses say `s: 2` (3 s, proposed) | iPhone app |
+| Waiting for ARKit to find its place before the poses say `s: 2`: tracking `normal`, ARKit's own word, no timer. The search has no limit; the person ends one that does not end ("Pair again", which gives the kept map up) | iPhone app |
+| Whether the app is drawing (`dr`): not paused, and the headset on a head (`OVRPlugin.userPresent`) | Unity package |
 
-A wrapper whose platform cannot keep a room reference says so to the core,
-and a restart then needs a scan, as in version 0. Whether ARCore can keep
+As built: the package's `Keep.cs` writes the anchor's id and the core's
+record to one file after the anchor is saved and at each lock, and reads
+it at start (`onlooker_headset_link_create_resumed`,
+`onlooker_aligner_restore`). The phone's `PairingStore` keeps `k`, `w` and
+the map; `LiveSession` starts ARKit from the map and holds the poses at
+`s: 1` until ARKit says it tracks normally.
+
+The first build of the phone's side chose its screen from three guesses,
+and each was wrong on the devices: a kept map meant a pairing (the phone
+kept a map before any headset had paired); a headset that was silent, or
+said "locked", meant locked for this world and drawing (its link pings
+"locked" from its own thread while the app draws nothing); and `w` named
+the world ARKit was in (ARKit starts a new one by itself after the
+background, and when it cannot read a map). The second build takes the
+guesses out:
+
+- The headset says which world its alignment was made in (`pw`) and
+  whether it is drawing (`dr`). The phone records a pairing only from
+  that word, and keeps `w` only together with its map.
+- The stage is one value from one rule in the core, tested row by row
+  (`core/tests/test_link.cpp`). The session gives it three facts and the
+  link's state. The screen shows the stage and decides nothing.
+- A new world is made in one place (`LiveSession.newWorld`), for the three
+  reasons PROTOCOL.md lists. The app asks ARKit to find its place after an
+  interruption (`sessionShouldAttemptRelocalization`), so ARKit does not
+  start a world behind the app's back.
+- The tests' camera can fail as ARKit does: never find its place, be
+  interrupted, fail to read a map.
+
+A wrapper whose platform cannot keep a room reference keeps no record, and
+a restart then needs a scan, as in version 0. Whether ARCore can keep
 one without Google's cloud is not checked (Android is later).
 
 The package already turns on Meta's anchor support in its build step
