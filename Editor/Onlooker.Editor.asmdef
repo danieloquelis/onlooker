@@ -1,0 +1,13 @@
+{
+  "name": "Onlooker.Editor",
+  "rootNamespace": "Onlooker.Editor",
+  "references": [
+    "Onlooker.Runtime",
+    "Oculus.VR",
+    "Oculus.VR.Editor"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": false
+}

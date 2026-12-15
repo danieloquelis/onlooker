@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the app's manifest by Gradle. Only what Meta's own manifest
+     step does not manage: the link to the phone needs the network. The Scene
+     and Anchor permissions come from Meta's project settings, which the
+     package turns on (Editor/BuildSetup.cs), so the two never fight. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.onlooker.unity">
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>
