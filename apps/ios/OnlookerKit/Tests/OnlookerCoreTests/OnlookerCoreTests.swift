@@ -66,8 +66,8 @@ private let repository = URL(fileURLWithPath: #filePath)
         #expect(try headset.state().poses == 5)
     }
 
-    /// Spike 5's recorded headset stream, sent over the link and decoded:
-    /// every one of its 90 frames comes out (PLAN.md, step 2's check).
+    /// The recorded headset stream, sent over the link and decoded: every
+    /// one of its 90 frames comes out.
     /// A phone that asks for sound gets the headset's blocks, each with its
     /// time on the phone's clock, and they follow one another on a track.
     @Test func soundArrivesWithItsTimes() throws {

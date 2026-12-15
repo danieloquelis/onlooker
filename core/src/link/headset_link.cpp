@@ -235,7 +235,7 @@ void HeadsetLink::run() {
             count = 3;
         }
         // A connection not yet allowed is no reason to wake: counting its
-        // time, long past, made this loop spin a whole core (a test, 2026-12-15).
+        // time, long past, would make this loop spin a whole core.
         bool may_connect = has_details && !lost;
         double wake = std::min({has_details ? steady + tuning::kLinkIdle : next_hello_, next_ping_,
                                 video_ ? (connecting_ ? connect_deadline_ : steady + tuning::kLinkIdle)

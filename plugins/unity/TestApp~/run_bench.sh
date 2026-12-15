@@ -5,7 +5,7 @@
 #   run_bench.sh <headset serial> <this computer's address> <out folder> <load> [hz] [seconds]
 #
 # <load> is the number of lit spheres the test app draws (0 for the plain
-# scene, 1000 for spike 5's heavy one). [hz] is the display's refresh rate,
+# scene, 1000 for the heavy one). [hz] is the display's refresh rate,
 # 72 if left out. Run from the repository root, after
 # core/build has the stand-ins. The wear sensor must be overridden first, and
 # restored after (docs/DEVELOPING.md).

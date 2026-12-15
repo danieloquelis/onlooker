@@ -5,7 +5,7 @@ import OnlookerCore
 /// Writes the pictures shown on screen to a video file, with its sound: the
 /// headset app's (PROTOCOL.md, "Sound"), the phone's microphone, or both
 /// added together on one track (DESIGN.md, "Sound"). The file is written in
-/// fragments, so it plays even if the app is killed mid-take (spike 5).
+/// fragments, so it plays even if the app is killed mid-take.
 /// Used from one queue at a time.
 public final class TakeRecorder {
     public enum Codec: Sendable { case hevc, h264 }

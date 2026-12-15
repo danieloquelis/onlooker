@@ -1,13 +1,8 @@
 # iPhone app: screens and look
 
-**Decided, 2026-12-11:** the look and the screens below, from the third round
-of mockups (v3). Rounds 1 and 2 were taken off the canvas on 2026-12-13:
-v1 had the right idea but every icon in its own colours; v2 was
-consistent but flat and grey.
-
-The mockups are a design canvas on claude.ai (private to the owner). Its
-sources, and the scripts that generate them, are in [`mockups/`](mockups/).
-This page is what the app is built from; the canvas only shows it.
+The look and the screens of the iPhone app. The mockups' sources, and the
+scripts that generate them, are in [`mockups/`](mockups/). This page is
+what the app is built from.
 
 ## Rules
 
@@ -41,7 +36,7 @@ First launch, once:
    and an Allow button that brings up iOS's own prompt. Photos is asked for
    only when the first video is saved there. "Videos stay on your phone. No
    account. Nothing is uploaded." Continue is live once both are allowed.
-   The microphone has a card too (2026-12-14), for voices and the room in
+   The microphone has a card too, for voices and the room in
    the videos; Continue does not wait for it. A person who skipped it, or
    who had the app before it, is asked the first time the camera screen
    comes up with the phone's sound chosen.
@@ -70,42 +65,31 @@ The camera, which is home from then on:
   were: "Recording", and "Recording · 3 dropped" only when pictures were
   dropped. The shutter becomes a red square.
 - **The phone lost its place:** a banner under the top bar, with Pair again
-  and a close button. Not a sheet: a sheet came up over the library during a
-  real take and trapped the person (2026-12-13). Never shown over the code.
+  and a close button. Not a sheet, which could come up over the library and
+  trap the person. Never shown over the code.
 - **Library:** photos and videos, All / Photos / Videos. Each opens to share,
   save to Photos, or delete.
 - **Settings:** the headset (its state, pair again); quality; sound
-  ("Both", "Headset" or "Phone"; the user, 2026-12-14; docs/DESIGN.md,
-  "Sound"); what was allowed; versions and licences. The mockups' "Data
-  collected: None" block was taken out (the user, 2026-12-14): not needed.
+  ("Both", "Headset" or "Phone"; docs/DESIGN.md, "Sound"); what was
+  allowed; versions and licences.
 
 Pairing again is reached three ways: the headset pill, the lost-place banner,
 and Settings.
 
-## Decided since the mockups
+## Also
 
-**2026-12-12**, by the user:
-
-- **Photos are in the first release.** A photo is the next composited
-  picture, saved as HEIF. PLAN.md's step 5 says so.
+- **Photos.** A photo is the next composited picture, saved as HEIC.
 - The dropped count shows only when it is above zero.
 - iOS 26 at least, with the system's own glass (Liquid Glass).
-- The pairing screen shows the live camera behind the code, blurred less
-  than the mockup (12 points and 30 % darker, against 26 points at half
-  brightness), so the room stays recognisable. No line explaining the
-  camera's light: the picture shows it.
-
-**2026-12-13**, by the user: the pairing screen keeps the library and
-settings in reach (they could not be reached from the code before), at the
-same places as on the camera bar.
-
-Left out of the first release, though the mockups show them: recording the
-layers apart (video and layers), and output to AirPlay or HDMI. Both are in
-"What comes after the first release" in [the design](../../docs/DESIGN.md).
+- The pairing screen shows the live camera behind the code, blurred (12
+  points, darkened), so the room stays recognisable. The library and
+  settings stay in reach there, at the same places as on the camera bar.
+- Not built, though the mockups show them: recording the layers apart, and
+  output to AirPlay or HDMI ([the roadmap](../../docs/ROADMAP.md)).
 
 ## How it is built
 
-**Built, 2026-12-12.** See [README.md](README.md) for the layout.
+See [README.md](README.md) for the layout.
 
 - **Two layers.** `OnlookerKit`, a Swift package, holds everything that is
   not a screen: the core's Swift wrapper (`OnlookerCore`), pairing, the
@@ -123,8 +107,8 @@ layers apart (video and layers), and output to AirPlay or HDMI. Both are in
   out of order). The interface gets a status twice a second. The app is
   Swift 6 with strict concurrency.
 - **One place for numbers.** The measured thresholds are in
-  `OnlookerKit/Sources/OnlookerKit/Tuning.swift`, each with where it came
-  from. Per-model figures are in `PhoneProfile.swift`. The look's colours,
+  `OnlookerKit/Sources/OnlookerKit/Tuning.swift`, each with how it was
+  measured. Per-model figures are in `PhoneProfile.swift`. The look's colours,
   sizes and type are in `App/Sources/DesignSystem/Theme.swift`.
 - **The glyphs** are generated from the mockups' own paths
   (`scripts/make_glyphs.py`), so the two cannot drift apart. The app icon is

@@ -100,8 +100,9 @@ void middle_angle(const std::vector<double>& degrees, double& middle, double& sc
     std::vector<double> d;
     d.reserve(degrees.size());
     for (double a : degrees) d.push_back(delta_angle(degrees[0], a));
-    // Largest first. The spikes sorted smallest first, with headings of the
-    // opposite sign (they worked left-handed); this picks the same readings.
+    // Largest first. Sorting smallest first with headings of the opposite
+    // sign (Unity's left-handed convention, as the recorded sessions are)
+    // picks the same readings.
     std::sort(d.begin(), d.end(), std::greater<double>());
     size_t n = d.size();
     middle = degrees[0] + d[n / 2];

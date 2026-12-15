@@ -6,7 +6,7 @@
 // but not encoded, and rendered, encoded and sent. For each it logs the app's frame times and the view's counters.
 // The system's own once-a-second line (tag VrApi) has the late frames, GPU and
 // CPU use for the same seconds; plugins/unity/TestApp~/bench.py puts the two
-// together into the table in DESIGN.md ("The extra view").
+// together into the table in DESIGN.md ("What it does each frame").
 //
 // The view is drawn from the wearer's head, so both views draw the same
 // content. The load to draw is the app's business (the test app's own start

@@ -1,5 +1,5 @@
 // The decoder on Apple: VideoToolbox, on iOS and macOS. DESIGN.md, "Decoder,
-// Apple". A rewrite of spike 5's Decoder.swift.
+// Apple".
 //
 // Each packet's units are split at their start codes. Parameter sets build
 // the format description, and a new decoder session starts whenever they

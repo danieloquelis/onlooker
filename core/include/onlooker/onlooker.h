@@ -305,8 +305,8 @@ onlooker_status onlooker_sound_mix_take(onlooker_sound_mix* mix, int all, int16_
  * not valid. */
 size_t onlooker_packed_frame_size(int width, int height);
 
-/* Distances in the packed frame. PROPOSED, for the depth experiment
- * (DESIGN.md, "Depth"); not in PROTOCOL.md, and no stream carries them yet.
+/* Distances in the packed frame (DESIGN.md, "Depth"; PROTOCOL.md,
+ * "Distances"). A frame carries them when the phone asks for them.
  *
  * How far each bit of content is from the lens, along the way the lens
  * looks, goes where the frame has room: the blue colour difference of the
@@ -779,8 +779,8 @@ typedef struct onlooker_tracker_profile {
 
 #define ONLOOKER_MAX_DELAYS 16
 
-/* Meta Quest 3, a 50 mm code on a phone screen (spikes 2 to 4). The only
- * profile measured so far. */
+/* Meta Quest 3, a 50 mm code on a phone screen. The only profile measured
+ * so far. */
 onlooker_status onlooker_tracker_profile_quest3(onlooker_tracker_profile* out);
 
 /* `profile` is copied. ONLOOKER_ERROR_ARGUMENT if a value in it is out of

@@ -11,9 +11,9 @@ namespace onlooker {
 
 // A sound engine's clock counts samples: steady, but not the caller's clock.
 // The engine hands its blocks over at uneven moments (on the Quest 3 with
-// Unity the same block comes up to 17 ms earlier or later, measured
-// 2026-12-14). This keeps the least of (hand-over time minus sample time)
-// over the last few seconds: the earliest the engine hands a sample over. A
+// Unity the same block comes up to 17 ms earlier or later, measured). This
+// keeps the least of (hand-over time minus sample time) over the last few
+// seconds: the earliest the engine hands a sample over. A
 // late hand-over, from a busy thread, cannot move it.
 class SoundClock {
 public:

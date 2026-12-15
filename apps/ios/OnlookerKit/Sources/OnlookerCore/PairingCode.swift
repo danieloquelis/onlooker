@@ -1,6 +1,6 @@
 import COnlooker
 
-/// What the pairing QR carries (PROTOCOL.md, "Pairing"): where the phone
+/// What the pairing QR carries (PROTOCOL.md, "The pairing QR"): where the phone
 /// listens, the session key, and the code's printed width.
 public struct PairingCode: Equatable, Sendable {
     public var host: String

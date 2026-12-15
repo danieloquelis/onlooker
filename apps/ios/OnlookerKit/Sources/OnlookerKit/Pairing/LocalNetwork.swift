@@ -5,7 +5,7 @@ public enum LocalNetwork {
     /// The address the phone would send from to another device on a private
     /// network, or nil if it has none (no Wi-Fi, only mobile data). Listing
     /// interfaces does not show Wi-Fi on current iOS, so this asks the system
-    /// which address it would use; nothing is sent (spike 5).
+    /// which address it would use; nothing is sent.
     public static func address() -> String? {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { return nil }

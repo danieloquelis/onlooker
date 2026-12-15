@@ -36,11 +36,11 @@ void floats(const Value& v, const char* key, float* out, size_t n) {
         out[i] = x && x->is_array() && i < x->array.size() ? static_cast<float>(x->array[i].number) : 0.0f;
 }
 
-// The spike logs were written by a Unity app with MR Utility Kit, so they are
-// not in the core's convention. These are the conversions a Unity wrapper
-// makes at the C API (onlooker.h); the replay makes them on the way in, and
-// the other way round on what the aligner produces, so the numbers printed
-// are the ones the log and docs/FINDINGS.md show.
+// The recorded sessions were written by a Unity app with MR Utility Kit, so
+// they are not in the core's convention. These are the conversions a Unity
+// wrapper makes at the C API (onlooker.h); the replay makes them on the way
+// in, and the other way round on what the aligner produces, so the numbers
+// printed are the ones the log shows.
 
 // Unity is left-handed: z changes sign.
 void position_from_unity(float v[3]) { v[2] = -v[2]; }
@@ -50,7 +50,7 @@ void rotation_from_unity(float q[4]) {
 }
 
 // MR Utility Kit gives a QR code x to the left as its reader sees it, y to
-// its top, z out of its face (spike 4, run 2). After the flip, the core's
+// its top, z out of its face. After the flip, the core's
 // axes for a code are those turned half a turn about the code's top:
 // q * (0, 1, 0, 0).
 void qr_axes_from_mruk(float q[4]) {
@@ -61,7 +61,7 @@ void qr_axes_from_mruk(float q[4]) {
     q[3] = -y;
 }
 
-// An event from the aligner, written the way the spike wrote its log: a
+// An event from the aligner, written the way the recorded log has it: a
 // heading has the opposite sign in a left-handed convention.
 void to_log_convention(onlooker_event& e) {
     e.heading_degrees = -e.heading_degrees;

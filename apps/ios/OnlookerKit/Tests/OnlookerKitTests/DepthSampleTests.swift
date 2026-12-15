@@ -2,7 +2,7 @@ import CoreVideo
 import Testing
 @testable import OnlookerKit
 
-/// The numbers the depth experiment logs, from buffers made up here.
+/// The numbers the take log keeps of depth, from buffers made up here.
 struct DepthSampleTests {
     private func buffer(_ format: OSType, width: Int, height: Int) throws -> CVPixelBuffer {
         var made: CVPixelBuffer?

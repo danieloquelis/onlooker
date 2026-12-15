@@ -1,5 +1,5 @@
-// onlooker_fake_headset: stands in for the headset, to test a phone alone.
-// Replaces spike 5's fake_headset.py, on the core's link.
+// onlooker_fake_headset: stands in for the headset, to test a phone alone,
+// on the core's link.
 //
 //   onlooker_fake_headset <phone address> <stream.olv> [--seconds n] [--hz n] [--lead ms]
 //                         [--sound] [--control port] [--video port]
@@ -47,7 +47,7 @@ double clock_now() {
     return duration<double>(steady_clock::now() - start).count();
 }
 
-// The sound engine stood in for (measured on the Quest 3, 2026-12-14; the
+// The sound engine stood in for (measured on the Quest 3; the
 // burst is a guess that gives hand-overs as uneven as the ones measured).
 constexpr int kSoundRate = 24000, kSoundBlock = 512, kSoundBurst = 480;
 // The earliest a block is handed over before its first sample's turn, in

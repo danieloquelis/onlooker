@@ -9,11 +9,11 @@ import simd
 /// A decoded frame is twice the picture's height: the content's colour on
 /// top, how solid it is (alpha) below as grey. The colour is already
 /// multiplied by alpha, so the result is `colour + camera × (1 − alpha)`,
-/// worked out in linear light. Three traps, each paid for in spike 5:
+/// worked out in linear light. Three traps:
 /// the decoded frame must be read without colour management, its values
 /// clamped (video can go a little past black and white), and the result's
-/// alpha set to one (adding images also adds their alpha). A fourth, found
-/// on the Mac (2026-12-14): alpha must be taken from the brightness alone.
+/// alpha set to one (adding images also adds their alpha). A fourth: alpha
+/// must be taken from the brightness alone.
 ///
 /// `correction` moves the content to where it belongs when the phone has
 /// turned between the pose the picture was drawn from and the camera image
@@ -23,8 +23,8 @@ import simd
 ///
 /// `people` is the camera's person mask for the same image (255 where a
 /// person is, coarser than the image). Alone, the camera shows wherever it
-/// says person: people in front of all content, right or wrong (the second
-/// depth experiment, docs/DESIGN.md, "Depth"). The mask is only stretched
+/// says person: people in front of all content, right or wrong
+/// (docs/DESIGN.md, "Depth"). The mask is only stretched
 /// to the image, which softens its edge and nothing more.
 ///
 /// With `depth` as well, depth decides (docs/PROTOCOL.md, "Distances").
@@ -119,7 +119,7 @@ public enum Compositor {
     /// of nothing, without a word, from a block that is a few bytes short.
     /// The iPhone's decoder pads its rows (1472 bytes for 1440) and the
     /// Mac's does not, so only the phone showed it: the content's distances
-    /// read as none in four takes (2026-12-14; docs/DESIGN.md, "Depth").
+    /// read as none on the phone (docs/DESIGN.md, "Things to know").
     private static func packed(_ base: UnsafeRawPointer, stride: Int, rowBytes: Int, rows: Int) -> Data {
         var data = Data(count: rowBytes * rows)
         data.withUnsafeMutableBytes { out in
@@ -130,7 +130,7 @@ public enum Compositor {
 
     /// A depth map as an image: red is metres, the 32-bit floats it came
     /// in. The iPhone's Core Image reads them as the processor does
-    /// (measured 2026-12-15: means the same to four places).
+    /// (measured: means the same to four places).
     private static func metres(of depth: CVPixelBuffer) throws -> CIImage {
         let format = CVPixelBufferGetPixelFormatType(depth)
         guard format == kCVPixelFormatType_DepthFloat32 else { throw NoRule(why: "depth map of format \(format)") }

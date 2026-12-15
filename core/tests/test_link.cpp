@@ -495,7 +495,7 @@ static void kill_socket(int fd) {
 
 // iOS takes the sockets of an app that was in the background. The link
 // thread once waited on the dead ones without waiting, a whole processor
-// core of it (2026-12-14, the phone at "critical" heat). It must rest while
+// core of it, and the phone reached "critical" heat. It must rest while
 // they cannot be had, and make them again when they can.
 TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
     using onlooker::link::PhoneLink;
@@ -1091,8 +1091,7 @@ TEST(link, the_phone_calls_a_quiet_headset_lost) {
 }
 
 // PROTOCOL.md, "What the phone shows": the first row that fits, from facts
-// alone. Every row, and the cases that went wrong on the devices
-// (docs/bugs/step7-coming-back.md).
+// alone. Every row, and the cases that once went wrong on the devices.
 TEST(link, the_phone_shows_one_stage_from_facts) {
     const char* w = "00000000000000aa";
     auto link = [](bool heard, bool lost, int drawing, int pairing, const char* world) {

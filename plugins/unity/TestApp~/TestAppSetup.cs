@@ -1,4 +1,4 @@
-// The test app for step 4: what an app developer would have, and nothing of
+// The test app: what an app developer would have, and nothing of
 // Onlooker's. Copied into a project made by Meta's own setup tool (see
 // plugins/unity/README.md, "Testing"); the package is added to that project
 // by its manifest alone.
@@ -9,7 +9,7 @@
 // asset away, as Meta's project template has it; BuildUrp makes the app a URP
 // app with the settings that might upset the package: HDR on, post-processing
 // on the wearer's camera, and a renderer feature of the app's own drawing
-// over the whole picture (DESIGN.md, "Not proven", item 6).
+// over the whole picture (DESIGN.md, "In someone else's app").
 //
 // The scene is an OVRCameraRig with passthrough, as Meta's mixed reality
 // samples have, a light, a few objects to film, and two holes that show
@@ -94,7 +94,7 @@ public static class TestAppSetup
         // An unlit shader of the pipeline the project really uses. Meta's
         // project template installs URP but assigns no pipeline asset, so it
         // renders with Unity's built-in pipeline, where URP's shaders draw
-        // magenta (found 2026-12-08). Unlit, not Lit, also because URP's Lit
+        // magenta. Unlit, not Lit, also because URP's Lit
         // costs about 20 minutes of variant preparation on every build. The
         // package draws whatever the app draws, so either pipeline is a test.
         var lit = Shader.Find(urp ? "Universal Render Pipeline/Unlit" : "Unlit/Color");
@@ -149,8 +149,8 @@ public static class TestAppSetup
         sheet.GetComponent<Renderer>().sharedMaterial = veil;
         Debug.Log($"TESTAPP veil: {veil.shader.name}, queue {veil.renderQueue}, at {sheet.transform.position}");
 
-        // The bench's load, off unless asked for (TestAppLoad.cs). Lit, as
-        // spike 5's was: the bench is about cost. On URP, Simple Lit: URP's
+        // The bench's load, off unless asked for (TestAppLoad.cs). Lit: the
+        // bench is about cost. On URP, Simple Lit: URP's
         // Lit adds some 25 minutes to every build (DEVELOPING.md).
         var load = new GameObject("Bench Load").AddComponent<TestAppLoad>();
         load.content = content;

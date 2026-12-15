@@ -34,8 +34,8 @@ extension SoundSources {
 }
 
 /// When a person in the camera's picture is drawn in front of the headset's
-/// content (docs/DESIGN.md, "Depth"). An experiment still: content in
-/// front is the default.
+/// content (docs/DESIGN.md, "Depth"). Off by default: content is in
+/// front.
 enum RealInFront: String, CaseIterable, Identifiable {
     /// Content is in front of everything, as before depth.
     case never

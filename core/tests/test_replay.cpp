@@ -1,11 +1,12 @@
-// The check that ends step 1 of the first release (docs/PLAN.md): replaying
-// a real session log through the new solver gives what the headset logged.
+// Replaying a real session log through the aligner gives what the headset
+// logged live.
 //
-// take1.jsonl (spike 5): first heading -35.83 degrees, a re-scan 2.05 m away
-// with an error of 47.1 mm, second heading -36.78 degrees. The pass mark is
+// take1.jsonl is a session recorded on the devices: pairing by the code's
+// orientation, a re-scan 2.05 m away with an error of 47.1 mm, a second
+// pairing. First heading -35.83 degrees, second -36.78. The pass mark is
 // 0.01 degrees and 0.1 mm against the live values, on every fit, lock and
-// check in the log. run3.jsonl (spike 4) was made by the same rules and is
-// held to the same mark.
+// check in the log. run3.jsonl, a session on a tripod, was made by the same
+// rules and is held to the same mark.
 
 #include <cstdio>
 
@@ -42,7 +43,7 @@ TEST(replay, take1_at_the_logged_moments) { replay_matches(kTake1, onlooker::rep
 
 TEST(replay, take1_once_a_second) { replay_matches(kTake1, onlooker::replay::Rhythm::Ticking); }
 
-TEST(replay, take1_numbers_of_the_plan) {
+TEST(replay, take1_known_numbers) {
     auto result = onlooker::replay::run(kTake1, {});
     const onlooker_event* first = nth(result.produced, ONLOOKER_EVENT_LOCK, 0);
     const onlooker_event* second = nth(result.produced, ONLOOKER_EVENT_LOCK, 1);

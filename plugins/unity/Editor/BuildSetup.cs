@@ -6,7 +6,7 @@
 // the manifest according to its project settings (OVRManifestPreprocessor:
 // an entry whose feature is off is taken out). So the package does not add
 // them itself, which would fight that step; it turns the features on in
-// Meta's settings and lets Meta's step write them (DESIGN.md, "Manifest").
+// Meta's settings and lets Meta's step write them (DESIGN.md, "In someone else's app").
 // The network permission, which Meta's step does not manage, comes from the
 // package's own manifest (Runtime/Plugins/Android/Onlooker.androidlib).
 

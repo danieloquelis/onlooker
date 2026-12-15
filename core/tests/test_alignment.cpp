@@ -59,7 +59,7 @@ TEST(alignment, positions_need_sideways_spread) {
 
 TEST(alignment, scale_is_solved_only_over_a_metre) {
     Alignment a = truth();
-    a.scale = 1.012;   // spike 3, run 7
+    a.scale = 1.012;   // as measured between the two devices once
     std::vector<Vec3> phone;
     for (int i = 0; i < 12; i++) phone.push_back({0.15 * i, 0.05 * (i % 2), 0.05 * i});
     PositionFit fit;
@@ -134,23 +134,23 @@ TEST(alignment, middle_angle_takes_the_lower_middle) {
     CHECK_NEAR(scatter, 11 - 2, 1e-12);    // elements 1 and 10
 }
 
-TEST(alignment, middle_angle_picks_what_the_spikes_picked) {
-    // The spikes had headings of the opposite sign and sorted smallest
-    // first, taking element n / 2. The same readings with the sign changed
-    // must give the same middle with the sign changed, or the replay of
-    // their logs could not agree.
-    std::vector<double> spike = {-35.1, -36.4, -35.8, -35.9, -36.0, -35.2, -36.6, -35.5, -35.7, -36.1};
-    std::vector<double> sorted = spike;
+TEST(alignment, middle_angle_matches_unity_convention_logs) {
+    // The recorded sessions have headings of the opposite sign (Unity's
+    // convention), sorted smallest first, taking element n / 2. The same
+    // readings with the sign changed must give the same middle with the sign
+    // changed, or the replay of their logs could not agree.
+    std::vector<double> unity = {-35.1, -36.4, -35.8, -35.9, -36.0, -35.2, -36.6, -35.5, -35.7, -36.1};
+    std::vector<double> sorted = unity;
     std::sort(sorted.begin(), sorted.end());
-    double spike_middle = sorted[sorted.size() / 2];
-    double spike_scatter = sorted[sorted.size() * 9 / 10] - sorted[sorted.size() / 10];
+    double unity_middle = sorted[sorted.size() / 2];
+    double unity_scatter = sorted[sorted.size() * 9 / 10] - sorted[sorted.size() / 10];
 
     std::vector<double> core;
-    for (double a : spike) core.push_back(-a);
+    for (double a : unity) core.push_back(-a);
     double middle = 0, scatter = 0;
     middle_angle(core, middle, scatter);
-    CHECK_NEAR(middle, -spike_middle, 1e-9);
-    CHECK_NEAR(scatter, spike_scatter, 1e-9);
+    CHECK_NEAR(middle, -unity_middle, 1e-9);
+    CHECK_NEAR(scatter, unity_scatter, 1e-9);
 }
 
 TEST(alignment, middle_angle_across_the_wrap) {

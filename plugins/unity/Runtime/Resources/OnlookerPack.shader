@@ -7,13 +7,13 @@
 //   rows 2H to 2.5H-1    colour difference of the colour half, at half size,
 //                        blue and red taking turns along the row
 //   rows 2.5H to 3H-1    colour difference of the alpha half: none (grey).
-//                        In the depth experiment (DESIGN.md, "Depth") the
-//                        blue of each pair is a distance instead, as
-//                        OnlookerDistance.shader made it.
+//                        When the phone asks for distances (DESIGN.md,
+//                        "Depth") the blue of each pair is a distance
+//                        instead, as OnlookerDistance.shader made it.
 //
 // The source holds colour multiplied by alpha, in linear light. The video
 // holds the same colour with the sRGB curve, BT.709 weights, video range.
-// Proven in spike 5 (Quest 3, Vulkan): the phone's picture matched.
+// Checked on a Quest 3 with Vulkan: the phone's picture matches.
 Shader "Hidden/Onlooker/Pack"
 {
     SubShader

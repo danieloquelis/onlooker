@@ -1,11 +1,11 @@
 // The mixed reality test scene: what a real app on the headset would have,
-// made only of Meta's own parts, and nothing of Onlooker's. It is for the take
-// together (PLAN.md, step 6): hands drawn over the wearer's hands, things to
-// pick up that fall onto the real tables, panels with buttons, rays.
+// made only of Meta's own parts, and nothing of Onlooker's. It is for takes
+// on the devices: hands drawn over the wearer's hands, things to pick up that
+// fall onto the real tables, panels with buttons, rays.
 //
 //   Unity -batchmode -projectPath <project> -executeMethod TestAppMixed.Build
 //
-// From Meta's packages (verified against Meta's documentation, 2026-12-13):
+// From Meta's packages (checked against Meta's documentation):
 // Interaction SDK's comprehensive rig (hands, controllers, poke, ray, grab,
 // distance grab), its sample props (chess piece, key, doll, each with hand
 // poses), its UI set (a dialog on a backplate), its sample sounds, and MRUK (the room's scan, invisible
@@ -86,7 +86,7 @@ public static class TestAppMixed
 
         // The rig finds tracking space through these. Meta's Quick Action
         // sets them; left empty, hands are never placed in the world (a
-        // thousand errors a second on the headset, 2026-12-13).
+        // thousand errors a second on the headset).
         var ovrRig = rig.GetComponent<OVRCameraRig>();
         var refs = interactions.GetComponentsInChildren<OVRCameraRigRef>(true);
         if (refs.Length == 0) throw new System.Exception("no OVRCameraRigRef in the interaction rig");
@@ -114,7 +114,7 @@ public static class TestAppMixed
         // From the device only. MRUK's prefab keeps Meta's sample rooms for a
         // headset without a scan; their materials use MRUKLit, which borrows
         // URP Lit's passes, and that alone made Unity prepare some 108
-        // billion shader variants: over an hour of build (2026-12-13). This
+        // billion shader variants: over an hour of build. This
         // scene has its own table for a room without a scan.
         var mruk = Instantiate(Mruk + "/Core/Tools/MRUK.prefab", null).GetComponent<MRUK>();
         mruk.SceneSettings.DataSource = MRUK.SceneDataSource.Device;
@@ -171,8 +171,8 @@ public static class TestAppMixed
     }
 
     // Meta's panels use TextMeshPro, which needs its settings and font in
-    // the project. Without them every text throws on the headset
-    // (2026-12-13). AssetDatabase.ImportPackage waits for an editor update
+    // the project. Without them every text throws on the headset.
+    // AssetDatabase.ImportPackage waits for an editor update
     // that a batch run never gives it, so they are imported once from the
     // command line (docs/DEVELOPING.md) and the project keeps them.
     const string TmpSettings = "Assets/TextMesh Pro/Resources/TMP Settings.asset";
@@ -187,7 +187,7 @@ public static class TestAppMixed
     // Shaders that use URP Lit's passes. With URP installed (Onlooker's
     // package needs it; Meta's template has it), one material on any of
     // them makes Unity prepare tens of billions of URP Lit variants: an hour
-    // or more of build, on the built-in pipeline too (2026-12-13). Meta's
+    // or more of build, on the built-in pipeline too. Meta's
     // controller models use Meta/Lit; MRUK's sample rooms use MRUKLit.
     static readonly string[] BorrowsUrpLit =
         { "Universal Render Pipeline/Lit", "Meta/Lit", "Meta/Lit Transparent", "Meta/MRUK/MixedReality/MRUKLit" };
@@ -283,7 +283,7 @@ public static class TestAppMixed
         if (snap != null) Object.DestroyImmediate(snap);
 
         // The ray's reticle draws over the thing's own mesh. Meta's Quick
-        // Action fills these; left empty, each ray hit threw (2026-12-13).
+        // Action fills these; left empty, each ray hit throws.
         var filter = thing.GetComponentInChildren<MeshFilter>();
         var renderer = thing.GetComponentInChildren<MeshRenderer>();
         if (filter == null || renderer == null) throw new System.Exception($"{thing.name}: no mesh for the reticle");
@@ -319,7 +319,7 @@ public static class TestAppMixed
 
     // One panel: Meta's dialog on a backplate; its primary button drops the
     // things again. (A content panel and a grid menu beside it were too
-    // much in the shot, on the wearer's word, 2026-12-13.)
+    // much in the shot.)
     static Transform Panels(out Toggle dropButton)
     {
         var root = new GameObject("Panels").transform;
@@ -331,7 +331,7 @@ public static class TestAppMixed
         dialogRect.localRotation = Quaternion.identity;
         dialogRect.localScale = Vector3.one;
         // The dialog sizes itself to its content; lay it out before reading
-        // its size (it read zero without, 2026-12-13).
+        // its size (it reads zero without).
         Canvas.ForceUpdateCanvases();
         LayoutRebuilder.ForceRebuildLayoutImmediate(dialogRect);
         var size = dialogRect.rect.size;

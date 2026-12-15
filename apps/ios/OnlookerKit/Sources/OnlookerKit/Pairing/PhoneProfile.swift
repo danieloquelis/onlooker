@@ -16,7 +16,8 @@ public struct PhoneProfile: Equatable, Sendable {
 
     public static let known: [PhoneProfile] = [
         // iPhone 15 Pro: 460 pixels per inch at 3 pixels per point (Apple's
-        // specifications). Lever: mean of four runs of spike 3's analysis.
+        // specifications). Lever: solved from pairing logs, the mean of four
+        // runs.
         PhoneProfile(identifier: "iPhone16,1", name: "iPhone 15 Pro",
                      pointsPerMillimetre: 460.0 / 25.4 / 3.0, leverMillimetres: [47, -21, 8]),
     ]

@@ -17,7 +17,7 @@ public struct CameraFrame: @unchecked Sendable {
     public let lens: Lens
     public let tracking: TrackingState
     /// Now and then, when the camera was asked for people or depth: what
-    /// this frame's said, in numbers (the depth experiment).
+    /// this frame's said, in numbers, for the take log.
     public let depth: DepthSample?
     /// The person mask for this image, when the camera was asked for
     /// people: one byte a pixel, 255 where a person is, in the image's
@@ -65,12 +65,12 @@ public protocol CameraSource: AnyObject, Sendable {
     func start(_ handler: @escaping @Sendable (CameraFrame) -> Void)
     func stop()
     /// Starts tracking afresh, from a clean map, so ARKit has no older map
-    /// to snap back to after a pairing (spike 5). It also ends a search
+    /// to snap back to after a pairing. It also ends a search
     /// for the old place that is still going on.
     func restartTracking()
     /// Starts the camera from a map `currentMap` gave, so that tracking
-    /// finds its old place in the room (spike 6: in 2 s, within 1 cm once
-    /// settled). The frames say `limited` until it has. False if the map
+    /// finds its old place in the room (measured on an iPhone 15 Pro: in
+    /// 2 s, within 1 cm once settled). The frames say `limited` until it has. False if the map
     /// could not be used: the camera then started as `start` does, in a
     /// world of its own, and the caller must not take it for the old one.
     func start(from map: Data, _ handler: @escaping @Sendable (CameraFrame) -> Void) -> Bool

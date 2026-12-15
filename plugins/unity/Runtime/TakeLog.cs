@@ -1,18 +1,18 @@
 // The take log: one JSON line for each thing that happened, in a file on
-// the headset, so a take can be judged afterwards (docs/PLAN.md, step 6) and
-// replayed through the core's aligner (core/tools/replay_main.cpp). The
-// headset's own log buffer is no record: other services fill it, and a
-// take's start had left it within minutes (2026-12-13).
+// the headset, so a take can be judged afterwards and replayed through the
+// core's aligner (core/tools/replay_main.cpp). The headset's own log buffer
+// is no record: other services fill it, and a take's start leaves it within
+// minutes.
 //
-// The lines the replay reads keep spike 5's format (core/tests/data/
-// take1.jsonl): `pair`, `qr` (Unity's axes, relative to the
+// The lines the core's replay reads are in the recorded sessions' format
+// (core/tests/data/take1.jsonl): `pair`, `qr` (Unity's axes, relative to the
 // room anchor), the phone's messages as they came (`info`, `pong`, `pose`)
 // with their arrival `hr`, and the aligner's `fit`, `lock`, `check` and
 // `repair`, also in Unity's axes: heading turned the other way, z flipped
-// (the replay compares them so; the first take logged the core's axes and
-// read as 54 degrees out, 2026-12-13). Added for step 6: `frame` for each picture
-// rendered, `video` each second, `room`. Times: `ht`, `hr` and `dt` are the
-// headset's clock in seconds, `pt`, `key` and `from` the phone's.
+// (the replay compares them so; logged in the core's axes they read as some
+// 54 degrees out). Besides those: `frame` for each picture rendered,
+// `video` each second, `room`. Times: `ht`, `hr` and `dt` are the headset's
+// clock in seconds, `pt`, `key` and `from` the phone's.
 //
 // Written to <app files>/onlooker/take-<date>-<time>.jsonl, one file each
 // time the app starts and pairs; docs/DEVELOPING.md says how to fetch it.

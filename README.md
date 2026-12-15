@@ -9,8 +9,8 @@ objects around them.
 
 ## Status
 
-Alpha, first release under way: Meta Quest 3 with Unity, filmed by an
-iPhone. See [docs/PLAN.md](docs/PLAN.md).
+Version 0.1, alpha: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
+What it does, its limits and what comes next: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## How it works
 
@@ -30,13 +30,19 @@ iPhone. See [docs/PLAN.md](docs/PLAN.md).
 
 | Path | What | State |
 |---|---|---|
-| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, transport | Pairing, alignment and the video decoder built and tested on the Mac; the Android encoder passes its check on the Quest 3; the link and stand-ins built, tested on the Mac and against both devices |
-| `plugins/unity/` | Unity package | Installs by Git URL into Meta's MR Utility Kit sample and works there with no edits (2026-12-15) |
-| `apps/ios/` | iPhone capture and compositing app | Pairs, shows 30 pictures a second, records and takes photos |
-| `docs/` | Plan, design, protocol, developer guide | Active |
+| `core/` | Portable C++ library with a C API: pairing, clock sync, alignment, video, sound, the encrypted link | Built and tested on the Mac and on both devices |
+| `plugins/unity/` | Unity package | Installs by Git URL and works with no edits, in Meta's MR Utility Kit sample too |
+| `apps/ios/` | iPhone capture and compositing app | Pairs, shows 30 pictures a second, records with sound, takes photos |
+| `docs/` | How it works, the protocol, the developer guide, the roadmap | |
 
 Planned later, added when work on them begins: `plugins/unreal/`,
 `apps/android/`, `apps/desktop/`.
+
+## Contributing
+
+Start with [docs/DEVELOPING.md](docs/DEVELOPING.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md). Much of the testing needs no headset:
+the core's tests, log replay and the two stand-ins run on a Mac.
 
 ## License
 

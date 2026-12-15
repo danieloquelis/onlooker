@@ -1,8 +1,7 @@
-// The decoder, on the real headset's stream: the check of step 2 of the first
-// release (docs/PLAN.md). On a Mac, all 90 frames of
-// core/tests/data/headset-stream.olv (spike 5) decode.
+// The decoder, on the real headset's stream: on a Mac, all 90 frames of
+// core/tests/data/headset-stream.olv, recorded from a Quest 3, decode.
 //
-// Pass marks, written before the first run:
+// Pass marks:
 // - 90 frames decoded, none failed, one decoder session;
 // - every frame 1440 by 2160 (twice the picture's 1080), its timestamp
 //   exactly the packet header's;

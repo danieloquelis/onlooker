@@ -1,5 +1,5 @@
 // The few socket calls the link needs, over POSIX sockets: Android, iOS,
-// macOS and Linux. IPv4 only (PROTOCOL.md, "What version 0 leaves out").
+// macOS and Linux. IPv4 only (PROTOCOL.md, "Open").
 #pragma once
 
 #include <netinet/in.h>

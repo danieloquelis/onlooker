@@ -1,9 +1,9 @@
 // The encoder on Android: the NDK's AMediaCodec, fed from memory. DESIGN.md,
-// "Encoder, Android". A rewrite of spike 5's OnlookerEncoder.java in C++, so
-// a plugin ships one native library and no Java.
+// "Encoder, Android". In C++, so a plugin ships one native library and no
+// Java.
 //
-// The Java class took frames through getInputImage, which describes the
-// encoder's layout plane by plane. The NDK has no such call. Here the encoder
+// Java's MediaCodec gives getInputImage, which describes the encoder's
+// layout plane by plane. The NDK has no such call. Here the encoder
 // is asked for a layout it can be told about (semi-planar, else planar), and
 // after configuring it says its row stride and slice height in the input
 // format. Nothing about the layout is assumed.
@@ -52,7 +52,7 @@ AMediaFormat* make_format(const EncoderSettings& s, int32_t color_format, bool f
     AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_FRAME_RATE, s.fps);
     AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, tuning::kKeyFrameInterval);
     if (full) {
-        // As spike 5 ran: constant bit rate, real time, nothing that waits for
+        // Constant bit rate, real time, nothing that waits for
         // a later frame, settings in front of every key frame, BT.709 video range.
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_BITRATE_MODE, kBitrateConstant);
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_PRIORITY, kPriorityRealTime);

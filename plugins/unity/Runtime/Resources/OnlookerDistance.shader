@@ -1,4 +1,4 @@
-// The depth experiment (DESIGN.md, "Depth"): turns the extra view's depth
+// Depth (DESIGN.md, "Depth"): turns the extra view's depth
 // into distances the video can carry. One value for each two by two pixels
 // of the view: how far the nearest thing drawn there is from the lens,
 // along the way the lens looks, as a video level over 255. The levels are

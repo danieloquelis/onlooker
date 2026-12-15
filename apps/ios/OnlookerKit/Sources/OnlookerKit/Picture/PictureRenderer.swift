@@ -11,10 +11,8 @@ public final class PictureRenderer: Sendable {
 
     public init() {}
 
-    /// A camera image scaled to `width`, kept as a key frame. BGRA, as spike
-    /// 5 proved on the phone. 4:2:0 would take half the memory; it is not
-    /// measured on the phone yet (its first try met the stack fault above
-    /// ARCameraSource, which is not about the format).
+    /// A camera image scaled to `width`, kept as a key frame, in BGRA. 4:2:0
+    /// would take half the memory; it is not measured on the phone.
     public func keyFrame(from camera: CVPixelBuffer, width: Int) -> CVPixelBuffer? {
         let source = CIImage(cvPixelBuffer: camera)
         let scale = CGFloat(width) / source.extent.width

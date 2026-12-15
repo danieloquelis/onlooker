@@ -52,8 +52,8 @@ PlaneLayout planar_layout(size_t stride, size_t rows);
 size_t layout_bytes(const PlaneLayout& layout, int width, int height);
 
 // A distance from the lens, along the way it looks, as the level that
-// carries it in the packed frame and back (the depth experiment: the blue
-// colour difference of the alpha half, DESIGN.md, "Depth"). The video's
+// carries it in the packed frame and back (the blue colour difference of
+// the alpha half, DESIGN.md, "Depth"). The video's
 // levels 16 to 240 are laid evenly over 0 to tuning::kDepthRange metres.
 // 240 is that far, farther, or nothing there. Not rounded: a shader writes
 // what the first gives, and what a decoder hands back goes into the second.

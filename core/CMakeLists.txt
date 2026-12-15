@@ -99,7 +99,7 @@ endif()
 if(ONLOOKER_TESTS)
     enable_testing()
 
-    # The logs and the stream the spikes recorded on the real devices.
+    # Session logs and a headset stream recorded on the real devices.
     set(ONLOOKER_TEST_DATA "${CMAKE_CURRENT_SOURCE_DIR}/tests/data" CACHE PATH "The recordings the tests read")
 
     # The log replay, shared by the tool and the tests. It uses the internal

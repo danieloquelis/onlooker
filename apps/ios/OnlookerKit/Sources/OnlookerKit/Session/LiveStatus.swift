@@ -42,7 +42,7 @@ public struct LiveStatus: Equatable, Sendable {
     /// (it needs a dozen readings or more, DESIGN.md "Alignment").
     public var stage: PhoneStage = .code
     /// Where the headset's pairing stands, as its pings say. Nil if it has
-    /// not said, which a headset older than 2026-12-13 never does.
+    /// not said.
     public var headsetPairing: HeadsetPairing?
 
     public init() {}

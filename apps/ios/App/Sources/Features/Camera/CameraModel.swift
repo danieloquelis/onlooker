@@ -79,7 +79,7 @@ final class CameraModel {
     var showsPairing: Bool { status.stage == .code || isPairingAgain }
 
     /// The lost-place notice: a banner on the camera screen, never a sheet,
-    /// so it cannot stack on the library or settings (it did, 2026-12-13).
+    /// so it cannot stack on the library or settings.
     var showsLostPlace: Bool { status.lostPlace && !showsPairing }
 
     /// The headset has no alignment for this world: the same kind of

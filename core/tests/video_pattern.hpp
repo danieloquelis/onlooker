@@ -18,7 +18,7 @@ constexpr double kStart = 100.0;
 double timestamp(int index, int fps);
 int index(double timestamp, int fps);
 
-// The depth experiment (DESIGN.md, "Depth"): a distance for each pixel of
+// Depth (DESIGN.md, "Depth"): a distance for each pixel of
 // the content, carried where the frame has room and uses none, the colour
 // difference of the alpha half. In blue alone, or the same value in blue
 // and red, to be averaged after decoding.

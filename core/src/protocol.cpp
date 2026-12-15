@@ -354,7 +354,7 @@ onlooker_status onlooker_encode_pose(double pt, const float position[3], const f
     if (!position || !rotation || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
         // Five decimals for the time and position (10 microseconds, 10
-        // micrometres), six for the rotation: what the spike's phone sent.
+        // micrometres), six for the rotation.
         std::string s = "{\"t\":\"pose\",\"pt\":";
         onlooker::json::append_number(s, pt, 5);
         s += ",\"p\":[";

@@ -9,7 +9,7 @@ import Testing
 /// A camera that makes up grey frames, 60 a second unless told, standing in one
 /// place and turning about the vertical at `turning` radians a second.
 ///
-/// It can do what ARKit does with a map (docs/bugs/step7-coming-back.md):
+/// It can do what ARKit does with a map:
 /// look for its place and find it, look and never find it, be taken away
 /// and come back looking, and fail to read a kept map.
 private final class FakeCamera: CameraSource, @unchecked Sendable {
@@ -137,7 +137,7 @@ private let repository = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-/// Spike 5's recorded headset stream, as packets.
+/// The recorded headset stream, as packets.
 private func recordedPackets() throws -> [[UInt8]] {
     let stream = try [UInt8](Data(contentsOf: repository.appendingPathComponent(
         "core/tests/data/headset-stream.olv")))
@@ -375,8 +375,8 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
     }
 
     // Coming back (PROTOCOL.md, "Keeping a pairing" and "What the phone
-    // shows"). Each of these failed on the devices or by reading the code
-    // before 2026-12-15 (docs/bugs/step7-coming-back.md).
+    // shows"). Each of these once failed, on the devices or by reading the
+    // code.
 
     /// A session with what a kept pairing leaves behind, and a headset that
     /// comes back to it.
@@ -494,8 +494,8 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
                 $0.stage == wanted
             }
         }
-        // The room is found at once, and no headset has spoken: away. Before
-        // 2026-12-15 this was a loading mark for good.
+        // The room is found at once, and no headset has spoken: away, not a
+        // loading mark for good.
         #expect(try await next(.headsetAway) != nil)
 
         // It is there, and its app does not draw: off the wearer's head, its

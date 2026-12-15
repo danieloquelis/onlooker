@@ -3,7 +3,7 @@
 // These limits depend on the device that reads the QR code: how exact its
 // readings are, how late they arrive, and how much head movement spoils
 // them. They are not rules of the fit. A new headset gets its own profile,
-// measured the way spikes 2 to 4 measured the Quest 3.
+// measured on that headset as the Quest 3's was.
 //
 // The thresholds that hold for any device are in tuning.hpp.
 #pragma once
@@ -53,19 +53,19 @@ struct TrackerProfile {
 inline TrackerProfile quest3_profile() {
     TrackerProfile p;
     // Readings with the wrong width were at the wrong distance: 41% of all
-    // readings in spike 2.
+    // readings in one measured run.
     p.max_width_error = 0.03;
     // A reading is up to 0.3 s old, so the head must have been slow for a while.
     p.max_head_turn = 15.0;
     p.max_head_travel = 0.05;
-    // Readings carry no capture time. Spike 3 measured them 100 to 260 ms
-    // late, different from run to run: 0 to 0.40 s in steps of 0.04, starting
+    // Readings carry no capture time. They were measured 100 to 260 ms late,
+    // different from run to run: 0 to 0.40 s in steps of 0.04, starting
     // at 0.16.
     p.delay_first = 0;
     p.delay_step = 0.04;
     p.delay_count = 11;
     p.delay_start = 4;
-    // Spike 4: the heading from the code's rotation was 0.1 to 1.7 degrees
+    // Measured: the heading from the code's rotation was 0.1 to 1.7 degrees
     // from the heading from positions.
     p.max_tilt = 2.0;
     p.max_scatter = 2.0;

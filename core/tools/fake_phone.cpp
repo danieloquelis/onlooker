@@ -1,5 +1,5 @@
-// onlooker_fake_phone: stands in for the phone, to test a headset alone.
-// Replaces spike 5's fake_phone.py, on the core's link.
+// onlooker_fake_phone: stands in for the phone, to test a headset alone,
+// on the core's link.
 //
 //   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands]
 //                       [--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]
@@ -12,7 +12,7 @@
 // with a fixed epoch (PROTOCOL.md: the stand-ins speak a cut-down version).
 // With `--camera-delay`, each pose carries a time that long ago, as a real
 // phone's do: its camera hands a frame over some 41 ms after taking it
-// (step 6's first take). Receives the video and, on a Mac, decodes it. Once
+// (measured on an iPhone 15 Pro). Receives the video and, on a Mac, decodes it. Once
 // a second it prints the frames that came, their size and how long after
 // the moment they stand for they got here. At the end, a summary: how near
 // each picture's moment is to a key image, which is what the headset is

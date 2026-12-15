@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// Saving to Photos from the main actor, as the library's Save does. Photos
 /// runs the change on its own queue; a change block that belongs to the main
-/// actor trapped there (2026-12-13, on the phone, right after the prompt).
+/// actor traps there (on the phone, right after the prompt).
 ///
 /// Needs the simulator to allow adding to Photos, granted before the run
 /// (docs/DEVELOPING.md): a test cannot answer the system's prompt.

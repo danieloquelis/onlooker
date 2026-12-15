@@ -30,8 +30,8 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
     /// Pro). A number asks ARKit for a format at that rate, to try what the
     /// app does when the phone slows its camera (DEVELOPING.md); ignored if
     /// the camera has none. `extras`: the person mask and the scene's
-    /// depth, for the depth experiment; what the phone cannot give is left
-    /// out.
+    /// depth, for people in front of content; what the phone cannot give is
+    /// left out.
     public init(framesASecond: Int? = nil, extras: CameraExtras = []) {
         self.framesASecond = framesASecond
         self.extras = extras
@@ -55,8 +55,8 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
         return world != nil
     }
 
-    // Spike 6: ARKit said `mapped` and still refused a map once
-    // ("insufficient features"); then nil, and the last good map is kept.
+    // ARKit can say `mapped` and still refuse a map ("insufficient
+    // features"); then nil, and the last good map is kept.
     public func currentMap(_ done: @escaping @Sendable (Data?) -> Void) {
         queue.async { [self] in
             guard mapped else { return done(nil) }

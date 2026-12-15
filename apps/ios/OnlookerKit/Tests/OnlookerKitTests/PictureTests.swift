@@ -11,7 +11,7 @@ import Testing
 /// picture and absent on the right; or, with `topHalf`, solid on the top
 /// half and absent below.
 ///
-/// `distances` puts the depth experiment's levels (docs/DESIGN.md, "Depth")
+/// `distances` puts the content's distances, as levels (docs/DESIGN.md, "Depth"),
 /// in the blue colour difference of the alpha half: the first on the left
 /// half of the picture, the second on the right.
 ///
@@ -88,7 +88,7 @@ private func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UIn
         #expect(right.r > 250 && right.g > 250 && right.b > 250)
     }
 
-    /// Depth decides (the user's two rules, 2026-12-14): a person in front
+    /// Depth decides: a person in front
     /// of content covers it, a person behind it is covered, and a drawn
     /// hand on the real one it follows stays. Solid white content at 1 m
     /// on the left half of the picture, content with no distance on the
@@ -159,8 +159,7 @@ private func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UIn
 
     /// The iPhone's decoder pads each row of a frame. With rows like that
     /// the distances were handed to Core Image 32 bytes short, it made an
-    /// image of nothing without a word, and content stayed in front in
-    /// four takes (2026-12-14; docs/DESIGN.md, "Depth").
+    /// image of nothing without a word, and content stayed in front.
     @Test func paddedRowsKeepTheirDistances() throws {
         let scene = try depthScene(near: 0.5, far: 1.5, paddedRows: true)
         #expect(CVPixelBufferGetBytesPerRowOfPlane(scene.video, 1) > CVPixelBufferGetWidth(scene.video))

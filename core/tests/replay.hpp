@@ -1,4 +1,4 @@
-// Replays a session log from the spikes through the aligner, using only the
+// Replays a recorded session log through the aligner, using only the
 // C API, and compares what it produces with what the headset logged live.
 //
 // A log holds each QR reading as the headset saw it (`qr`), each phone
@@ -45,7 +45,7 @@ struct Result {
 Result run(const std::string& path, const Options& options);
 
 struct Tolerance {
-    double degrees = 0.01;   // docs/PLAN.md, step 1
+    double degrees = 0.01;
     double metres = 0.0001;
     double seconds = 0.01;   // a lock's time against the logged one
 };

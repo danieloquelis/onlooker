@@ -81,8 +81,8 @@ Vec3 mean_offset(const std::vector<Point>& points, double heading, double scale)
 // upright on a screen held upright, with the camera's frame as the protocol
 // states it (x along the long side of the phone, towards its bottom edge; z
 // out of the screen). The code's right is the camera's y, its top the
-// camera's -x: a quarter turn about z. Measured within 0.3 degrees in spike
-// 4, run 2.
+// camera's -x: a quarter turn about z. Measured within 0.3 degrees on an
+// iPhone 15 Pro.
 constexpr Quat kUprightCodeInCamera = {0, 0, 0.7071067811865476, 0.7071067811865476};
 
 }  // namespace onlooker

@@ -17,7 +17,7 @@ public protocol PictureSink: AnyObject, Sendable {
 /// - Camera frames (a work thread): the camera source's queue only hands
 ///   each frame over. Its pose goes to the headset at once, never waiting
 ///   for anything else: the headset's pairing needs them all (60 a second;
-///   21 a second stalled it, 2026-12-13).
+///   at 21 a second it never locks).
 /// - Key frames (a render thread): 30 times a second (every second frame of
 ///   a camera at 60 a second) a frame's image is scaled and kept, with how
 ///   the camera was turned. If the thread is still busy, that
@@ -53,14 +53,14 @@ public final class LiveSession: @unchecked Sendable {
     private let microphone: MicrophoneSource?
     private let library: MediaLibrary
     private let sink: PictureSink
-    /// The depth experiment: people in the camera image are drawn in front
-    /// of all content, by the camera's person mask.
+    /// People in the camera image are drawn in front of all content, by the
+    /// camera's person mask (Settings, "People in front", Always).
     private let peopleInFront: Bool
     /// Depth decides what is in front (docs/PROTOCOL.md, "Distances"): the
     /// headset is asked for its content's distances, and a person shows in
     /// front of content only where the phone's depth says they are nearer.
     private let depthRule: Bool
-    /// The rule's numbers: the core's, or with the margin a take tries.
+    /// The rule's numbers: the core's, or with the margin chosen in Settings.
     private let rule: DepthRule
     private let link: PhoneLink
     private let key: String

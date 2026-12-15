@@ -11,7 +11,7 @@
 // carries a time, every frame. A tracked hand's state carries the time its
 // pose was asked for. On a Quest 3 at 72 frames a second the hand's is one
 // frame later than the head's: 13.88 ms, median of 1122 frames, 12.2 to
-// 15.5 ms (desk run, 2026-12-13). The hands are what a viewer checks
+// 15.5 ms (measured on the desk). The hands are what a viewer checks
 // against the camera image, so the hand's time is the frame's moment. With
 // no hand in view, it is the head's time plus the gap last seen between
 // the two.

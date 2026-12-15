@@ -1,12 +1,12 @@
 // The test app's load for the bench: a wall of lit spheres 2.5 m in front of
 // the wearer, which both the wearer's view and the phone's view draw. The
-// same load as spike 5's bench (1,000 spheres, 40 to a row, 0.12 m apart).
+// heavy load is 1,000 spheres, 40 to a row, 0.12 m apart.
 // Off unless the app is started with
 //   am start ... --es testapp_load 1000
 // Also the display's refresh rate, 72 Hz unless started with
 //   am start ... --es testapp_hz 90
 // set as Meta's page says (OVRPlugin.systemDisplayFrequency; "Set Display
-// Refresh Rates", checked 2026-12-12).
+// Refresh Rates").
 // And it moves the test app's content to the floor under the wearer's head
 // at start, so the ring of cubes is round the start point wherever the
 // headset's origin is.

@@ -134,7 +134,7 @@ bool connect_result(int fd) {
 void prepare_stream(int fd) {
     non_blocking(fd);
     no_sigpipe(fd);
-    // Each packet goes out as soon as it is written (spike 5 did the same).
+    // Each packet goes out as soon as it is written.
     int on = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 }

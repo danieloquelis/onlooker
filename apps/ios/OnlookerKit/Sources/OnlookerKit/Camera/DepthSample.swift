@@ -1,8 +1,7 @@
 import CoreVideo
 
 /// What else the camera can be asked for with each frame: who in the image
-/// is a person, and how far away things are. Asked for only by the depth
-/// experiment so far (docs/DESIGN.md, "Depth: the first experiment").
+/// is a person, and how far away things are (docs/DESIGN.md, "Depth").
 public struct CameraExtras: OptionSet, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
@@ -23,8 +22,8 @@ public struct CameraExtras: OptionSet, Sendable {
     }
 }
 
-/// Numbers about one frame's person mask and depth: what the experiment
-/// logs. The buffers themselves are not kept.
+/// Numbers about one frame's person mask and depth: what the take log
+/// says of them. The buffers themselves are not kept.
 public struct DepthSample: Sendable, Equatable {
     /// The person mask's size in pixels, and the share of it that is a person.
     public var maskWidth = 0, maskHeight = 0

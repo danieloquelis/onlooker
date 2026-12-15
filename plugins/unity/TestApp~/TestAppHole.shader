@@ -1,5 +1,5 @@
 // A hole that shows passthrough, as Meta's "Passthrough Window Tutorial"
-// makes one (checked 2026-12-12): it writes nothing but zero, colour and
+// makes one: it writes nothing but zero, colour and
 // alpha, so the room shows through wherever it is drawn. Built-in shader
 // code; URP draws it too, as a pass with no LightMode tag. The test app's
 // content, not Onlooker's.

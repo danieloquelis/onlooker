@@ -91,8 +91,8 @@ TEST(video, bad_headers_are_refused) {
     CHECK(onlooker_video_header_write(&h, b) == ONLOOKER_ERROR_ARGUMENT);
 }
 
-// The depth experiment: a distance as a video level and back, and what a
-// frame's distances say.
+// Depth: a distance as a video level and back, and what a frame's
+// distances say.
 TEST(video, distances_as_levels) {
     const float range = onlooker_depth_range();
     CHECK(range > 0);
@@ -112,8 +112,9 @@ TEST(video, distances_as_levels) {
     CHECK_NEAR(onlooker_depth_metres(101) - onlooker_depth_metres(100), range / 224, 1e-5);
 }
 
-// The user's two rules (2026-12-14): what is behind the content is covered
-// by it, and the headset's drawn hands are never hidden by the real ones.
+// The rule of depth: what is behind the content is covered by it, and within
+// the margin the content stays in front, so a drawn hand lying on the real
+// one is not hidden by it.
 TEST(video, the_rule_of_depth) {
     onlooker_depth_rule r{};
     onlooker_depth_rule_get(&r);
@@ -294,7 +295,7 @@ TEST(video, packed_frame_into_encoder_layouts) {
     for (size_t i = size_t(w) * 2 * h + size_t(w) * h / 2; i < packed.size(); i++) neutral = neutral && packed[i] == 128;
     CHECK(neutral);
 
-    // Semi-planar with the padding spike 5 met on the Quest 3: rows of 1536
+    // Semi-planar with the padding the Quest 3's encoder asks for: rows of 1536
     // bytes for a frame 1440 wide, and a luma plane taller than the frame.
     PlaneLayout nv12 = semi_planar_layout(1536, 2176);
     size_t need = layout_bytes(nv12, w, h);

@@ -105,7 +105,7 @@ TEST(sound, samples_become_16_bits) {
 
 namespace {
 
-// Blocks as the Quest 3 hands them over (measured 2026-12-14): 512 samples
+// Blocks as the Quest 3 hands them over (measured): 512 samples
 // at 24,000 a second, asked for in bursts of another size, so the same
 // block comes up to a block's length early.
 struct Engine {

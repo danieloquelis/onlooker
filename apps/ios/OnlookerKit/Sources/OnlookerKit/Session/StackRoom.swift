@@ -1,7 +1,7 @@
 import Darwin
 
 /// How much stack the calling thread has left, in bytes. A measurement for
-/// the log (DESIGN.md, "Traps already paid for", iPhone), not a guard.
+/// the log (DESIGN.md, "Things to know", iPhone), not a guard.
 public enum StackRoom {
     public static func left() -> Int {
         let thread = pthread_self()

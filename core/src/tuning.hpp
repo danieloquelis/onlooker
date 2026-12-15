@@ -1,12 +1,11 @@
 // Every threshold of the core that holds for any device, in one place, with
-// where it came from. The limits that depend on the headset's QR tracker are
+// what it rests on. The limits that depend on the headset's QR tracker are
 // not here: they are a TrackerProfile (profile.hpp), given when an aligner is
 // made.
 //
-// "Measured" values were found by a spike; do not change one without
-// measuring again. The findings are in docs/FINDINGS.md, the rules in
-// docs/DESIGN.md ("Alignment"). "Protocol" values are fixed by
-// docs/PROTOCOL.md, version 0.
+// "Measured" values were measured on the devices; do not change one without
+// measuring again. The rules are in docs/DESIGN.md ("Alignment").
+// "Protocol" values are fixed by docs/PROTOCOL.md.
 #pragma once
 
 namespace onlooker::tuning {
@@ -14,12 +13,12 @@ namespace onlooker::tuning {
 // ---- Clock (DESIGN.md "Clock")
 
 // Pongs kept; the one with the shortest round trip gives the offset. Old ones
-// are forgotten because the clocks drift about 2 ms a minute (spike 3).
+// are forgotten because the clocks drift about 2 ms a minute (measured).
 constexpr int kPongsKept = 30;
 
 // ---- Pose history (DESIGN.md "Pose history")
 
-// Two poses further apart than this are not interpolated between (spike 3).
+// Two poses further apart than this are not interpolated between. Measured.
 constexpr double kMaxPoseGap = 0.1;            // seconds
 // The phone's speed is measured over this far either side of a moment.
 constexpr double kSpeedHalfWindow = 0.05;      // seconds
@@ -42,9 +41,10 @@ constexpr int kKeysWatched = 8;
 constexpr double kMinKeyPeriod = 1.0 / 240;    // seconds
 constexpr double kMaxKeyPeriod = 0.5;          // seconds
 // No picture is drawn from a pose older than this at the moment the
-// picture stands for: the phone has stopped sending. In step 6's first take
-// the newest pose was 50 ms old when the headset rendered (median; 80 ms at
-// most), and a picture stands for a moment some 40 ms after that. Chosen.
+// picture stands for: the phone has stopped sending. Measured on the
+// devices, the newest pose is about 50 ms old when the headset renders
+// (80 ms at most), and a picture stands for a moment some 40 ms after that.
+// Chosen.
 constexpr double kMaxPoseAge = 0.5;            // seconds
 
 // ---- QR readings (DESIGN.md "Inputs")
@@ -52,7 +52,7 @@ constexpr double kMaxPoseAge = 0.5;            // seconds
 // The head's speed limits (in the tracker's profile) look this far back.
 constexpr double kHeadWindow = 0.5;            // seconds
 // Readings taken while the phone moves faster than this are centimetres off,
-// because the moment of the reading is only roughly known (spike 3).
+// because the moment of the reading is only roughly known. Measured.
 constexpr double kMaxPhoneSpeed = 0.08;        // metres a second
 // Readings older than this no longer count.
 constexpr double kPairWindow = 20.0;           // seconds
@@ -82,7 +82,8 @@ constexpr double kOutlierFloor = 0.008;        // metres
 constexpr double kOutlierFactor = 3.0;
 constexpr int kOutlierPasses = 4;
 // The scale is only solved when sightings are this far apart, and only
-// accepted inside these bounds (spike 3, run 7: 1.2%).
+// accepted inside these bounds (the two devices were measured 1.2% apart
+// once).
 constexpr double kScaleSpan = 1.0;             // metres
 constexpr double kMinScale = 0.97;
 constexpr double kMaxScale = 1.03;
@@ -103,7 +104,7 @@ constexpr double kArrivalGap = 3.0;            // seconds
 // Readings after locking are not counted towards pairing again for this long.
 constexpr double kRepairQuiet = 3.0;           // seconds
 // This many sightings, each within kArrivalGap of the one before, mean the
-// user is showing the QR on purpose: pair again.
+// person filming is showing the QR on purpose: pair again.
 constexpr int kRepairReadings = 4;
 // While pairing again: this many readings in a row further than kMissLimit
 // from the old alignment mean the phone's coordinates moved. The offset alone
@@ -132,8 +133,7 @@ constexpr double kPingFastInterval = 0.2;      // seconds
 constexpr int kPingFastCount = 25;
 constexpr double kPingInterval = 1.0;          // seconds
 // The headset gives up a video connection attempt after this long, and
-// tries again this long after a failure or a lost connection (spike 5:
-// OnlookerEncoder.java and VideoPicture.cs).
+// tries again this long after a failure or a lost connection.
 constexpr double kVideoConnectTimeout = 2.0;   // seconds
 constexpr double kVideoRetry = 1.0;            // seconds
 // Messages from the phone waiting to be taken; when full, the oldest go.
@@ -154,7 +154,7 @@ constexpr int kSoundQueued = 64;
 constexpr double kSoundClockWindow = 2.0;      // seconds
 // A block handed over this much later than the earliest: the engine stood
 // still. Chosen: more than any engine buffers ahead (85 ms on the Quest 3
-// with Unity: 4 blocks of 512 at 24,000 a second, measured 2026-12-14).
+// with Unity: 4 blocks of 512 at 24,000 a second, measured).
 constexpr double kSoundClockJump = 0.25;       // seconds
 // After the phone's details change, its info goes again after this many
 // pings, besides at once. Protocol.
@@ -166,36 +166,36 @@ constexpr int kInfoRepeats = 3;
 // the Quest 3 and the 20 to 100 ms a phone's microphone hands over at a
 // time, and short against a recording.
 constexpr double kSoundMixWait = 0.5;          // seconds
-// The largest control datagram read. Version 0's largest, an info, is
-// about 150 bytes.
+// The largest control datagram read. The largest message, an info, is well
+// under this.
 constexpr int kMaxDatagram = 4096;
 // The thread wakes at least this often, with nothing to do.
 constexpr double kLinkIdle = 0.1;              // seconds
 // Version 1 (PROTOCOL.md, "Losing the link"). The headset calls the phone
 // lost after this long without a message from it that opens: it sends 60
-// poses a second. Proposed, not measured.
+// poses a second. Chosen, not measured.
 constexpr double kHeadsetLostAfter = 2.0;      // seconds
 // The phone calls the headset lost after this long without a ping that
-// opens: they come every second. Proposed, not measured.
+// opens: they come every second. Chosen, not measured.
 constexpr double kPhoneLostAfter = 3.0;        // seconds
 // How many times a bye goes, at once (PROTOCOL.md, "Ending").
 constexpr int kByeRepeats = 3;
 
 
-// Depth (DESIGN.md, "Depth"). Proposed, for the experiments; not in
-// PROTOCOL.md yet.
+// ---- Depth (DESIGN.md "Depth", PROTOCOL.md "Distances")
 // The distances a packed frame can carry reach this far, in metres; farther
 // is "far". Chosen: the reach of the phone's depth sensor, which is what
 // they are compared with (about 5 m on the iPhone 15 Pro, by Apple's word,
 // not measured). One video level is then 2.2 cm.
 constexpr float kDepthRange = 5.0f;
 // A level this close to the far one is read as far: the encoder moves a
-// level by 1 where the scene is smooth (999 in 1000, Quest 3, 2026-12-14).
+// level by 1 where the scene is smooth (999 in 1000, measured on a Quest 3).
 constexpr float kDepthFarSlack = 4.0f;   // levels
 // A real thing hides content only if it is nearer than the content by more
 // than this. It keeps the headset's drawn hands in front of the real ones
-// they lie on (drawn 2 to 3 cm off, step 6's takes) and covers one level
-// (2.2 cm) and the sensor's error. Chosen, not measured: to be set in a take.
+// they lie on (drawn 2 to 3 cm off) and covers one level (2.2 cm) and the
+// sensor's error. Chosen, not measured; the phone's Settings can set 2 or
+// 5 cm instead.
 constexpr float kDepthMargin = 0.10f;    // metres
 // From hidden to shown over this much more, so an edge does not flicker
 // between two levels. Chosen, not measured.

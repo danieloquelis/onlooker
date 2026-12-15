@@ -1,6 +1,6 @@
 // A see-through sheet that writes depth, as Meta's drawn hands do
 // (Interaction SDK's OculusHand shader: the Transparent queue, with a pass
-// that writes depth; read 2026-12-14). In the test scene to show that a
+// that writes depth). In the test scene to show that a
 // picture's distances are the solid content's alone (PROTOCOL.md,
 // "Distances"). One pass, so URP draws it too. The test app's content,
 // not Onlooker's.

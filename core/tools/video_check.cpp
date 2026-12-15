@@ -7,7 +7,7 @@
 // one onlooker_encode_check made on a device, and every frame is compared
 // with the frame it was made from (brightness and colour difference, in dB).
 // With --depth as well, the stream was made with that option, and the
-// distances it carries are compared too (the depth experiment).
+// distances it carries are compared too.
 // With --distances the stream is a headset's with distances in it: says
 // what they are, and whether they sit where the alpha says content is.
 

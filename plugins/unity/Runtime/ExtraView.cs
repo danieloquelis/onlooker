@@ -4,9 +4,8 @@
 // for (the display time of the app's frame it was drawn in) and the time of
 // the phone pose it was drawn from, so the phone lays it over the camera
 // image taken at that moment and turns it by how far the phone turned in
-// between (DESIGN.md, "How one frame travels"). Rendering, packing, readback
-// and encoding are proven by spikes 1 and 5 (DESIGN.md, "What it does each
-// frame"); this is the same sequence on the core's encoder and link.
+// between (DESIGN.md, "How one frame travels"; the details of rendering,
+// packing, readback and encoding are under "What it does each frame").
 //
 // Threads: rendering and readback on the main thread; the encoder lives on
 // a worker thread of its own, which submits frames and sends the packets.
@@ -119,7 +118,7 @@ namespace Onlooker
             packMaterial = new Material(shader);
             packMaterial.SetTexture("_Source", target);
             packMaterial.SetVector("_Size", new Vector4(Width, Height, 0f, 0f));
-            packMaterial.SetFloat("_Flip", 0f);   // right on Vulkan (spike 5); not checked on OpenGL ES
+            packMaterial.SetFloat("_Flip", 0f);   // right on Vulkan (Quest 3); not checked on OpenGL ES
             pack = new CommandBuffer { name = "Onlooker Pack" };
             pack.SetRenderTarget(packed);
             pack.DrawProcedural(Matrix4x4.identity, packMaterial, 0, MeshTopology.Triangles, 3);
@@ -133,7 +132,7 @@ namespace Onlooker
 
             // A plain camera, not stereo, drawing what the wearer's camera
             // draws, over a transparent background. Post-processing off: with
-            // it on, URP drops the alpha (spike 1). HDR off: the target is 8
+            // it on, URP drops the alpha. HDR off: the target is 8
             // bits a channel, and with HDR on URP draws into its own HDR
             // buffer first, which by default has no alpha channel.
             var go = new GameObject("Onlooker Camera") { hideFlags = HideFlags.HideInHierarchy };
@@ -242,7 +241,7 @@ namespace Onlooker
         }
 
         // The app's render pipeline, for the log. URP is the one the first
-        // release supports (DESIGN.md, "Not proven", item 6).
+        // release supports (DESIGN.md, "In someone else's app").
         static string Pipeline()
         {
             var asset = GraphicsSettings.currentRenderPipeline;
@@ -471,8 +470,8 @@ namespace Onlooker
     // see-through content. URP copies the depth no later than the earliest
     // pass that reads it (UniversalRenderer, CalculateDepthCopySchedule), so
     // the copy is the solid content's alone. Run after the see-through
-    // content instead, the pass was handed a depth with Meta's drawn hands
-    // in it (DESIGN.md, "Depth", the fifth experiment).
+    // content instead, the pass is handed a depth with Meta's drawn hands
+    // in it, which are see-through and write depth.
     internal sealed class DistancePass : ScriptableRenderPass, IDisposable
     {
         static readonly int DepthId = Shader.PropertyToID("_Depth");

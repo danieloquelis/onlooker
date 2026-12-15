@@ -26,7 +26,7 @@ namespace Onlooker
     {
         // Meta's components that draw a hand, by full type name. From Meta's
         // page "Hand Visual" (developers.meta.com/vr/documentation/unity/
-        // unity-isdk-hand-visual, read 2026-12-15) and the SDKs in the test
+        // unity-isdk-hand-visual) and the SDKs in the test
         // project: the Interaction SDK's HandVisual; the core SDK's hand
         // prefab, whose mesh is drawn by OVRMeshRenderer (OVRMesh has hands
         // only) and whose bones by OVRSkeletonRenderer. What each draws is

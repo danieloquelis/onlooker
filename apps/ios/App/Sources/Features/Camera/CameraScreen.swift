@@ -86,7 +86,7 @@ struct CameraScreen: View {
     }
 
     /// Lighter than the mockup's 26 points at half brightness: the room
-    /// stays recognisable (the user's choice, 2026-12-12).
+    /// stays recognisable.
     static let pairingBlur: CGFloat = 12
     static let pairingDim = 0.3
 

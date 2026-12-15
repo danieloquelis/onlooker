@@ -45,7 +45,8 @@ public final class PairingInMemory: PairingKeeping, @unchecked Sendable {
 }
 
 /// Files in a folder of the app's own: `pairing.json` and `world.map`.
-/// Spike 6: maps of 1.3 to 3.5 MB written in 9 ms at most.
+/// Measured on an iPhone 15 Pro: maps of 1.3 to 3.5 MB written in 9 ms at
+/// most.
 public final class PairingStore: PairingKeeping, @unchecked Sendable {
     private let folder: URL
     private var pairingFile: URL { folder.appending(path: "pairing.json") }

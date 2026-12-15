@@ -74,7 +74,7 @@ TEST(pose_history, speed_over_a_tenth_of_a_second) {
 
 TEST(pose_history, poses_out_of_order_and_in_bursts) {
     // Over UDP poses can come in bursts and out of order. The newest pair of
-    // neighbours that brackets the time is used, as in the spike.
+    // neighbours that brackets the time is used.
     PoseHistory h;
     h.add(pose(1.00, {0, 0, 0}));
     h.add(pose(1.04, {0.04, 0, 0}));

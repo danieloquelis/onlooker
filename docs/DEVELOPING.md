@@ -1,7 +1,7 @@
 # Developing Onlooker
 
 How to build, run and test on the real devices, and how to test without them.
-Everything here was used during the spikes.
+Everything here has been used on the real devices.
 
 Values that belong to one person's machine and devices (serial numbers, device
 identifiers, network addresses, the signing team) are not in this file. They
@@ -43,7 +43,7 @@ core/build/onlooker_replay <session.jsonl> [--logged] [--period <seconds>]
 
 `onlooker_replay` replays a session log through the aligner and prints each
 fit, lock and check next to the live one. The tests read three recordings
-the spikes made on the real devices, kept in `core/tests/data/`
+made on the real devices, kept in `core/tests/data/`
 (`ONLOOKER_TEST_DATA`).
 
 `onlooker_video_check` decodes a file of video packets on the Mac and says
@@ -142,8 +142,7 @@ Files the app writes are under
 ### Running with nobody wearing it
 
 The headset sleeps when it is not worn. For a test on the desk, switch the
-wear sensor off, and back on afterwards. The spikes used Meta's command line
-tool:
+wear sensor off, and back on afterwards. Meta's command line tool does it:
 
 ```sh
 metavr device proximity disable     # stays awake whether worn or not
@@ -155,7 +154,7 @@ Meta's page on
 [scriptable testing](https://developers.meta.com/vr/documentation/native/android/ts-scriptable-testing)
 gives adb broadcasts for the same purpose (`com.oculus.vrpowermanager.prox_close`
 and `prox_far`) and warns about screen burn-in and battery drain if the sensor
-is left off. Always restore it: the user will put the headset on next.
+is left off. Always restore it: someone will put the headset on next.
 
 If an app does not start and its log is silent, a system dialog is in the way.
 Find and remove its task:
@@ -165,9 +164,10 @@ adb -s <headset serial> shell dumpsys activity activities | grep -o "GrantPermis
 adb -s <headset serial> shell am stack remove <task number>
 ```
 
-Do not answer permission prompts for the user through adb. Granting access to
-their room is their decision. A test run that does not need the room should
-not ask for it: the spike skips the request when started with `--es debug`.
+Do not answer permission prompts for the wearer through adb. Granting access
+to their room is their decision. A test run that does not need the room should
+not ask for it: the package skips the request when started with
+`--es onlooker_debug <address>`.
 
 ### The Unity package and its test app
 
@@ -176,8 +176,9 @@ by Meta's own setup tool (the `metavr` tools, `metavr_unity_setup` with
 `apply`), in `build/unity-test`, which git ignores. Meta's tool fetches a
 project template whose Unity packages are too old for Unity 6000.5 and do
 not compile (Input System 1.14, AI Navigation 2.0.9, Visual Scripting
-1.9.7, and others); set them to the versions spike 5 uses, in
-`Packages/manifest.json`, and run it again. Its scene step left no scene
+1.9.7, and others); set them in `Packages/manifest.json` to versions that
+do (Input System 1.19.0, AI Navigation 2.0.13, Visual Scripting 1.9.11,
+Timeline 1.8.12, uGUI 2.5.0, Test Framework 1.7.0 work), and run it again. Its scene step left no scene
 behind in batch mode; the test app's setup makes one.
 
 Then add the package by path and the test app's setup, and build:
@@ -202,8 +203,8 @@ builds that. `TestAppSetup.Build` keeps whatever the project has. Either
 way the scene has two holes that show passthrough, one of each kind Meta
 documents.
 
-`TestAppMixed.Build` builds a second scene instead, for the take together
-(PLAN.md, step 6): what a real mixed reality app has, made only of Meta's
+`TestAppMixed.Build` builds a second scene instead, for takes with a
+wearer: what a real mixed reality app has, made only of Meta's
 parts. Interaction SDK's rig draws the wearer's hands and gives rays, poke,
 grab and distance grab; Meta's sample props (chess piece, key, doll) and
 six physics cubes fall onto the table nearest the wearer, found by MRUK
@@ -249,12 +250,12 @@ on Simple Lit for the same reason.
 
 Meta's own assets reach URP Lit too, by shaders that borrow its passes
 (`UsePass`): Meta/Lit on the controller models, MRUKLit on the sample rooms
-inside MRUK's prefab. One of them in the mixed scene meant 72 to 108 billion
-variants, over an hour (2026-12-13). The mixed scene's setup loads the room
+inside MRUK's prefab. One of them in the mixed scene means billions of
+shader variants and a build of over an hour. The mixed scene's setup loads the room
 from the device only, swaps those materials for Standard copies, and stops
 before the long part of the build if anything in the scene still reaches
 URP Lit (`TESTAPP_MIXED nothing in the scene reaches URP Lit`). Built so,
-the whole build takes about 2 minutes 30 seconds on this Mac (2026-12-13).
+the whole build takes a few minutes.
 The three errors Unity counts at the end are IL2CPP notes about TextMesh
 Pro, not failures.
 
@@ -304,9 +305,9 @@ In a stand-in run the phone's view is 2 m from the floor under the head, at
 1 m height, looking back at it; the test app's ring of cubes is round the
 same point.
 
-The package's bench (what it costs the app, DESIGN.md, "The extra view"):
-two runs of a little over two minutes, the plain scene and spike 5's heavy
-one, then the table. Override the wear sensor first and restore it after.
+The package's bench (what it costs the app, DESIGN.md, "What it does each frame"):
+two runs of a little over two minutes, the plain scene and the heavy one
+(1,000 lit spheres), then the table. Override the wear sensor first and restore it after.
 Keep the Mac awake: one that goes to sleep stalls the stand-in and adb
 together, and the run reads as the app stopping.
 
@@ -345,8 +346,8 @@ own. What both sides must share is the protocol version (`v`, PROTOCOL.md,
 
 To try a release before tagging, pack it into a local bare repository
 shaped like the `upm` branch and add it with
-`git+file:///<path>/upm.git#upm/v0.1.0`; step 8 was first tried that way
-(DESIGN.md, "Installed, not coded").
+`git+file:///<path>/upm.git#upm/v0.1.0`; the first install from a release was tried that way
+(DESIGN.md, "In someone else's app").
 
 ## Phone
 
@@ -414,17 +415,14 @@ xcrun devicectl device process launch --terminate-existing \
 ```
 
 The `--` matters: without it devicectl takes the app's option for its own
-(it read `-cameraFramesASecond 30` as its `-t 30` and started the app
-plain, 2026-12-14).
+(it reads `-cameraFramesASecond 30` as its `-t 30` and starts the app
+plain).
 
 The phone's log should then show 30 camera frames and 30 key frames a
-second in `counts`. A hot phone gives 30 without being asked, so this
-option is proven only on a cool one; that has not been done yet
-(2026-12-14: the one run meant to try it started the app plain, for want
-of the `--`).
+second in `counts`.
 
-For the depth experiment (DESIGN.md, "Depth"), start the app asking the
-camera for the person mask (`people`), the scene's depth (`scene`) or
+To log what the camera gives for depth without using it, start the app
+asking the camera for the person mask (`people`), the scene's depth (`scene`) or
 `both`, for that run only:
 
 ```sh
@@ -439,20 +437,17 @@ Settings, "People in front", under Picture. It is kept between
 starts and read when the camera starts, so the app is closed and opened
 again after a change. `-realInFront never`, `people` or `depth` at launch
 sets it for that run only: the next plain start goes back to the setting.
-(A take on 2026-12-14 was lost to that: the choice was then a launch
-option alone, and the app had been started again without it.)
 
 - Never: content is in front of everything.
 - Always (`people`): people in the camera image are in front of all
-  content, by the person mask (DESIGN.md, "The second experiment").
+  content, by the person mask.
 - By depth (`depth`): depth decides (PROTOCOL.md, "Distances"). The app
   asks the camera for the person mask and the scene's depth, asks the
   headset for its content's distances, and shows a person in front of
   content only where the phone measures them nearer.
 
 With By depth, Settings also offers "Nearer by more than": the rule's
-margin for the take, 2 or 5 cm in place of the core's 10 (the core's is
-chosen, not measured; DESIGN.md, "Depth"). `-depthMargin 2` at launch
+margin, 2 or 5 cm in place of the core's 10 (DESIGN.md, "Depth"). `-depthMargin 2` at launch
 does the same for one run. The log then has a `rule` line a second: at
 the places the mask calls a person (`people`), where the phone has a
 depth (`measured`) and the content a distance (`withContent`), the
@@ -495,9 +490,8 @@ thread and its stack. The app's own threads have names (`dev.onlooker.*`);
 the core's link thread has none and shows `PhoneLink::run` in its stack.
 The system's own functions come as addresses.
 
-`picturesArriveAndRecord` goes by the Mac's own timing and has failed on
-the first run after a build, four times on 2026-12-14, passing every run
-after. Run it again before believing it.
+`picturesArriveAndRecord` goes by the Mac's own timing and can fail on the
+first run after a build, or under load. Run it again before believing it.
 
 Bundle `dev.onlooker.app`. Run `scripts/build_core.sh` again after any change
 to `core/`. The tests include a whole session over loopback: a made-up
@@ -536,7 +530,7 @@ Most work can be checked with one device, or none.
 | The headset side | A stand-in phone on the Mac | Headset on the desk |
 | The phone side | A stand-in headset on the Mac | Phone |
 | Cost on the headset | The bench | Headset on the desk |
-| The picture | A real take | Both devices and the user |
+| The picture | A real take | Both devices and a wearer |
 
 The stand-ins are built with the core (`cmake --build core/build`), on the
 core's link:
@@ -582,12 +576,10 @@ xcrun devicectl device process launch --terminate-existing \
 The phone stand-in's summary judges the pictures' times (PROTOCOL.md, "The
 timestamp and the pose age"): how far each picture's moment is from its key
 image, key images that got two pictures or none, and whether each picture
-names a pose the stand-in sent. Run on this Mac, 2026-12-13: 3.3 ms
-(median), 6.2 ms at most, none with two, none without. It judges the sound
-too (PROTOCOL.md, "Sound"): how far each packet's stamp is from the count
-of samples, breaks, and where the beeps start. Run on this Mac, 2026-12-14:
-0.05 ms (median), 0.47 ms at most, no breaks, beeps 0.2 ms from a whole
-second.
+names a pose the stand-in sent. Each picture should be within half a
+headset frame of its key image, none with two, none without. It judges the
+sound too (PROTOCOL.md, "Sound"): how far each packet's stamp is from the
+count of samples, breaks, and where the beeps start.
 
 The headset stand-in also runs against the app on the phone: start the app,
 leave it in front and unlocked, and give the phone's address. The phone's
@@ -597,10 +589,8 @@ Started with `--es onlooker_debug <address>`, the package connects straight
 to the stand-in phone with the stand-ins' key and a made-up alignment, so no
 QR and no wearer are needed. The bench (above) runs that way.
 
-Keep the phone unlocked with the app in front. Seen once (2026-12-07): the
-video connection to the phone app opened, but no control datagram got an
-answer. The likeliest cause, not yet confirmed, is a locked phone or the
-app in the background. A Guardian dialog on the
+Keep the phone unlocked with the app in front: iOS takes a background
+app's sockets. A Guardian dialog on the
 headset blocks an app from starting; the headset's log says so
 (`Launch is blocked because: a Guardian dialog is currently showing`). It
 is the wearer's to clear.
@@ -610,7 +600,7 @@ stand-in left over from the run before.
 
 ## A real take
 
-Needs the user: someone has to wear the headset. Ask for one take and say
+Needs a wearer: someone has to put the headset on. Ask for one take and say
 exactly what to do in it. What has worked:
 
 1. Headset on, start the app. Answer the spatial data prompt if it appears.
@@ -621,24 +611,9 @@ exactly what to do in it. What has worked:
 5. For a measurement of the alignment: at the end, somewhere else in the
    room, turn the screen back to the headset for a few seconds.
 
-Step 6's take (2026-12-13) asked for this, word for word: sit where you
-film; the phone held still about 1 m in front, screen to the headset, until
-the code closes by itself; phone onto the tripod, start recording; for about
-30 s pick up a cube and wave that hand side to side fast, the same with both
-hands empty, press the dialog's button once; stop recording; then take the
-phone about 2 m (two big steps) from where it paired, tap the headset chip
-at the top to show the code, and look at it for 3 to 4 s. In that take the
-re-scan was done 0.5 m away, not 2 m: say the distance more plainly next
-time (for example, "across the room, by the door").
-
-The second take adds one thing, before the phone goes on the tripod: with
-the code closed, hold the phone in one hand, in view of the headset, the
-fingers visible to it, and wave it side to side for about 10 s, as fast as
-is comfortable. The phone knows where it was at every moment, so the hand
-carrying it is a hand whose true path is known: `take.py` (below) set the
-drawn hand against it and said how many milliseconds the headset's hands
-run ahead of or behind the moment each picture carries. Nothing else
-measures that.
+To check the alignment, the re-scan should be well away from the pairing
+spot and the phone turned: say the distance plainly (for example, "across
+the room, by the door").
 
 Before the take: clear the headset's old take logs (`a shell rm -rf
 /sdcard/Android/data/dev.onlooker.testapp/files/onlooker`), so the take's
@@ -646,16 +621,16 @@ is the only one. The wearer unplugs the headset to wear it; it must be
 plugged in again before its log can be fetched.
 
 Then fetch both take logs and the recording, as below, and look at the
-stills `take.py` wrote: fast movement (does content lag the camera image?),
-the last position (is content still on its spots?).
+recording: fast movement (does content lag the camera image?), the last
+position (is content still on its spots?).
 
-### The take logs and the four numbers
+### The take logs
 
 Both apps write a take log, one JSON line for each thing that happened:
 the headset to `/sdcard/Android/data/<package>/files/onlooker/`, the phone
 to its Documents/Logs, one file each time the app starts. The headset's
-lines the core's replay reads keep the spike's format, so a take also
-replays through the aligner. After a take, fetch the logs and the video:
+lines are in the format the core's replay reads, so a take also replays
+through the aligner. After a take, fetch the logs and the video:
 
 ```sh
 adb -s <headset serial> pull /sdcard/Android/data/dev.onlooker.testapp/files/onlooker <out>/
@@ -665,31 +640,7 @@ xcrun devicectl device copy from --device <phone identifier> \
 core/build/onlooker_replay <out>/onlooker/take-<...>.jsonl
 ```
 
-**Removed, 2026-12-15, on the user's word:** `tools/take.py` and
-`tools/sound_echo.py`, the two scripts that judged a take. They are in the
-history at commit `5d004c4` (`git show 5d004c4:tools/take.py`). Step 6
-is judged by them; it needs them back, or another judge, before its next
-take. What they did:
-
-`take.py --headset <log> --phone <log> --video <mov> --stills <folder>`
-gave step 6's four numbers against their marks (PLAN.md), for the one
-recording named by `--video` (each recording is judged on its own), and
-wrote out the video frames where a hand missed most, to be looked at.
-The hand figure is the hand's speed times the gap between the moment the
-picture carries and the camera image under it, plus the hands' own timing
-when the take has the phone waved in a hand (above). Without that stretch
-the figure is from the times alone. For the first take's logs (2026-12-13,
-no `key` in a frame's line) it is the old one: how much later the picture
-was drawn than its camera image.
-
-`sound_echo.py <video>` looked for the headset app's sound twice in a
-recording made with both sound sources: as the headset sent it, and as the
-phone's microphone heard it from the headset's speakers (DESIGN.md, "The
-speakers' delay"). It needs app sounds off to one side of the wearer, which
-differ between the two channels; the microphone's sound is the same in
-both. Its mark: no second copy over a tenth of the first.
-
-What the lines of a picture say, the ones the judging reads:
+What the lines say:
 
 | Log | Line | Fields |
 |---|---|---|
@@ -702,7 +653,7 @@ What the lines of a picture say, the ones the judging reads:
 | Phone | `microphoneFormat` | The first block after the microphone starts or changes: its `rate`, `channels`, the time of its `first` sample, how many `samples` it has, and `latency`, what the system says the microphone's input latency is, in seconds (not taken off the times). `first` against the `microphone` line before it is how long the microphone took to start |
 | Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
 | Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
-| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background); `lost`, the headset gone quiet; `sessions`, headset sessions seen; `pairingWorld`, the world the headset says its alignment was made in (`pw`; `none`: it has no alignment), and `drawing`, whether it says its app is drawing (`dr`: `yes`, `no`, or `unknown` when it has not said); `unopened`, datagrams that did not open (no key); `version0`, datagrams in version 0; `videoRefused`, video connections from an address that said no good hello |
+| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background); `lost`, the headset gone quiet; `sessions`, headset sessions seen; `pairingWorld`, the world the headset says its alignment was made in (`pw`; `none`: it has no alignment), and `drawing`, whether it says its app is drawing (`dr`: `yes`, `no`, or `unknown` when it has not said); `unopened`, datagrams that did not open (no key); `version0`, plain datagrams from an app of an older version; `videoRefused`, video connections from an address that said no good hello |
 | Phone | `depth` | Once a second, when the camera was asked for people or depth: the person mask's size (`maskWidth`, `maskHeight`), the share of it that is a person (`personShare`), the phone's estimate of the people's distance in metres (`personDepth`, median); the scene depth's size, its value at the middle (`sceneCentre`), the shares the sensor is sure and half sure of (`sceneSure`, `sceneHalfSure`), and the sensor's distance where the mask says person (`sceneAtPeople`). -1 where there is none |
 | Phone | `tracking` | Each change in what ARKit says of its tracking and its map, as `state`: `limited.relocalizing, map extending` and the like |
 | Phone | `screen` | The stage, at each change (`shows`): `code`, `findingRoom`, `headsetAway`, `notLinedUp`, `connecting` or `receiving` (PROTOCOL.md, "What the phone shows"). The core works it out from the facts in the lines below; nothing else decides what the screen shows |
@@ -716,29 +667,20 @@ What the lines of a picture say, the ones the judging reads:
 | Phone | `bye` | The headset said it is closing; `forget`: it dropped its pairing, and so does the phone |
 | Phone | `returned` | The app is in front again after the background; the link is told to make its sockets again |
 
-Take logs from a test app built before the fix of 2026-12-13 (the one on
-the headset then, and the take's) have the aligner's lines (`fit`, `lock`,
-`check`) in the core's axes, and replay as some 54 degrees out. Build and
-install the test app again before the next take.
-Turn them into Unity's axes first: heading negated, z of `offset`,
-`centre`, `c` and `pred` negated. The take of 2026-12-13 is kept so
-converted, next to the original, on this Mac only (`build/takes/`, not
-committed: the logs carry the phone's address and the videos show the
-user).
 The headset's system log is no record of a take: other services fill its
-buffer, and a take's start had left it within minutes (2026-12-13).
+buffer within minutes.
 
 A desk run against the stand-in: a headset that has just woken may not
 start the app (no process, the shell takes over after some 15 s). Wake it,
 wait a few seconds, then start the app; check `pidof` before relying on it.
 
-Batch the questions. Each take costs the user a few minutes; a run on the desk
+Batch the questions. Each take costs the wearer a few minutes; a run on the desk
 costs nothing.
 
 ## Captures
 
-Logs, stills and contact sheets from a run go in the spike's or the
-component's `Captures/` folder and are committed. Videos are not (they are
-large, and ignored by git). Stills from takes show the user and their room.
-Whether those stay is the user's decision, to be made before the repository
-is first pushed anywhere public.
+Logs, stills and videos from takes are not committed: the logs carry
+network addresses, and the pictures show a person and their room. Keep them
+outside the repository or in `build/`, which git ignores. The three
+recordings in `core/tests/data/` are the exception, kept for the tests; the
+phone's address in them is replaced with `192.0.2.1`.

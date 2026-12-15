@@ -242,7 +242,7 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, byte* world, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
-        // The depth experiment: a distance as the level that carries it.
+        // Depth: a distance as the level that carries it.
         [DllImport(Lib)] public static extern float onlooker_depth_range();
         [DllImport(Lib)] public static extern float onlooker_depth_level(float metres);
 

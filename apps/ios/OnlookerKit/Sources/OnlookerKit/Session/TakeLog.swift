@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// The phone's take log: one JSON line for each thing that happened, so a
-/// take can be judged afterwards (docs/PLAN.md, step 6) beside the headset's
+/// take can be judged afterwards beside the headset's
 /// own (plugins/unity/Runtime/TakeLog.cs). The system log is no record: it
 /// cannot be fetched from a phone without a Mac's administrator rights.
 ///

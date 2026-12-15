@@ -7,8 +7,8 @@
 // out.
 //
 // Quaternions are (x, y, z, w) and multiply the usual way: a * b applies b
-// first. Where a formula has a cut-off, it is the one the spikes ran with, so
-// the results agree with their logs.
+// first. Where a formula has a cut-off, it is the one the recorded sessions
+// were made with, so the replay agrees with their logs.
 #pragma once
 
 #include <algorithm>
@@ -92,7 +92,7 @@ inline Quat slerp(Quat a, Quat b, double f) {
 }
 
 // The angle between two rotations, in degrees. Under about 0.16 degrees it
-// gives 0, as the spikes' did.
+// gives 0, as the recorded sessions' did.
 inline double angle_between(Quat a, Quat b) {
     double d = std::min(std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w), 1.0);
     return d > 0.999999 ? 0.0 : std::acos(d) * 2 * kDegrees;

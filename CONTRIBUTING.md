@@ -40,7 +40,6 @@ The scope says which part of the monorepo changed.
 | `core` | `core/` |
 | `unity` | `plugins/unity/` |
 | `ios` | `apps/ios/` |
-| `spike` | `spikes/` |
 | `docs` | `docs/` |
 | `repo` | Root files and repository setup |
 
@@ -74,7 +73,7 @@ New plugins and apps take their folder name as scope (`unreal`, `android`,
 ```
 feat(unity): render extra camera with transparent background
 fix(ios): pair frames by capture timestamp
-docs(spike): record QR alignment findings
+docs(core): explain the alignment solver
 chore(repo): add commit message hook
 ```
 

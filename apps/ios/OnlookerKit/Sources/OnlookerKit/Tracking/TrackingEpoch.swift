@@ -8,13 +8,12 @@ import simd
 /// A break is:
 /// - a fresh start of tracking (`restart`);
 /// - a frame where ARKit corrected its map and the position jumped: a step
-///   in speed no hand can make (spike 3);
+///   in speed no hand can make;
 /// - tracking coming back after a spell of not tracking normally. While
 ///   ARKit says it is limited, its positions are not judged at all: they
-///   settle with steps that look like jumps (19 epochs in one launch,
-///   2026-12-13), and the poses are marked as not tracking anyway.
-///
-/// **Proposed**, 2026-12-13: spike 5 judged every frame, limited or not.
+///   settle with steps that look like jumps (19 epochs in one launch, when
+///   every frame was judged), and the poses are marked as not tracking
+///   anyway.
 public struct TrackingEpoch: Sendable {
     public enum Break: Equatable, Sendable {
         /// The position stepped by this many metres more than the frame before.

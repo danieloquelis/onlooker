@@ -174,7 +174,7 @@ TEST(protocol, pair_url) {
     CHECK(std::strcmp(info.key, "abc123def456ghi7") == 0);
     CHECK_NEAR(info.size_mm, 50, 0);
 
-    // The spike's debug link leaves out the key; defaults fill port and size.
+    // A link without the key still parses; defaults fill port and size.
     CHECK(onlooker_pair_url_parse("onlooker://pair?h=192.0.2.7", &info) == ONLOOKER_OK);
     CHECK(info.port == 47800 && info.key[0] == 0 && info.size_mm == 50);
     CHECK(onlooker_pair_url_parse("onlooker://pair?h=192.0.2.7&x=1&s=37.5", &info) == ONLOOKER_OK);

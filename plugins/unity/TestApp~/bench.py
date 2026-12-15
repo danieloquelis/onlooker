@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the logs of bench runs into the table in DESIGN.md ("The extra view").
+"""Turns the logs of bench runs into the table in DESIGN.md ("What it does each frame").
 
     bench.py <logcat.txt> [<logcat.txt> ...]
 
@@ -11,7 +11,7 @@ frames (`Stale`), GPU and CPU use. Rows are kept apart by scene and display
 rate (the test app's `testapp_hz` start option). For each
 stage this takes the system's seconds inside it, less the first and the last,
 and leaves out the first time through the stages, which has the
-start-up hitches (DESIGN.md, "Traps").
+start-up hitches.
 """
 import re
 import sys

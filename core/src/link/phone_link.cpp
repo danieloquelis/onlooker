@@ -180,8 +180,8 @@ void PhoneLink::push_event(int kind, bool reset, const std::string& address, boo
 
 void PhoneLink::run() {
     // A dead socket is always "ready", so waiting on it does not wait: left
-    // in, this loop took a whole processor core and heated the phone
-    // (2026-12-14, an iPhone app back from the background). A dead one is
+    // in, this loop takes a whole processor core and heats the phone (an
+    // iPhone app back from the background). A dead one is
     // left out of the wait and made again, tried once each time round at
     // most, so the wait is the pause between tries.
     const short gone = POLLERR | POLLHUP | POLLNVAL;
