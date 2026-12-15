@@ -85,8 +85,19 @@ number.
   map in 3 of 7 starts with the first build (2 of 2 found with this one).
   `docs/bugs/step7-coming-back.md` has all of it.
 
-Next, by the plan: step 8, what step 7's take did not try, and step 6's
-open points when the user comes back to them.
+- **Step 8 (installed, not coded): passed** (2026-12-15; DESIGN.md,
+  "Installed, not coded"). A version tag makes a release: CI builds the
+  core and puts the package on the `upm` branch, and developers add
+  `https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`. Main keeps no
+  binaries. The package's minimum is now Unity 6000.0 (URP 17.0.4), the
+  line Meta's samples use; we still develop on 6000.5. In Meta's MR
+  Utility Kit sample, with no other change: pairing in 5.5 s, the content
+  in the shot, but 29.6 pictures a second against the test app's 30.00,
+  not looked into.
+
+Next, by the plan: what step 7's take did not try, the 29.6 a second in
+Meta's sample, and step 6's open points (and a take judge, since
+`tools/` is gone) when the user comes back to them.
 
 ## Read before working
 

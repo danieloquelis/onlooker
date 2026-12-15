@@ -1004,6 +1004,56 @@ on top:
    from the readback. Still on a desk: the only worn figures are from the
    one real take, at 72 Hz.
 
+### Installed, not coded (step 8, 2026-12-15)
+
+The package as a developer gets it: from the Git URL
+`https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`, which the
+release workflow made (DEVELOPING.md, "Releasing the Unity package"), with
+the core library CI built (566,672 bytes, from the NDK Unity ships, r27c).
+
+The project: Meta's MR Utility Kit sample (`oculus-samples/
+Unity-MRUtilityKitSample`, as on GitHub that day), Meta XR SDK 210.0.0,
+URP 17.0.4, OpenXR, 13 scenes. Opened in Unity 6000.0.73f1, the line
+Meta's samples use (6000.0.66f2), not 6000.5: the package's minimum was
+lowered to 6000.0 and its URP to 17.0.4 for this, on the user's choice.
+The only change to the sample is the package's line in
+`Packages/manifest.json`. A build script outside the sample's own folders
+stands in for pressing Build with Development Build ticked; it is the
+command line's, not the integration's. Unity moved a few of the sample's
+packages up a patch on opening, as it does for any project.
+
+**Measured:**
+
+- The build: no errors, all 13 scenes, `libonlooker.so` in the app, and in
+  its manifest the network, anchor and scene permissions the package's
+  build step adds.
+- On the desk, against the stand-in phone: paired, a 5 ms round trip, 30
+  pictures a second, none lost, the app at 72 frames a second; the package
+  found the sample's URP pipeline itself; the sample's start menu is in the
+  picture with its alpha. The first picture came 10 s after the pairing,
+  waiting for the room anchor; in the worn take the anchor took 39 ms.
+- One worn take (19:13, 2 min 45 s recorded): the code showing to paired
+  in 5.5 s (hello to paired 4.0 s), within the mark of 8 s. The headset
+  drew 5,666 pictures, none lost; the phone showed 5,657, none unmatched.
+  The sample's menu, its character and a ball are in the shot. The phone's
+  app had a kept pairing with the test app; it showed the code after
+  "Pair again".
+- **Fewer than 30 a second:** the recording has 4,896 frames in 165.5 s
+  (29.6 a second) with 40 gaps of one to three frames, and the phone
+  showed 149 to 165 pictures in each 5.5 s against its 165 key images. The
+  phone matched every picture it got; the headset did not draw one for
+  every key image. The test app's takes had 30.00. Not looked into; the
+  sample's scenes are heavier than the test app's.
+- The first desk run did not start: a Guardian dialog on the headset held
+  the launch, and when the dialog cleared the held launch never started
+  the app. The second run, a minute later, started.
+- Our own test app on Unity 6000.5, with the lowered minimum: it still
+  takes URP 17.5.0 and compiles without errors (opened only, not built).
+
+**Not tried:** the built-in pipeline in a sample, Unity 6000.0 in our own
+test app, Meta's other samples, a release build (the package leaves
+itself out of those by design).
+
 ### Settings
 
 One page: on or off, resolution, frame rate, codec, bit rate, include in

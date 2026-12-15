@@ -55,7 +55,8 @@ each get a spike before they get a design.
 
 ## First target
 
-- Headset: Meta Quest 3, Unity 6 (6000.5, the newest), URP.
+- Headset: Meta Quest 3, Unity 6 (6000.5, the newest), URP. The package
+  also installs on 6000.0, the line Meta's samples use (step 8).
 - Camera: iPhone 15 Pro (ARKit world tracking, LiDAR depth, person segmentation).
 - Network: both on the same Wi-Fi.
 
@@ -309,6 +310,16 @@ room and "Pair again" under the loading mark; a first pairing from the
 code with this build; a longer time in the background; a headset that
 drops its pairing (the bug page, "The take"). Several phones at once is
 not in version 1 (the user, 2026-12-15): phase 2, item 6.
+
+**Step 8, 2026-12-15: passed.** The package installs from a release, made
+by a version tag (DEVELOPING.md, "Releasing the Unity package"), at
+`https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`. Added that way
+to Meta's MR Utility Kit sample in Unity 6000.0, with no other change, it
+built and worked: on the desk against the stand-in, and in one worn take
+(pairing in 5.5 s, the sample's content in the shot). The README's three
+steps are the ones that take followed. Found, not looked into: the sample
+gave 29.6 pictures a second against the test app's 30.00 (DESIGN.md,
+"Installed, not coded").
 
 ### 2. Quality
 
