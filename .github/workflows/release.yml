@@ -1,0 +1,54 @@
+# A version tag on main (v0.1.0) builds the core for the Quest and commits
+# the Unity package, with the library, to the `upm` branch, tagged
+# upm/v0.1.0. Developers install from that tag:
+#   https://github.com/danieloquelis/onlooker.git#upm/v0.1.0
+# main keeps no binaries. docs/DEVELOPING.md, "Releasing the Unity package".
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  unity-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The NDK Unity 6000.0 and 6000.5 ship with, so the library is the one
+      # the package is tested with.
+      - id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Build the core for the Quest
+        run: plugins/unity/build_native.sh "${{ steps.ndk.outputs.ndk-path }}"
+
+      - name: Pack the package
+        run: plugins/unity/pack_release.sh "$RUNNER_TEMP/package" "${GITHUB_REF_NAME#v}"
+
+      - name: Commit it to the upm branch and tag it
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin upm >/dev/null; then
+            git fetch --depth 1 origin upm
+            git worktree add "$RUNNER_TEMP/upm" FETCH_HEAD
+            git -C "$RUNNER_TEMP/upm" checkout -B upm
+          else
+            git worktree add --orphan -b upm "$RUNNER_TEMP/upm"
+          fi
+          cd "$RUNNER_TEMP/upm"
+          git rm -rq --ignore-unmatch .
+          cp -R "$RUNNER_TEMP/package/." .
+          git add -A
+          git commit -q -m "release: unity package $TAG ($(git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD))"
+          git tag "upm/$TAG"
+          git push origin upm "upm/$TAG"

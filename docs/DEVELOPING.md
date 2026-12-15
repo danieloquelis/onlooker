@@ -322,6 +322,32 @@ A fifth argument sets the display's refresh rate (72 if left out; `90`,
 there are four (off, rendered, read back, encoded), so 170 s gives three
 counted passes of each.
 
+### Releasing the Unity package
+
+Developers add the package by a Git URL, so the repository must hold the
+core library it loads, and main keeps no binaries (`*.so` is ignored). A
+version tag does it: `.github/workflows/release.yml` builds the core with
+the NDK Unity ships (r27c), packs the package without what only its own
+development needs (`plugins/unity/pack_release.sh`: no `TestApp~`, no build
+scripts), and commits that to the `upm` branch, tagged `upm/v<version>`.
+
+```sh
+# package.json's "version" first, then:
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The tag must match `package.json`, or the release stops. Developers then
+add `https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`.
+
+The package's version and the iPhone app's are not tied: each moves on its
+own. What both sides must share is the protocol version (`v`, PROTOCOL.md,
+"Version 1"); a change to it needs a new package and a new app together.
+
+To try a release before tagging, pack it into a local bare repository
+shaped like the `upm` branch and add it with
+`git+file:///<path>/upm.git#upm/v0.1.0`; step 8 was first tried that way
+(DESIGN.md, "Installed, not coded").
+
 ## Phone
 
 ```sh

@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "displayName": "Onlooker",
   "description": "Film the wearer with a phone and see the app's content in the shot, live. Installing the package is the whole integration.",
-  "unity": "6000.5",
+  "unity": "6000.0",
   "license": "MIT",
   "dependencies": {
     "com.meta.xr.sdk.core": "210.0.0",
     "com.meta.xr.mrutilitykit": "210.0.0",
-    "com.unity.render-pipelines.universal": "17.5.0"
+    "com.unity.render-pipelines.universal": "17.0.4"
   },
   "author": {
     "name": "Onlooker"
