@@ -516,6 +516,34 @@ Until version 1 (step 7), the link reports what it knows: whether the
 phone's details have arrived, whether video is connected, and counts. The
 wrappers show those; `lost` needs the timeouts version 1 adds.
 
+**Coming back after a restart. Proposed for step 7** (PROTOCOL.md, "Version
+1"; spike 6 in FINDINGS.md has the numbers). What is the same on every
+device goes in the core; what depends on the device's tracker goes in its
+wrapper, as everywhere else ("Conventions").
+
+| Part | Where |
+|---|---|
+| The key, the cipher, the `sid` and counters, the timers for lost, `bye`, the states | Core |
+| The pairing record: the key, the alignment, the phone's `w`, the phone's address. The core gives it as bytes and takes it back | Core |
+| Keeping those bytes in a file | Each wrapper |
+| A room reference that outlives the app: the Quest's saved spatial anchor (`SaveAnchorAsync`, SDK 210), the iPhone's saved ARKit map | Each wrapper |
+| Waiting for ARKit to settle before the poses say `s: 2` (3 s, proposed) | iPhone app |
+
+A wrapper whose platform cannot keep a room reference says so to the core,
+and a restart then needs a scan, as in version 0. Whether ARCore can keep
+one without Google's cloud is not checked (Android is later).
+
+The package already turns on Meta's anchor support in its build step
+(`Editor/BuildSetup.cs`), for the room anchor it makes at each pairing, so
+keeping the anchor asks nothing more of the developer.
+
+Measured in spike 6, both devices still, nobody wearing the headset: the
+Quest's anchor came back in 0.1 s, within 0.55 cm and 0.43 degrees, in 5 of
+5 restarts, while the app's own tracking space moved 83 cm. The iPhone's
+map came back in 1.9 s in 5 of 5; the pose was 3 to 4.5 cm off at first and
+within 1 cm 5 s later; heading within 0.8 degrees. Not measured: a phone or
+headset moved while its app was away, a reboot, another room in between.
+
 ### Video
 
 The core owns the packet format and the two backends.

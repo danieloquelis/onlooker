@@ -4,8 +4,7 @@ What the headset and the phone say to each other.
 
 **Version 0** is described here. It is what the spike 5 apps speak, with two
 changes, and it is proven end to end (`spikes/FINDINGS.md`, spike 5). Version 1
-is version 0 plus the changes listed at the end. Nothing in version 1 is built
-yet.
+("Version 1", below) is proposed for step 7. Nothing in it is built yet.
 
 The first change (2026-12-13) is what a video frame's timestamp means, and two
 bytes of the packet's header that say which pose the frame was drawn from
@@ -426,20 +425,181 @@ disagree by.
 The numbers (the range, the levels, the margin) are the core's, in one
 place; a wrapper asks for them (`onlooker_depth_rule_get`).
 
+## Version 1
+
+**Proposed, 2026-12-15, for step 7.** Nothing here is built. It answers
+the first four rows of the table at the end of this page, and Privacy, which
+the user decided (2026-12-15): version 1 encrypts. Spike 6 (FINDINGS.md)
+measured that a restarted app can find its room again; the rest is
+unmeasured.
+
+In short:
+
+1. Every message and every video packet is encrypted and signed with keys
+   made from the QR's `k`. A message that does not open is dropped.
+2. Each side keeps its pairing when its app is killed, and comes back
+   without a scan.
+3. Each side notices a peer that has gone quiet, says so, and the headset
+   keeps calling until the phone answers.
+4. A side that closes on purpose says `bye`.
+
+### The QR
+
+Unchanged, plus `v=1`. A version 0 headset ignores the field, sends a
+`hello` in the clear, and the phone shows that the headset's app is too old.
+
+`k` is still 16 characters from `a-z0-9`: 36^16, about 2^82. The phone keeps
+it with its pairing ("Keeping a pairing") and makes a new one only when it
+pairs afresh: no saved pairing, or the person chose to start over.
+
+### Keys and the cipher
+
+The cipher is XChaCha20-Poly1305: a 24-byte nonce, a 16-byte tag. The core
+takes it from Monocypher, one C file, public domain or BSD, built into the
+core so every platform has the same code. Measured (2026-12-15, Monocypher
+4.0.2, `-O2`): a 50 kB frame, the size of one at 12 Mbit/s and 30 a second,
+takes 0.16 ms to encrypt on the Quest 3 (charging) and 0.10 ms on the Mac,
+and as long to open: under 1% of one core. Not measured on the iPhone.
+
+Three keys of 32 bytes are made from `k` with keyed BLAKE2b, one for each
+direction of use, so no two senders ever share a key and a nonce:
+
+| Key | Label hashed with `k` |
+|---|---|
+| Control, headset to phone | `onlooker 1 control headset` |
+| Control, phone to headset | `onlooker 1 control phone` |
+| Video channel | `onlooker 1 video` |
+
+### Control datagram
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | The characters `OLC1` |
+| 4 | 24 | Nonce, random for each datagram |
+| 28 | n | The message, encrypted: the JSON object of version 0 |
+| 28 + n | 16 | Tag |
+
+44 bytes more than version 0: at 60 poses a second, 2.6 kB a second.
+
+Two fields join every message, inside the encryption:
+
+- `sid`: a random 64-bit number, as 16 hex characters, that the sender
+  picks when its app starts. A new `sid` from the peer means the peer's app
+  started again.
+- `n`: a counter from 0 that goes up by one for each datagram the sender
+  sends. The receiver drops a datagram whose `n`, for that `sid`, it has
+  seen already or that is more than 64 behind the highest. A recorded
+  datagram sent again is dropped.
+
+A datagram that starts with `{` is version 0. A version 1 side does not act
+on it, and shows that the other app is too old.
+
+### Video channel
+
+The headset connects as before. Then:
+
+| Size | Field |
+|---|---|
+| 4 | The characters `OLS1`, in the clear |
+| 16 | A random nonce prefix for this connection, in the clear |
+
+and after that one record for each packet of version 0:
+
+| Size | Field |
+|---|---|
+| 4 | Length of what follows, without the tag, little-endian, in the clear |
+| n | The version 0 packet, header and payload, encrypted |
+| 16 | Tag |
+
+A record's nonce is the connection's prefix followed by the record's
+number, from 0, in 8 bytes little-endian. Neither is sent. The phone closes
+the connection when a record does not open, and takes the video channel
+only from the address that sent the last `hello` it could open.
+
+### Version
+
+`hello` and `info` carry `v: 1`. Since a version 0 side cannot open a
+version 1 message, the version is checked by the shape of what arrives (a
+`{`, or `OLC1`), and `v` is for later versions.
+
+### Keeping a pairing
+
+What each side keeps, written when the alignment locks or locks again, and
+read when the app starts:
+
+| Side | Keeps |
+|---|---|
+| Phone | `k`; its ARKit map, saved every 5 s (the last one that saved, when a save fails); a world id `w` |
+| Headset | `k`; the phone's address and port; its room anchor's id; the alignment, in the anchor's frame; the `w` it was made with |
+
+`w` is a random 64-bit number, as 16 hex characters, new whenever the phone
+starts a fresh map. The phone sends it in `info`. The headset uses its
+saved alignment only for the same `w`; another `w` means the phone's world
+is not the one the alignment was made in, and the headset waits for a scan.
+
+**The phone's app starts again.** It reads its pairing and starts ARKit
+with the saved map. Until ARKit has found its place and settled, its poses
+carry `s: 1`, which the headset does not use, and the app shows the camera
+only, with a loading mark (the user's design, 2026-12-15). Settled is 3 s
+after ARKit first says `normal` (proposed: spike 6 saw the pose settled 5 s
+after, and nothing finer). If ARKit has not found its place within 10 s,
+the phone starts a fresh map with a new `w`, and shows the code.
+
+**The headset's app starts again.** It reads its pairing, loads its anchor
+(spike 6: 0.1 s), and calls the phone's saved address with `hello`, without
+`reset`. The phone opens it with `k` and answers with `info`; with the same
+`w` the alignment is used at once. If the anchor does not load, the headset
+waits for a scan as at first pairing, and the phone shows the code (`pa: 0`
+in `ping`).
+
+`hello` with `reset: true` still means a fresh pairing: the phone starts a
+fresh map with a new `w`.
+
+### Losing the link
+
+| Side | Lost when | Then | Back when |
+|---|---|---|---|
+| Headset | Nothing from the phone for 2 s (it sends 60 poses a second) | Closes the video channel; keeps the alignment; sends `hello` every 0.5 s | A message from the phone opens |
+| Phone | No `ping` for 3 s (they come every second) | Shows the camera only, with the loading mark | A `hello` or `ping` opens |
+
+Both are proposed and named constants in the core. The phone's state shows
+the person filming; the headset's goes in its log.
+
+The headset does not find a phone whose address has changed; that takes a
+new scan. Discovery on the network is left for later.
+
+### Ending
+
+`bye`, either way, sent three times 0.1 s apart since a datagram can be
+lost. `forget: true` when the sender drops the pairing (the person chose to
+start over): the other side deletes its saved pairing too. Without it, the
+other side treats the sender as lost.
+
+### What a second phone can do
+
+Nothing: it does not have `k`. Its datagrams do not open, the headset
+connects to the paired phone's address only, and the video does not open
+without `k`. A second phone can still be paired by showing its code to the
+wearer, as today: that is the wearer's choice, and it replaces the first.
+
+What is still open: `k` is on the phone's screen while the code shows, so
+someone who photographs it has the key. There is no forward secrecy: a
+recording of a take can be opened later by anyone who has `k`.
+
 ## What version 0 leaves out
 
 Needed before a release. Each is a change to this page first, then code.
 
 | Missing | Proposal for version 1 |
 |---|---|
-| Version | `hello` carries `v: 1`; `info` answers with the versions the phone speaks. A side that does not understand the other says so on screen |
-| Key | `hello` carries the `k` from the QR. The phone ignores a `hello` with the wrong key and accepts video only from the address that sent the right one |
-| Losing the link | Neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan. Done so far (2026-12-13): the phone's app makes a new key each time it starts, and the headset treats a code with a new key as a fresh pairing, even from the same address. Before, a restarted phone app was never heard from again: the headset ignored its code and sent no hello, and the phone sends poses only to a headset that has said hello |
-| Ending | No goodbye. Add a `bye`, and close video cleanly |
+| Version | Version 1, above. Was: `hello` carries `v: 1`; `info` answers with the versions the phone speaks. A side that does not understand the other says so on screen |
+| Key | Version 1, above. Was: `hello` carries the `k` from the QR. The phone ignores a `hello` with the wrong key and accepts video only from the address that sent the right one |
+| Losing the link | Version 1, above. Was: neither side notices a dead peer. Add a timeout on poses and pongs, a state both show, and reconnection with the same key without a new scan. Done so far (2026-12-13): the phone's app makes a new key each time it starts, and the headset treats a code with a new key as a fresh pairing, even from the same address. Before, a restarted phone app was never heard from again: the headset ignored its code and sent no hello, and the phone sends poses only to a headset that has said hello |
+| Ending | Version 1, above. Was: no goodbye. Add a `bye`, and close video cleanly |
 | Picture settings | The headset picks size, rate and codec on its own. Let the phone state what it wants in `info` and the headset confirm in the stream settings |
 | Where the code sits | `info` carries `lever`, the code's position in the camera's frame, but not its rotation; the headset assumes the upright code described under "Coordinates". Add the rotation to `info` as a quaternion next to `lever`, so a phone with another camera frame or another drawing can say so. Absent means the upright code. The core already takes it (`onlooker_aligner_set_qr_in_camera`) |
 | Depth | A third part of the frame for depth, so the phone can draw the wearer in front of content. Layout not designed yet |
-| Privacy | Everything is in the clear on the local network. Decide whether that is acceptable for a first release |
+| Privacy | Version 1, above: encrypted (the user's decision, 2026-12-15). Was: everything in the clear |
 | IPv6 | Only IPv4 addresses are handled |
 
 Keep version 0 working while the new parts are built: each new part can then
