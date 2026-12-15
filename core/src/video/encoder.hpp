@@ -26,6 +26,7 @@ struct EncoderSettings {
     int height = 0;
     int fps = 0;       // frames a second the caller means to submit
     int bitrate = 0;   // bits a second
+    bool distances = false;   // the packed frames carry distances: every header says so
 };
 
 struct EncoderInfo {

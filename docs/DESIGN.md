@@ -1632,6 +1632,518 @@ looks on the picture, at filming distance and while the person moves (it
 needs drawing, and eyes); whether the depth reaches a person at 2 to 3 m
 and how much of them it is sure of; how true it is.
 
+### The second experiment: people in front, by the mask alone
+
+To see the mask's edge on the real picture. **Built 2026-12-14, tested on
+the Mac, not yet run on the phone.** The app started with
+`-peopleInFront YES` (since 2026-12-14 the Settings choice "People in
+front", Always) keeps the person mask of every key image beside it,
+and where the mask says person the camera image shows and the content
+does not. People are then in front of all content, also of content that
+is in front of them: wrong there, and known to be. The mask is stretched
+from 256 by 192 to the image and nothing else is done to its edge; ARKit
+has a finer matte made from the mask and the image together
+(`ARMatteGenerator`), not used yet. The mask and the camera image are of
+the same frame, so the edge cannot lag the person.
+
+To judge, by eye, in a take at filming distance with content behind the
+wearer: whether the edge is clean enough when still, whether it holds
+while the wearer moves, what the headset itself and the hands do to it,
+and whether 30 pictures a second hold (`counts`; the `picture` lines say
+`people` when a mask was used). No mark is written: what is good enough
+is the user's to say.
+
+**One take, 2026-12-14** (59 s recorded, the phone cool, "fair" at the
+end): the mask was used in 2,574 of 2,575 pictures; 30.0 pictures a second
+all the way (the 5 s reports 29.8 to 30.2), none without its camera image,
+no key frame refused, the camera at 60; the app's processor use 0.70 to
+0.73 of a core while recording. The person was in 52 of the 59 frames
+sampled while recording, filling 0.19 of the image (median), and the
+sensor had a distance for them in all 52: 0.26 m (median, 0.19 to 0.40),
+the arms over the cubes close to the phone.
+
+How it looks (the user): "in general works". Two things are wrong, and
+they are the rules for what is built next (the user, 2026-12-14):
+
+1. **Depth decides.** An arm behind a cube must be hidden by the cube.
+   The mask alone puts the arm in front of everything.
+2. **The headset's hands are never hidden.** What the headset draws for
+   the wearer's hands stays in front of the real hands and arms.
+   Changed by the user on 2026-12-15: the drawn hands are in the picture
+   or not, by a choice on the phone, and out of it unless chosen ("The
+   headset's drawn hands, out of the picture", below). Where they are in
+   the picture, this rule holds.
+
+### What the two rules need (proposed, nothing built)
+
+- The headset says how far each pixel of its content is from the phone's
+  lens. Its extra view is drawn from the phone's place, so its depth
+  buffer is that distance. It has to travel with the picture: PROTOCOL.md
+  changes first. Where to put it (a third band in the packed frame, or
+  the unused colour planes under the alpha band, which cost no pixels) and
+  how well a distance survives the video encoder are not known; that is
+  the next experiment.
+- The phone compares it with the sensor's distance for the same pixel and
+  shows the camera only where the real thing is nearer than the content
+  by more than a margin. The margin does rule 2 without the headset
+  having to know what a hand is: a drawn hand lies on the real one (2 to
+  3 cm off, "Step 6's takes with the fix"), so within the margin, and the
+  content wins. How big the margin must be is to be measured; the
+  sensor's noise and the hands' offset set it.
+- The mask stays useful for the edge: the sensor's depth is as coarse as
+  the mask, and the finer matte ARKit makes is for people only.
+
+### The third experiment: a distance through the video encoder
+
+The packed frame has room that carries nothing: the colour difference of
+the alpha half, a quarter of the picture's pixels in blue and as many in
+red, all 128 today. A distance written there adds no pixel to render,
+read back or encode. Not known: what the encoder does to it (it treats
+colour difference more roughly than brightness), and what it takes from
+the colour and the alpha at the same bit rate.
+
+Built (2026-12-14): `onlooker_encode_check --depth blue` or `both` writes
+a scene of distances there as video levels (a slope, a square in front of
+it, the moving disc nearest, a far strip), in blue alone or the same in
+blue and red; `onlooker_video_check --depth` compares what comes out. Run
+on the headset's encoder, decoded on the Mac, 300 frames at 30 a second,
+1440 by 1080, HEVC, 12 Mbit/s, against a run without. The marks, written
+beforehand:
+
+- No frame lost, and the encoder's time from a frame to its packet within
+  1 ms of the run without (median).
+- The colour and the alpha no worse than without by more than 1 dB
+  (median), brightness and colour difference each.
+- Where the scene is smooth, 99 distances in 100 within 3 levels of what
+  was sent. With the 224 levels laid evenly over 4 m a level is 1.8 cm,
+  so 3 are 5.4 cm.
+- At the edges between surfaces: noted, no mark. An edge of the content
+  is also an edge of its alpha, and what is drawn there is little either
+  way.
+
+**Run 2026-12-14** on the Quest 3 (`c2.qti.hevc.encoder`), each run twice;
+the second of each gave the same bytes as the first.
+
+| | Without | In blue | In blue and red |
+|---|---|---|---|
+| Frames encoded of 300, dropped | 300, 0 | 300, 0 | 300, 0 |
+| Frame to packet, median | 8.4 ms | 8.3 ms | 8.4 ms |
+| Bit rate used | 8.8 Mbit/s | 10.5 | 8.3 |
+| Brightness, median (worst frame) | 70.8 dB (51.9) | 69.1 (51.8) | 66.3 (51.8) |
+| The colour's colour difference, median (worst) | 81.8 dB (48.9) | 72.0 (48.9) | 64.2 (48.9) |
+| Distances, smooth: off at 99 in 100, at 999 in 1000 | | 1 level, 1 | 1, 1 |
+| Distances, at an edge: off at 95, 99, 999 | | 1, 4, 14 levels | 2, 4, 14 |
+
+- Frames and time: met. The distance costs the encoder nothing.
+- The distances: met, with room. Where the scene is smooth 999 in 1000
+  are within one level, which is the 8 bits' own step: how the levels are
+  laid over the range sets the accuracy, not the encoder. Even over 4 m a
+  level is 1.8 cm. The worst single value was 22 levels off.
+- The colour and the alpha: **not met as written.** In blue the median
+  brightness is 1.7 dB lower and the colour's colour difference 9.8 dB
+  lower. But the mark was badly chosen: this made-up scene is so easy
+  that everything sits at 64 dB and more, where nothing is visible, and
+  the worst frames did not move at all (51.9 to 51.8 dB, 48.9 to 48.9).
+  What a real picture loses is not shown by this; it is to be looked at
+  in a take, beside one without.
+- Blue and red together are no more accurate than blue alone and take
+  more from the picture. Blue alone it is.
+
+**So, proposed:** the distance goes in the blue difference of the alpha
+half. What was still open then:
+
+- Whether the package can read the extra view's depth at no cost in
+  frames: the fourth experiment, below.
+- How the phone reads it out of a decoded frame. **Answered on the Mac:**
+  the numbers above were read from decoded frames, through the core's
+  decoder, which is the phone's too: the decoded frame's colour difference
+  plane has them as sent. Not run on the phone.
+- How the levels are laid over the range. **Proposed:** evenly over 5 m,
+  the reach Apple gives for the phone's depth sensor (not measured here),
+  so a level is 2.2 cm. The number is the core's (`kDepthRange`), with
+  the level for a distance and back (`onlooker_depth_level`,
+  `onlooker_depth_metres`): the headset's shader and the phone both take
+  it from there.
+
+**A trap this would have set, found on the Mac and closed (2026-12-14):**
+the phone read the alpha half as a colour image. With nothing in its
+colour difference that is grey, so alpha. With a far distance in its blue
+it is a strong blue, and the camera image lost its blue wherever there
+was no content (a test with a white camera image failed). The phone now
+takes alpha from the brightness alone. A phone app from before this
+change would show the tint, so a headset may send distances only to a
+phone that asks for them: to go in PROTOCOL.md with the rest.
+
+### The fourth experiment: the package reads the content's distance
+
+The extra view is drawn from the phone's place through the phone's lens,
+so its depth is the distance the phone needs. Not known: whether the
+package can read it in an app it did not set up, and what that costs.
+
+Built (2026-12-14), off unless the app is started with
+`--es onlooker_depth on`: a shader of the package's turns the view's depth
+into the core's levels at half size (the nearest of each two by two
+pixels), and the pack shader puts them in the blue of the alpha half's
+colour difference. Where the depth comes from differs by pipeline:
+
+- URP: a pass of the package's, added to its own camera from code. It
+  asks URP for the depth, which URP then copies once for it. The app's
+  renderer and settings are not touched.
+- Built-in: the target's own depth buffer, read once the view is drawn.
+  It has 4 samples a pixel, so this works only if the graphics driver
+  brings the depth down to one (the package logs whether it says so).
+  A second way was tried beside it, Unity's own depth texture for the
+  camera (the scene's depth drawn once more).
+
+To run on the headset against the stand-in phone, the plain scene (eight
+15 cm cubes in a ring of 1.2 m round a point at 1 m height, the phone 2 m
+from that point looking at it, so cube faces from about 0.7 m to 3.3 m).
+The marks, written beforehand:
+
+- The distances sit on the content: of the places where content is solid
+  (all alpha full), 99 in 100 carry a distance; of the places with nothing
+  drawn near, no more than 3 in 100 carry one. (The scene's two
+  passthrough holes are drawn with alpha 0 and a depth, so some is
+  expected, and right.)
+- The distances are the scene's: the nearest between 0.65 and 0.90 m, the
+  farthest between 2.7 and 3.35 m.
+- The cost, by the bench on spike 5's heavy scene, encoding: no more than
+  1 late frame a second over the same build with distances off, and the
+  picture's frame rate no lower.
+
+**Run 2026-12-14** on the Quest 3 on the desk, charger connected, against
+the stand-in phone: 40 s with the stream saved, then the bench (72 Hz,
+two counted passes of each stage; the figures are the encoding stage).
+
+| | Built-in | URP (HDR, post-processing, a renderer feature) |
+|---|---|---|
+| Solid content with no distance | 0 of 18.2 million | 0 of 17.8 million |
+| A distance where nothing is drawn | 0.016 | 0.016 |
+| Nearest, farthest (median of the frames) | 0.74 m, 2.86 m | 0.71 m, 2.86 m |
+| Heavy scene, off: app frames, late, pictures a second | 72.0, 1.6, 30.1 | 43.4, 33.1, 20.8 |
+| Heavy scene, on | 72.0, 0.9, 30.0 | 42.5, 34.6, 20.7 |
+| Plain scene, off | | 72.0, 1.6, 30.0 |
+| Plain scene, on | | 72.0, 0.3, 30.0 |
+
+- The distances sit on the content: met in both. The 1.6 in 100 with a
+  distance and nothing drawn are the two passthrough holes.
+- The distances are the scene's: met in both.
+- The cost: met in the built-in pipeline. In URP the heavy scene shows
+  1.5 late frames a second more, over the mark of 1, but that scene is
+  beyond the headset before the package does anything (51 frames a second
+  with the view off, 25 late), and its two runs differ by 1.5 with the
+  view off too. So the plain scene was run as well: no cost there. A URP
+  scene that is heavy and still holds 72 has not been measured.
+- The graphics driver does bring the 4 samples down to one
+  (`SystemInfo.supportsMultisampleResolveDepth`, Quest 3, Vulkan), so the
+  built-in pipeline reads the target's depth and nothing is drawn twice.
+- Unity's own depth texture gave no distance at all (every value far) and
+  is not in the package. Why was not looked into.
+- With distances the plain scene's stream is 4.2 Mbit/s against 2.4; the
+  heavy one's 11.2 against 10.9, under the same cap of 12.
+
+### Built on the experiments (2026-12-14)
+
+- PROTOCOL.md, "Distances": the phone asks in its `info` (`dep`); the
+  headset then puts the distances in its frames and says so in every
+  packet's header. Tested in the core (message, header, both ends of the
+  link). **Not yet run between the devices.**
+- The core has the rule (`onlooker_real_in_front`), its numbers
+  (`onlooker_depth_rule_get`) and the levels. The margin (10 cm) and the
+  ramp (4 cm) are chosen, not measured.
+- The Unity package turns distances on when the phone asks and off when
+  it stops. Run on the headset against the stand-in phone asking for them
+  (2026-12-14, 40 s, the mixed-reality test scene): the package turned
+  them on at the phone's word, 974 of 974 frames said they carry them,
+  none failed to decode. In that scene 86 in 100 of the solid content has
+  no distance: Meta's dialog panel, which writes no depth.
+- The phone app, with "People in front" set to By depth in its Settings:
+  asks the camera for the person mask and the scene's depth, asks the headset for distances, and shows a
+  person in front of content only where its depth is nearer by the rule.
+  The sum is done by Core Image on every pixel and tested on the Mac
+  against the core's answers (in front, behind, the hand 3 cm off, the
+  ramp, no distance, no person, no depth). **Not yet run on the phone.**
+- A first take (2026-12-14, 19:29) tested nothing: the choice was then a
+  launch option, the app had been started again without it, and its log
+  says `depth` false on every one of 2795 pictures. The user saw content
+  in front of everything, which is what that is. The choice is now kept
+  in Settings.
+- A second take (2026-12-14, 19:38, 77 s recorded) had the rule on:
+  3394 of 3396 pictures say `depth`, 30 a second, the phone's thermal
+  state 1. The user: it "still does not work", a real arm in front of a
+  cube does not show. Stills, looked at on the user's word: the cubes are
+  drawn over the arm and hand also where the headset draws its hand in
+  front of the cube, so the hand is nearer than the cube there. The log
+  says why that is likely: the take was at a desk, the scene's middle
+  0.50 m from the phone (median) and the phone's depth at the person
+  0.34 m (0.25 to 0.83). A hand at a cube is a few centimetres in front
+  of it, and the rule asks for 10 before it shows any of it, 14 for all.
+  **The margin of 10 cm is too large for a scene of that size.** Not
+  measured in that take: the difference the rule saw, pixel by pixel.
+- Built for the next take (2026-12-14), tested on the Mac: a `rule` line
+  in the phone's log once a second (where the mask says person and the
+  content has a distance: the phone's depth, the content's distance, and
+  how much farther the content is, at 5, 25, 50, 75 and 95 in 100), and
+  a choice of margin in Settings, 2, 5 or 10 cm, to try by eye.
+- Open, and the take should show how bad it is: the two rules pull
+  against each other at this size. The drawn hand is on the real hand,
+  and a held cube is centimetres behind the fingers. A margin small
+  enough to show the fingers in front of the cube may let the real hand
+  hide the hand drawn on it, in patches. Depth alone cannot tell the two
+  apart; the headset would have to say which of its content is a hand.
+- A third take (2026-12-14, 20:04, 60 s recorded, margin 2 cm, the same
+  desk scene) with the `rule` line. 30 pictures a second, thermal state 0
+  to 1. The user: a body behind content is hidden, right; a hand in front
+  of content is "not good". The numbers, at the places the mask calls a
+  person and the frame gives a distance:
+  - For 16 of the 60 seconds most of those places (4000 to 9000 of 5000 to
+    12000) have the content at the person's own distance: the middle
+    difference is between -2 and +1 cm, a quarter of the places within
+    about 3 cm either way. That content is the headset's drawn hand on
+    the real one. **So the headset's distance and the phone's depth agree
+    to about 2 cm at 0.2 to 0.5 m**, which is what a margin has to cover.
+  - In other seconds the content is 15 to 45 cm nearer than the person
+    (a cube before the body), and the person is hidden: right.
+  - The fault, seen in the stills: where a real hand is in front of a
+    cube, the picture shows the cube through the drawn hand, and no real
+    hand. Meta's drawn hand is see-through and writes depth (Interaction
+    SDK's OculusHand shader: Transparent queue, a depth pass). The frame
+    then carries the drawn hand's distance there, the same as the real
+    hand's, the rule keeps the content, and the content is the cube.
+    Nothing on the phone can mend that: the cube's distance is not in
+    the frame.
+
+### The fifth experiment: the solid content's distance
+
+**Changed 2026-12-14** (PROTOCOL.md, "Distances"): a frame's distances are
+the solid content's alone. See-through content has none of its own, also
+where it writes depth; behind it the distance is the solid content's or
+none. A real hand before a cube is then nearer than the distance there,
+and shows. A drawn hand with nothing solid behind it has no distance, and
+stays. Where a real hand wins before a cube, the hand drawn on it is not
+shown: the picture is one layer, and the drawn hand is part of the cube's
+pixels there. Keeping it would need the drawn hand sent apart.
+
+How, in the built-in pipeline: the package reads the target's depth
+between the camera's solid and see-through content
+(`CameraEvent.BeforeForwardAlpha`), where before it read it once all was
+drawn. The camera leaves its target for that and comes back, which may
+cost. In URP the package's pass reads the depth URP copies for it. That
+was thought to be copied before the see-through content whatever the
+pass; the run below shows it is not.
+
+The plain test scene gets a see-through sheet that writes depth
+(TestAppVeil.shader), 0.4 m from the stand-in phone's view, before the
+nearest cube (0.73 m). The marks, written beforehand, against the fourth
+experiment's runs (no sheet; nothing drawn in 0.941 of the picture, a
+distance in 0.064 of it):
+
+- The sheet is in the picture: nothing drawn in no more than 0.91 of it.
+- The sheet is not in the distances: the nearest stays between 0.65 and
+  0.90 m (with the sheet's it would be 0.39), and the share of the picture
+  with a distance stays within 0.01 of 0.064.
+- The other marks of the fourth experiment hold: solid content with a
+  distance 99 in 100, the farthest between 2.7 and 3.35 m.
+- The cost, in the built-in pipeline, by the bench on the heavy scene,
+  encoding: no more than 1 late frame a second over distances off, and
+  the picture's frame rate no lower.
+
+**Run 2026-12-14**, headset on the desk against the stand-in phone, 40 s
+each (`build/takes/2026-12-14-solid/`, not committed). The first run
+proved nothing about the sheet: the test scene had it on the far side of
+the ring, 3.6 m from the view and behind a cube (the wire's z is the other
+way round from Unity's). Moved, and run again:
+
+| Mark | Built-in | URP, as it was | URP, pass moved |
+|---|---|---|---|
+| Frames with distances | 992 of 992 | 987 of 987 | 981 of 981 |
+| Nothing drawn, no more than 0.91 of the picture | 0.653: pass | 0.652: pass | 0.652: pass |
+| Nearest 0.65 to 0.90 m | 0.71 m: pass | 0.40 m: **fail** | 0.71 m: pass |
+| Share with a distance within 0.01 of 0.064 | 0.064: pass | 0.352: **fail** | 0.064: pass |
+| Solid content with a distance, 99 in 100 | all of 18.2 M: pass | all of 18.0 M: pass | all of 17.8 M: pass |
+| Farthest 2.7 to 3.35 m | 2.86 m: pass | 2.05 m: **fail** | 2.86 m: pass |
+
+- **Built-in: proven.** The sheet is in the picture and not in the
+  distances.
+- **URP: the sheet is in the distances.** URP copies the depth no later
+  than the earliest pass that reads it (UniversalRenderer.cs,
+  `CalculateDepthCopySchedule`), and the package's pass ran after the
+  see-through content, so the copy was made after it too. The fourth
+  experiment could not see this: its scene had no see-through content that
+  writes depth. The pass now runs after the sky and before the see-through
+  content (`RenderPassEvent.AfterRenderingSkybox`). **Run again so: every
+  mark met** (the last column), and the picture looks right in a frame
+  taken out of the stream.
+- The cost, built-in, heavy scene, 72 Hz, two runs of each stage, headset
+  on its cable (late frames a second, distances off then on): view off
+  0.1, 0.1; drawing only 1.2, 2.6; with the readback 1.0, 3.0; encoding
+  1.2, 1.4. The picture's frame rate is 30.0 both ways. **The mark is met
+  where it was set** (encoding: 0.2 more). The two stages before it show
+  1.4 and 2.0 more, which the mark did not cover: two runs of 10 s each
+  cannot tell that from chance, and no product run stops at those stages.
+  Not settled.
+- The cost in URP, with the pass moved, same bench. The heavy scene is
+  beyond the headset with the view off, as in the fourth experiment (53
+  frames a second), and says nothing. The plain scene, late frames a
+  second, distances off then on: view off 0.1, 0.2; drawing only 0.3,
+  0.9; with the readback 1.1, 3.8; encoding 1.8, 4.4. 72 frames and 30
+  pictures a second both ways. **2.6 more late frames a second when
+  encoding: over the mark of 1.** The fourth experiment, with the pass
+  after the see-through content, had none (1.6 off, 0.3 on). Two runs of
+  each, so not proven, but it is the likely price of the copy part-way
+  through the frame: the camera leaves its target with 4 samples a pixel
+  and comes back. The built-in pipeline's two earlier stages may show the
+  same. Open: measure it over more runs, and look for a cheaper way to
+  the solid content's depth.
+
+### The fourth take, and the fault on the phone
+
+A take with the solid content's distances (2026-12-14, 23:56, margin
+2 cm; `build/takes/2026-12-14-depthtake4/`, not committed): the picture
+did not change. Its log did. Where a hand was before a cube the content
+is now 5 to 30 cm behind the hand (it was the hand's own distance before),
+for about 25 of the 72 seconds; and in those seconds the video still has
+the cube over the hand. The phone's own numbers said in front, and its
+picture said behind.
+
+**The cause, measured on the phone (2026-12-15):** the rule's images were
+made from memory as it lies. The iPhone's decoder pads each row of a frame
+(1472 bytes for 1440; the Mac's does not), the block handed to Core Image
+for the distances was 32 bytes short of what that row size calls for, and
+Core Image made an image of nothing, 0 by 0, without a word. Every
+distance then read as level 0, content at the lens, and content stayed in
+front everywhere: in all four takes. "A body behind content is hidden"
+was never the rule working; it is what the rule does when it does
+nothing. The second and third takes' explanations (the margin, the drawn
+hand's depth) were true of the data and not the reason for the picture.
+
+How it was found, with a stand-in headset on the Mac playing the fifth
+experiment's stream to the phone, nobody in the headset: the take log now
+carries, once a second, what Core Image made of the rule on the device
+beside the same counted on the processor (`Compositor.Seen`,
+`DepthAgreement`).
+
+| | Processor | Core Image, before | Core Image, fixed |
+|---|---|---|---|
+| The phone's depth, mean | 0.572 m | 0.572 m | 0.595 m of 0.595 |
+| The content's level, mean | 229.7 | **0.0** | 229.3 |
+| Places the rule shows in front, of 49152 | 3106 | **0** | 3252 |
+| The same at a person (mask) | 300 to 2131 | | 340 to 2255 |
+
+- First guess, wrong: that the iPhone cannot blend 32-bit float depth.
+  Measured: it reads the map to four places, as 32-bit and as 16-bit
+  floats alike. Nothing was built on it.
+- The fix: rows are copied out whole before Core Image gets them, for
+  the distances and the depth map both. A test with padded rows fails on
+  the Mac without it and passes with it. The 4 in 100 more places Core
+  Image shows are edges: it stretches the depth map, the count does not.
+- The stand-in's video connection to the phone broke and came back 6 to
+  10 times in 12 to 20 s in these runs. Not looked into; the takes with
+  the headset did not show it.
+
+**The fifth take, with both mended** (2026-12-15, 00:23, 95 s, margin
+2 cm; `build/takes/2026-12-15-depthtake5/`, not committed): **a real hand
+and arm before the cubes cover them, and a cube before the arm covers
+it.** The first take in which the rule did anything.
+
+- The picture does what the count says, every second: where the rule
+  puts a person in front, the processor counts 1127, 1563, 3660 places
+  and Core Image shows 1122, 1527, 3704. Where the content is 25 to 40 cm
+  nearer than the person, 0 to 19 places show of 136 to 774.
+- With a hand before the cubes the content is 6 to 12 cm behind it at
+  the middle (the hand's own distance, before the headset's change).
+- A drawn hand with nothing solid behind it stays on the real hand; over
+  a cube the real hand shows without it, as said.
+- 29.5 pictures a second while recording, 8 frames not written to the
+  file, the phone warm throughout (thermal 2 of 3), processor 3.2 to 4.0
+  cores.
+- Seen in the stills, not measured: the edge of the hand against a cube
+  is in steps (the mask and depth are 256 by 192, a distance stands for
+  2 by 2 pixels); and the hand the headset draws sits well off the real
+  one at 30 cm from the phone (step 6's open offset, larger this close).
+
+- Open: the margin's value in the core (10 cm, too large; 2 cm worked in
+  this take; the two depths agree to about 2 cm); the edge; the cost in
+  URP; heat over a long take.
+
+### The headset's drawn hands, out of the picture
+
+**The user, 2026-12-15, after the fifth take:** the drawn hands are what
+still looks wrong in the video; take them out of it. This changes the rule
+of 2026-12-14 ("what the headset draws for the hands is never hidden"):
+the drawn hands are in the picture or not by the choice of the person
+filming, hidden unless they say otherwise. The phone's camera already
+shows the real hands, and the drawn ones sit off them (step 6's open
+offset) and go missing where a real hand wins before content.
+
+**Built, proposed until a take:** the phone asks in its `info`
+(PROTOCOL.md, `noh`), from a choice in its Settings that takes effect
+while connected. The Unity package finds Meta's hand components by name
+(the Interaction SDK's HandVisual, the core SDK's OVRMeshRenderer and
+OVRSkeletonRenderer; Meta's page "Hand Visual", read 2026-12-15) and
+keeps what they draw from drawing while the phone's camera draws, and
+only then (`DrawnHands.cs`): the wearer's eyes are drawn in the same
+frame with the hands in. The app changes nothing. Hands an app draws its
+own way are not known to the package and stay.
+
+A run with nobody in the headset has no hands, so the plain test scene
+can make stand-ins (`--es testapp_hands 8`): 8 spheres 0.2 m across in a
+ring above the cubes, under one object that carries Meta's
+OVRMeshRenderer. The marks, written beforehand, against the fifth
+experiment's built-in run (a distance in 0.064 of the picture):
+
+- The stand-ins are in the picture when the phone does not ask: a
+  distance in 0.085 of it or more.
+- They are out when it asks (the stand-in phone's `--no-hands`): a
+  distance in 0.064 of it, give or take 0.005, and the package says how
+  many drawn things it found: 8, under 1 component.
+- The wearer still has them: a screenshot of the headset's display taken
+  during that run shows the spheres.
+- Not marked: the cost. Two short loops over a handful of renderers a
+  picture; not benched.
+
+**The run (2026-12-15, built-in pipeline, 40 s each against the stand-in
+phone with `--depth`, headset on the desk):**
+
+| | Phone did not ask | Phone asked (`--no-hands`) | Mark |
+|---|---|---|---|
+| Frames, all with distances | 1003 | 997 | |
+| A distance in this share of the picture | 0.146 | 0.064 | 0.085 or more; 0.064 give or take 0.005 |
+| Farthest content | 2.90 m | 2.86 m | |
+| What the package said it found | (not asked) | 8 drawn things under 1 component, 3 of 3 kinds in the app | 8 under 1 |
+| The wearer's display, by a screenshot | | 4 spheres in view, with the cubes | spheres there |
+
+All pass. No frame lost in either run (rendered 997, sent 996 in the
+second).
+
+Not tested: the core SDK's own hand prefab (the take below had the
+Interaction SDK's); URP (the
+package uses URP's own before and after calls there; built, never run);
+a phone that changes its mind in mid take on the devices (the Mac's tests
+have it); the cost.
+
+**The take (2026-12-15, 76 s recorded, the mixed reality test scene with
+the Interaction SDK's hands, hands Hidden, by depth at 2 cm): works, by
+the user's word and three stills.** The headset's log has the phone's
+`info` with `noh` 1. Stills at 20, 48 and 62 s into the video show the
+real hand only, no drawn hand: it covers the cubes behind it and is
+covered by the cube in front of it, also while it holds a cube. 29.96
+pictures a second over the recording (worst second 28), 3 of 2281 lost on
+the way, none dropped from the file. Not done in the take: changing the
+choice while recording (the phone's log has no `hands` line), and asking
+the wearer whether they saw their hands throughout. Pairing took 20.9 s
+against the mark of 8 s; not looked into.
+
+**A trap, paid for in this run.** The first two runs sent no picture:
+the headset app died 14 ms after pairing. The package's take log calls
+the core's `onlooker_encode_info`, the core's function had one more
+argument since `noh`, and the package's declaration of it did not. C#
+does not check a declaration against the C header, so nothing failed
+until it ran. A take would have died the same way. Mended, and all 35
+of the package's declarations compared with the header by a script, by
+the count of arguments: none wrong. That check is not yet part of the
+build.
+
 ## What comes after the first release
 
 In order. None of it is designed.

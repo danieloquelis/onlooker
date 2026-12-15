@@ -22,6 +22,7 @@ struct DecodedFrame {
     int width = 0;
     int height = 0;
     void* native = nullptr;
+    bool distances = false;   // the packet's header said the frame carries distances
 };
 
 struct DecoderStats {
@@ -47,8 +48,9 @@ public:
     virtual ~Decoder() = default;
     // One packet's payload. Decodes it before returning; every frame must be
     // decoded, in order, because each builds on the one before. True if it
-    // gave a frame.
-    virtual bool decode(int codec, const uint8_t* payload, size_t size, double timestamp) = 0;
+    // gave a frame. `distances` is the header's word on the frame, handed
+    // on with it.
+    virtual bool decode(int codec, const uint8_t* payload, size_t size, double timestamp, bool distances) = 0;
     // The oldest frame not yet taken. The caller then owns its reference.
     virtual bool next_frame(DecodedFrame& frame) = 0;
     virtual DecoderStats stats() const = 0;

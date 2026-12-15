@@ -203,6 +203,7 @@ private:
         onlooker_video_header h{};
         h.kind = settings ? ONLOOKER_VIDEO_SETTINGS : key ? ONLOOKER_VIDEO_KEY_FRAME : ONLOOKER_VIDEO_FRAME;
         h.codec = settings_.codec;
+        h.distances = settings_.distances;
         h.width = settings_.width;
         h.height = settings_.height;
         h.payload_size = static_cast<uint32_t>(size);

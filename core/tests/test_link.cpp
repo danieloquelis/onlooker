@@ -583,6 +583,24 @@ TEST(link, a_phone_that_changes_its_mind_says_so) {
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
     CHECK(wait_for([&] { state(); return hs.takes_sound; }, 3));
 
+    // The same for frames that carry distances (PROTOCOL.md, `dep`).
+    CHECK(!hs.takes_depth);
+    d.takes_depth = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.takes_depth && hs.takes_sound; }, 3));
+    d.takes_depth = 0;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return !hs.takes_depth; }, 3));
+
+    // And for pictures without the hands the headset draws (PROTOCOL.md, `noh`).
+    CHECK(!hs.no_hands);
+    d.no_hands = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.no_hands && hs.takes_sound; }, 3));
+    d.no_hands = 0;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return !hs.no_hands; }, 3));
+
     onlooker_headset_link_destroy(headset);
     onlooker_phone_link_destroy(phone);
 }

@@ -61,6 +61,8 @@ namespace Onlooker
         public int has_pairing;
         public int pairing;
         public int pairings;
+        public int depth;
+        public int no_hands;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -78,6 +80,8 @@ namespace Onlooker
         public ulong video_dropped;
         public int takes_sound;
         public ulong sound_sent, sound_dropped;
+        public int takes_depth;
+        public int no_hands;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -88,6 +92,7 @@ namespace Onlooker
         public int height;
         public int fps;
         public int bitrate;
+        public int distances;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -208,9 +213,12 @@ namespace Onlooker
         // Messages, encoded again for the take log.
         [DllImport(Lib)] public static extern Status onlooker_encode_pose(double pt, float* position, float* rotation, int state, int epoch, int key, byte* buffer, UIntPtr capacity, UIntPtr* written);
         [DllImport(Lib)] public static extern Status onlooker_encode_pong(int id, double ts, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
-        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
+        // The depth experiment: a distance as the level that carries it.
+        [DllImport(Lib)] public static extern float onlooker_depth_range();
+        [DllImport(Lib)] public static extern float onlooker_depth_level(float metres);
 
         // The headset's link.
         [DllImport(Lib)] public static extern Status onlooker_headset_link_create(PairInfo* pair, int videoPort, double now, IntPtr* link, byte* message, UIntPtr capacity);

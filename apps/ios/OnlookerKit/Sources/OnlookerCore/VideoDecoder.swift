@@ -8,6 +8,9 @@ public struct DecodedFrame: @unchecked Sendable {
     public let timestamp: Double
     /// 4:2:0 bi-planar, video range. Twice the picture's height.
     public let pixelBuffer: CVPixelBuffer
+    /// The frame carries its content's distances, in the blue colour
+    /// difference of the alpha half (docs/PROTOCOL.md, "Distances").
+    public let distances: Bool
 }
 
 public struct DecoderStats: Equatable, Sendable {
@@ -39,6 +42,7 @@ public final class VideoDecoder {
         h.payload_size = UInt32(payload.count)
         h.timestamp = header.timestamp
         h.pose_time = header.poseTime
+        h.distances = header.distances ? 1 : 0
         guard let base = payload.baseAddress else { return false }
         return try onlooker_decoder_decode(handle, &h, base).check()
     }
@@ -49,7 +53,7 @@ public final class VideoDecoder {
         guard try onlooker_decoder_next_frame(handle, &f).check(), let native = f.native else { return nil }
         // The frame's one reference becomes the CVPixelBuffer's.
         let buffer = Unmanaged<CVPixelBuffer>.fromOpaque(native).takeRetainedValue()
-        return DecodedFrame(timestamp: f.timestamp, pixelBuffer: buffer)
+        return DecodedFrame(timestamp: f.timestamp, pixelBuffer: buffer, distances: f.distances != 0)
     }
 
     public func stats() throws -> DecoderStats {

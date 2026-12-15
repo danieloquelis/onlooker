@@ -35,7 +35,7 @@ public:
         for (auto& f : frames_) release_native(f.native);
     }
 
-    bool decode(int codec, const uint8_t* payload, size_t size, double timestamp) override {
+    bool decode(int codec, const uint8_t* payload, size_t size, double timestamp, bool distances) override {
         stats_.packets++;
         std::vector<std::vector<uint8_t>> found(parameter_set_types(codec).size());
         std::vector<uint8_t> picture;
@@ -58,7 +58,7 @@ public:
         if (picture.empty() || !session_ || codec != codec_) return false;
 
         uint64_t before = stats_.decoded;
-        if (!submit(picture, timestamp)) stats_.failed++;
+        if (!submit(picture, timestamp, distances)) stats_.failed++;
         return stats_.decoded > before;
     }
 
@@ -130,7 +130,7 @@ private:
         stats_.sessions++;
     }
 
-    bool submit(const std::vector<uint8_t>& picture, double timestamp) {
+    bool submit(const std::vector<uint8_t>& picture, double timestamp, bool distances) {
         CMBlockBufferRef block = nullptr;
         if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, picture.size(), kCFAllocatorDefault,
                                                nullptr, 0, picture.size(), kCMBlockBufferAssureMemoryNowFlag,
@@ -151,7 +151,7 @@ private:
 
         // The frame's own timestamp rides along, so it comes out exactly as it
         // went in. Safe on the stack: the decode is finished before this returns.
-        Pending pending{timestamp, true};
+        Pending pending{timestamp, distances, true};
         VTDecodeInfoFlags info = 0;
         status = VTDecompressionSessionDecodeFrame(session_, sample, 0, &pending, &info);
         if (status == noErr) VTDecompressionSessionWaitForAsynchronousFrames(session_);
@@ -166,6 +166,7 @@ private:
 
     struct Pending {
         double timestamp;
+        bool distances;
         bool ok;
     };
 
@@ -179,6 +180,7 @@ private:
         }
         DecodedFrame frame;
         frame.timestamp = pending ? pending->timestamp : 0;
+        frame.distances = pending && pending->distances;
         frame.width = static_cast<int>(CVPixelBufferGetWidth(image));
         frame.height = static_cast<int>(CVPixelBufferGetHeight(image));
         frame.native = const_cast<void*>(static_cast<const void*>(CVPixelBufferRetain(image)));

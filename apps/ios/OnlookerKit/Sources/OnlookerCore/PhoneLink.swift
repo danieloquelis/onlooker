@@ -13,14 +13,22 @@ public struct PhoneDetails: Equatable, Sendable {
     public var lens: Lens?
     /// Asks the headset for its app's sound (`takeSoundPacket`).
     public var takesSound: Bool
+    /// Asks the headset to put its content's distances in the frames
+    /// (docs/PROTOCOL.md, "Distances").
+    public var takesDepth: Bool
+    /// Asks the headset for pictures without the hands it draws for its
+    /// wearer (docs/PROTOCOL.md, `noh`).
+    public var withoutHands: Bool
 
     public init(model: String, qrMillimetres: Float, leverMillimetres: SIMD3<Float>, lens: Lens? = nil,
-                takesSound: Bool = false) {
+                takesSound: Bool = false, takesDepth: Bool = false, withoutHands: Bool = false) {
         self.model = model
         self.qrMillimetres = qrMillimetres
         self.leverMillimetres = leverMillimetres
         self.lens = lens
         self.takesSound = takesSound
+        self.takesDepth = takesDepth
+        self.withoutHands = withoutHands
     }
 }
 
@@ -124,6 +132,8 @@ public struct VideoPacketHeader: Equatable, Sendable {
     /// The time of the phone pose the picture was drawn from, phone clock.
     /// Equal to `timestamp` from a headset that does not say.
     public var poseTime: Double
+    /// The frame carries its content's distances.
+    public var distances: Bool
 
     init(_ h: onlooker_video_header) {
         kind = Kind(rawValue: h.kind) ?? .frame
@@ -133,6 +143,7 @@ public struct VideoPacketHeader: Equatable, Sendable {
         payloadSize = Int(h.payload_size)
         timestamp = h.timestamp
         poseTime = h.pose_time
+        distances = h.distances != 0
     }
 }
 
@@ -175,6 +186,8 @@ public final class PhoneLink: @unchecked Sendable {
                       lens.imageSize.x, lens.imageSize.y)
         }
         d.takes_sound = details.takesSound ? 1 : 0
+        d.takes_depth = details.takesDepth ? 1 : 0
+        d.no_hands = details.withoutHands ? 1 : 0
         try onlooker_phone_link_set_details(handle, &d).check()
     }
 

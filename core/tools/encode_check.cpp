@@ -4,9 +4,10 @@
 // channel would carry them.
 //
 //   onlooker_encode_check <out.olv> [--codec hevc|h264] [--width w] [--height h]
-//                         [--fps n] [--mbps n] [--frames n]
+//                         [--fps n] [--mbps n] [--frames n] [--depth blue|both]
 //
 // Then on a Mac: onlooker_video_check <out.olv> --pattern --fps n
+// (and the same --depth, if one was given here).
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +33,7 @@ int main(int argc, char** argv) {
     const char* path = nullptr;
     onlooker_encoder_settings s{ONLOOKER_CODEC_HEVC, 1440, 1080, 30, 12000000};
     int frames = 90;
+    pattern::Depth depth = pattern::Depth::none;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
@@ -41,11 +43,12 @@ int main(int argc, char** argv) {
         else if (a == "--fps" && v) s.fps = std::atoi(argv[++i]);
         else if (a == "--mbps" && v) s.bitrate = std::atoi(argv[++i]) * 1000000;
         else if (a == "--frames" && v) frames = std::atoi(argv[++i]);
+        else if (a == "--depth" && v) depth = std::strcmp(argv[++i], "both") == 0 ? pattern::Depth::both : pattern::Depth::blue;
         else path = argv[i];
     }
     if (!path || frames <= 0) {
         std::fprintf(stderr, "usage: onlooker_encode_check <out.olv> [--codec hevc|h264] [--width w] [--height h] "
-                             "[--fps n] [--mbps n] [--frames n]\n");
+                             "[--fps n] [--mbps n] [--frames n] [--depth blue|both]\n");
         return 2;
     }
     FILE* out = std::fopen(path, "wb");
@@ -56,7 +59,7 @@ int main(int argc, char** argv) {
 
     // The frames are made before the clock starts, so making them costs nothing below.
     std::vector<std::vector<uint8_t>> source;
-    for (int i = 0; i < frames; i++) source.push_back(pattern::make(s.width, s.height, i));
+    for (int i = 0; i < frames; i++) source.push_back(pattern::make(s.width, s.height, i, depth));
 
     char message[256];
     onlooker_encoder* encoder = nullptr;
@@ -128,7 +131,8 @@ int main(int argc, char** argv) {
                 (unsigned long long)info.submitted, (unsigned long long)info.dropped, (unsigned long long)info.encoded,
                 (unsigned long long)info.key_frames, (unsigned long long)info.bytes,
                 info.encoded ? info.bytes * 8.0 * s.fps / info.encoded / 1e6 : 0.0, packets, failed);
-    std::printf("copy into the encoder: median %.2f ms; submit to packet: median %.1f ms\n", median_ms(copy),
-                median_ms(latency));
+    std::sort(latency.begin(), latency.end());
+    std::printf("copy into the encoder: median %.2f ms; submit to packet: median %.1f ms, slowest %.1f ms\n",
+                median_ms(copy), median_ms(latency), latency.empty() ? 0.0 : latency.back() * 1000);
     return failed == 0 && info.encoded == info.submitted && info.dropped == 0 ? 0 : 1;
 }

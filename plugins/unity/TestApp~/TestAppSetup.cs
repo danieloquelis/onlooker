@@ -14,9 +14,9 @@
 // The scene is an OVRCameraRig with passthrough, as Meta's mixed reality
 // samples have, a light, a few objects to film, and two holes that show
 // passthrough, one of each kind Meta documents (item 7). TestAppLoad.cs,
-// TestAppHole.shader and TestAppTint.shader, copied into Assets/ beside this,
-// are the bench's load, the tutorial's hole and the renderer feature's
-// shader. The package must find all it needs without anything here knowing
+// TestAppHole.shader, TestAppTint.shader and TestAppVeil.shader, copied into
+// Assets/ beside this, are the bench's load, the tutorial's hole, the
+// renderer feature's shader and a see-through sheet that writes depth. The package must find all it needs without anything here knowing
 // it exists.
 
 using System.IO;
@@ -131,6 +131,23 @@ public static class TestAppSetup
         Hole(content, "Hole (Meta's building block)", new Vector3(-1.2f, 1.1f, 0f),
              AssetDatabase.LoadAssetAtPath<Material>(
                  "Packages/com.meta.xr.sdk.core/Editor/BuildingBlocks/BlockData/PassthroughWindow/Materials/SelectivePassthrough.mat"));
+
+        // A see-through sheet that writes depth, as Meta's drawn hands do
+        // (TestAppVeil.shader), 0.4 m in front of the stand-in phone's view
+        // and before the nearest cube, which is 0.73 m from it. A picture's
+        // distances are the solid content's alone, so the sheet must be in
+        // the picture and not in its distances (DESIGN.md, "Depth").
+        // The stand-in's view is at (0, 1, 2) here, looking at the centre: the
+        // wire's z is the other way round from Unity's.
+        var sheet = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        sheet.name = "Veil";
+        sheet.transform.SetParent(content);
+        Object.DestroyImmediate(sheet.GetComponent<Collider>());
+        sheet.transform.position = new Vector3(0f, 1.0f, 1.6f);
+        sheet.transform.localScale = new Vector3(0.25f, 0.25f, 0.01f);
+        var veil = Material(Shader.Find("TestApp/Veil"), Color.white, "Veil");
+        sheet.GetComponent<Renderer>().sharedMaterial = veil;
+        Debug.Log($"TESTAPP veil: {veil.shader.name}, queue {veil.renderQueue}, at {sheet.transform.position}");
 
         // The bench's load, off unless asked for (TestAppLoad.cs). Lit, as
         // spike 5's was: the bench is about cost. On URP, Simple Lit: URP's

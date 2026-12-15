@@ -258,6 +258,14 @@ private func lines(_ kind: String, in log: TakeLog) throws -> [[String: Any]] {
         try await Task.sleep(for: .milliseconds(200))
         #expect(microphone.starts.load(ordering: .relaxed) == 1)
 
+        // The headset's drawn hands: in the picture unless the person says
+        // not, and the headset hears of a change without a new pairing.
+        #expect(try headset.state().withoutHands == false)
+        session.setHeadsetHands(shown: false)
+        #expect(try await headsetSays { $0.withoutHands && $0.takesSound })
+        session.setHeadsetHands(shown: true)
+        #expect(try await headsetSays { !$0.withoutHands })
+
         // The phone alone: the headset hears of it without a new pairing.
         session.setSound(.phone, microphoneAllowed: true)
         #expect(try await headsetSays { !$0.takesSound })

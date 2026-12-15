@@ -71,6 +71,13 @@ core/build/onlooker_video_check /tmp/check.olv --pattern
 The pass mark is in DESIGN.md, "Video". `--codec h264`, `--width`,
 `--height`, `--fps`, `--mbps` and `--frames` change what is encoded.
 
+The depth experiment (DESIGN.md, "Depth") uses the same two tools.
+`--depth blue` on both puts a known scene of distances in the frames and
+compares what comes out, in video levels. For a stream the Unity package
+made with distances on, `onlooker_video_check <stream.olv> --distances`
+says what distances it carries and whether they sit where the alpha says
+content is.
+
 Cross-builds, to check the library compiles for the devices:
 
 ```sh
@@ -179,7 +186,7 @@ cd build/unity-test
 # in Packages/manifest.json: "dev.onlooker.unity": "file:../../../plugins/unity"
 T=../../plugins/unity/TestApp~
 mkdir -p Assets/Editor && cp $T/TestAppSetup.cs Assets/Editor/
-cp $T/TestAppLoad.cs $T/TestAppHole.shader $T/TestAppTint.shader Assets/
+cp $T/TestAppLoad.cs $T/TestAppHole.shader $T/TestAppTint.shader $T/TestAppVeil.shader Assets/
 plugins/unity/build_native.sh            # from the repository root, once
 "$UNITY" -batchmode -nographics -projectPath "$PWD" \
     -executeMethod TestAppSetup.BuildBuiltin -logFile Logs/build.log
@@ -253,6 +260,24 @@ Pro, not failures.
 A Unity build for Android stops the Mac's adb server. When it starts again
 the headset asks the wearer to allow this computer once more, unless "Always
 allow from this computer" was ticked the first time.
+
+Distances (PROTOCOL.md, "Distances"): the package puts them in its
+pictures when the phone asks. The stand-in asks with `--depth`, and says
+how many frames said they carry them. `--es onlooker_depth on` at the test
+app's start turns them on whatever the phone says. The package logs
+`distances on` and where it reads them. Then
+`core/build/onlooker_video_check <stream.olv> --distances` on the saved
+stream says what they are and whether they sit on the content.
+
+The headset's drawn hands (PROTOCOL.md, `noh`): the package leaves them
+out of its pictures when the phone asks. The stand-in asks with
+`--no-hands`. With nobody in the headset there are no hands, so
+`--es testapp_hands 8` at the plain test app's start makes stand-ins: 8
+spheres in a ring above the cubes, under one object with Meta's
+OVRMeshRenderer. The package logs `drawn hands left out of the picture`
+with how many drawn things it found, and `drawn hands in the picture
+again`. A screenshot of the headset's display during the run shows what
+the wearer still sees.
 
 The package's log lines all start with `Onlooker:`. For a run with nobody
 in the headset, start the test app against the stand-in phone; it asks for
@@ -330,7 +355,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 37 tests, about 11 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 44 tests, about 11 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -381,6 +406,52 @@ xcrun devicectl device process launch --terminate-existing \
 ```
 
 The log then has a `depth` line a second.
+
+When a person is drawn in front of content is a choice in the app's
+Settings, "People in front", under Picture. It is kept between
+starts and read when the camera starts, so the app is closed and opened
+again after a change. `-realInFront never`, `people` or `depth` at launch
+sets it for that run only: the next plain start goes back to the setting.
+(A take on 2026-12-14 was lost to that: the choice was then a launch
+option alone, and the app had been started again without it.)
+
+- Never: content is in front of everything.
+- Always (`people`): people in the camera image are in front of all
+  content, by the person mask (DESIGN.md, "The second experiment").
+- By depth (`depth`): depth decides (PROTOCOL.md, "Distances"). The app
+  asks the camera for the person mask and the scene's depth, asks the
+  headset for its content's distances, and shows a person in front of
+  content only where the phone measures them nearer.
+
+With By depth, Settings also offers "Nearer by more than": the rule's
+margin for the take, 2 or 5 cm in place of the core's 10 (the core's is
+chosen, not measured; DESIGN.md, "Depth"). `-depthMargin 2` at launch
+does the same for one run. The log then has a `rule` line a second: at
+the places the mask calls a person (`people`), where the phone has a
+depth (`measured`) and the content a distance (`withContent`), the
+medians of both in metres (`real`, `content`) and how much farther the
+content is than the person, at 5 to 95 in 100 (`behind5` to `behind95`).
+
+The same line checks the picture against the count. `front` is the
+places where the rule shows a person in front, counted on the processor;
+`shown` is the same read back from the images Core Image made the picture
+of. `frontAnywhere` and `shownAnywhere` leave the mask out; `meanReal`
+with `seenReal`, and `meanLevel` with `seenLevel`, are the rule's two
+inputs both ways. Each pair must agree but for edges (a few in 100).
+`noRule` says why if the rule could not be worked out: the picture is
+then as without depth. This needs no wearer: play a stream saved with
+distances to the phone with the stand-in headset,
+`core/build/onlooker_fake_headset <phone address> <stream.olv>`
+(found the iPhone's padded rows, DESIGN.md, "Depth").
+
+"Headset's hands" in Settings (Hidden unless chosen) says whether the
+video has the hands the headset draws for its wearer. It takes effect
+while connected: the log has a `hands` line each time it changes, and the
+`start` line says `hands`.
+
+The log's `start` line says `peopleInFront`, `depth`, `margin` and `ramp`. Each `picture`
+line says `people`, and `depth` true once frames with distances come and
+the camera image has a depth map. Check those before judging a take.
 
 Where the app's processor time goes, from the Mac, without stopping the
 app (it must be open and in front on the phone):

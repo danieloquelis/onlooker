@@ -25,6 +25,31 @@ public final class PictureRenderer: Sendable {
         return buffer
     }
 
+    /// A copy of a person mask (one byte a pixel) or a depth map (one
+    /// 32-bit float a pixel), to keep with a key frame: the camera's own
+    /// must go back to it.
+    public func copy(mask: CVPixelBuffer) -> CVPixelBuffer? {
+        let format = CVPixelBufferGetPixelFormatType(mask)
+        let bytes: Int
+        switch format {
+        case kCVPixelFormatType_OneComponent8: bytes = 1
+        case kCVPixelFormatType_DepthFloat32: bytes = 4
+        default: return nil
+        }
+        let width = CVPixelBufferGetWidth(mask), height = CVPixelBufferGetHeight(mask)
+        guard let out = buffer(width: width, height: height, format: format) else { return nil }
+        CVPixelBufferLockBaseAddress(mask, .readOnly)
+        CVPixelBufferLockBaseAddress(out, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(out, [])
+            CVPixelBufferUnlockBaseAddress(mask, .readOnly)
+        }
+        guard let from = CVPixelBufferGetBaseAddress(mask), let to = CVPixelBufferGetBaseAddress(out) else { return nil }
+        let fromStride = CVPixelBufferGetBytesPerRow(mask), toStride = CVPixelBufferGetBytesPerRow(out)
+        for y in 0..<height { memcpy(to + y * toStride, from + y * fromStride, width * bytes) }
+        return out
+    }
+
     /// `image` drawn into a BGRA buffer of its own size: what goes to the
     /// screen, the recording and photos.
     public func render(_ image: CIImage) -> CVPixelBuffer? {

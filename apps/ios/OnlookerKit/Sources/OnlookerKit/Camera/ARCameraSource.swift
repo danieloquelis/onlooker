@@ -86,7 +86,8 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
             timestamp: frame.timestamp, image: frame.capturedImage, transform: frame.camera.transform,
             lens: Lens(focalLength: [k.columns.0.x, k.columns.1.y], principalPoint: [k.columns.2.x, k.columns.2.y],
                        imageSize: [Float(size.width), Float(size.height)]),
-            tracking: tracking, depth: depth))
+            tracking: tracking, depth: depth, people: extras.contains(.people) ? frame.segmentationBuffer : nil,
+            sceneDepth: extras.contains(.scene) ? frame.sceneDepth?.depthMap : nil))
     }
 }
 #endif

@@ -12,6 +12,7 @@ protocol CameraControlling: AnyObject, Sendable {
     func takePhoto() async -> MediaItem?
     func dismissLostPlace()
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool)
+    func setHeadsetHands(shown: Bool)
     func returnedFromBackground()
 }
 
@@ -100,6 +101,9 @@ final class CameraModel {
         session.setSound(sources, microphoneAllowed: microphoneAllowed)
     }
 
+    /// The person's choice of whether the headset's drawn hands are in the picture.
+    func setHeadsetHands(shown: Bool) { session.setHeadsetHands(shown: shown) }
+
     /// The app is in front again after the background.
     func returnedFromBackground() { session.returnedFromBackground() }
 
@@ -173,6 +177,7 @@ final class PreviewCameraSession: CameraControlling, @unchecked Sendable {
     func takePhoto() async -> MediaItem? { nil }
     func dismissLostPlace() {}
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool) {}
+    func setHeadsetHands(shown: Bool) {}
     func returnedFromBackground() {}
 }
 

@@ -1,7 +1,7 @@
 // onlooker_fake_phone: stands in for the phone, to test a headset alone.
 // Replaces spike 5's fake_phone.py, on the core's link.
 //
-//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound]
+//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands]
 //                       [--save-sound sound.wav] [--beeps] [--control port] [--video port]
 //
 // Listens on the protocol's ports, answers the headset's hellos and pings,
@@ -184,7 +184,7 @@ int main(int argc, char** argv) {
     double seconds = 30, camera_delay = 0;
     const char* save = nullptr;
     const char* save_sound = nullptr;
-    bool takes_sound = true, beeps = false;
+    bool takes_sound = true, takes_depth = false, no_hands = false, beeps = false;
     Sound sound;
     int control_port = 0, video_port = 0;
     for (int i = 1; i < argc; i++) {
@@ -194,13 +194,15 @@ int main(int argc, char** argv) {
         else if (a == "--save" && more) save = argv[++i];
         else if (a == "--camera-delay" && more) camera_delay = std::atof(argv[++i]) / 1000;
         else if (a == "--no-sound") takes_sound = false;
+        else if (a == "--depth") takes_depth = true;   // asks the headset for its content's distances
+        else if (a == "--no-hands") no_hands = true;   // asks for pictures without the hands the headset draws
         else if (a == "--save-sound" && more) save_sound = argv[++i];
         else if (a == "--beeps") beeps = true;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
         else if (a == "--video" && more) video_port = std::atoi(argv[++i]);
         else {
             std::fprintf(stderr,
-                         "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] "
+                         "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands] "
                          "[--save-sound sound.wav] [--beeps] [--control port] [--video port]\n",
                          argv[0]);
             return 2;
@@ -224,6 +226,8 @@ int main(int argc, char** argv) {
     const float intr[6] = {1500, 1500, 960, 720, 1920, 1440};
     std::memcpy(details.intr, intr, sizeof intr);
     details.takes_sound = takes_sound;
+    details.takes_depth = takes_depth;
+    details.no_hands = no_hands;
     onlooker_phone_link_set_details(link, &details);
 
     onlooker_decoder* decoder = nullptr;
@@ -244,6 +248,7 @@ int main(int argc, char** argv) {
     std::vector<Picture> pictures;
     double next_pose = clock_now(), tick = clock_now(), end = clock_now() + seconds;
     int frames = 0, keys = 0;
+    uint64_t with_distances = 0;
     uint64_t bytes = 0, total_frames = 0, decoded = 0;
     std::vector<double> ages, all_ages;
     while (!stop && clock_now() < end) {
@@ -287,6 +292,7 @@ int main(int argc, char** argv) {
                 ages.push_back(age);
                 all_ages.push_back(age);
                 pictures.push_back({h.timestamp, h.pose_time});
+                with_distances += h.distances != 0;
             }
             if (decoding && onlooker_decoder_decode(decoder, &h, payload) == ONLOOKER_OK) {
                 onlooker_video_frame f;
@@ -323,6 +329,7 @@ int main(int argc, char** argv) {
                 (unsigned long long)s.video_connections, (unsigned long long)s.video_packets,
                 (unsigned long long)total_frames, (unsigned long long)s.bad_packets,
                 (unsigned long long)s.video_dropped);
+    if (takes_depth) std::printf("  distances: asked for; %llu frames said they carry them\n", (unsigned long long)with_distances);
     // Each picture against the key images: how far its moment is from the
     // nearest, whether two pictures took the same one, which key images
     // between the first and the last picture got none, and whether its pose

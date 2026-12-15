@@ -43,6 +43,15 @@ public final class LiveSession: @unchecked Sendable {
     private let microphone: MicrophoneSource?
     private let library: MediaLibrary
     private let sink: PictureSink
+    /// The depth experiment: people in the camera image are drawn in front
+    /// of all content, by the camera's person mask.
+    private let peopleInFront: Bool
+    /// Depth decides what is in front (docs/PROTOCOL.md, "Distances"): the
+    /// headset is asked for its content's distances, and a person shows in
+    /// front of content only where the phone's depth says they are nearer.
+    private let depthRule: Bool
+    /// The rule's numbers: the core's, or with the margin a take tries.
+    private let rule: DepthRule
     private let link: PhoneLink
     private let key = SessionKey.make()
     private let renderer = PictureRenderer()
@@ -63,6 +72,10 @@ public final class LiveSession: @unchecked Sendable {
         let image: FrozenPixelBuffer
         let rotation: simd_quatf
         let lens: Lens
+        /// The person mask of that image, when people are drawn in front.
+        let people: FrozenPixelBuffer?
+        /// The phone's depth map of that image, when depth decides.
+        let depth: FrozenPixelBuffer?
     }
 
     /// A decoded picture on its way to the screen.
@@ -78,6 +91,10 @@ public final class LiveSession: @unchecked Sendable {
     private struct Shown {
         let moment, poseTime, turn, waited: Double
         let turned: Bool
+        /// The picture has the people of its camera image in front.
+        let people: Bool
+        /// Depth decided where: the frame carried distances and the image had a depth map.
+        let depth: Bool
     }
 
     /// Everything the queues share.
@@ -85,6 +102,8 @@ public final class LiveSession: @unchecked Sendable {
         var epoch = TrackingEpoch()
         /// The camera time of the last key frame.
         var lastKey = -Double.infinity
+        /// The camera image time of the last `rule` line in the take log.
+        var lastAgreement = -Double.infinity
         var lens: Lens?
         var tracking = TrackingState.none
         var lostPlace = false
@@ -101,6 +120,8 @@ public final class LiveSession: @unchecked Sendable {
         var linkState: PhoneLinkState?
         /// The person's choice: the headset is asked for its app's sound.
         var takesHeadsetSound = true
+        /// The person's choice: pictures without the hands the headset draws.
+        var withoutHands = false
         /// Counted since the last report (`Tuning.reportInterval`).
         var counts = Counts()
     }
@@ -146,16 +167,21 @@ public final class LiveSession: @unchecked Sendable {
     /// Ports 0 are the protocol's; tests pass others. `take` nil: no take
     /// log. `microphone` nil: the phone has none to give.
     public init(profile: PhoneProfile, camera: CameraSource, microphone: MicrophoneSource? = nil,
-                library: MediaLibrary, sink: PictureSink, take: TakeLog? = nil, controlPort: Int = 0,
-                videoPort: Int = 0) throws {
+                library: MediaLibrary, sink: PictureSink, take: TakeLog? = nil, peopleInFront: Bool = false,
+                depth: Bool = false, depthMargin: Float? = nil, headsetHands: Bool = true,
+                controlPort: Int = 0, videoPort: Int = 0) throws {
         self.profile = profile
         self.take = take
         self.camera = camera
         self.microphone = microphone
         self.library = library
         self.sink = sink
+        self.peopleInFront = peopleInFront
+        depthRule = depth
+        rule = depthMargin.map(DepthRule.core.with(margin:)) ?? .core
         link = try PhoneLink(controlPort: controlPort, videoPort: videoPort, now: PhoneClock.now)
         (statuses, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        shared.withLock { $0.withoutHands = !headsetHands }
         try sendDetails()
     }
 
@@ -166,7 +192,9 @@ public final class LiveSession: @unchecked Sendable {
     public func start() {
         guard !running.exchange(true, ordering: .relaxed) else { return }
         log.info("core \(Core.version, privacy: .public), \(self.profile.name, privacy: .public)")
-        take?.write("start", ["core": Core.version, "model": profile.identifier])
+        take?.write("start", ["core": Core.version, "model": profile.identifier, "peopleInFront": peopleInFront,
+                              "depth": depthRule, "margin": Double(rule.margin), "ramp": Double(rule.ramp),
+                              "hands": !shared.withLock { $0.withoutHands }])
         camera.start { [weak self] frame in self?.handOver(frame) }
         pictureThread.run { [self] in listen() }
         let thread = Thread { [weak self] in self?.videoLoop() }
@@ -200,6 +228,24 @@ public final class LiveSession: @unchecked Sendable {
         take?.write("returned")
         do { try link.reopen() } catch {
             log.error("link not reopened: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // MARK: the headset's hands
+
+    /// Whether the pictures have the hands the headset draws for its
+    /// wearer: the person's choice. The headset is told at once, without a
+    /// new pairing (docs/PROTOCOL.md, `noh`); the wearer sees their hands
+    /// either way.
+    public func setHeadsetHands(shown: Bool) {
+        pictureThread.run { [self] in
+            guard shared.withLock({ s in
+                guard s.withoutHands == shown else { return false }
+                s.withoutHands = !shown
+                return true
+            }) else { return }
+            take?.write("hands", ["shown": shown])
+            try? sendDetails()
         }
     }
 
@@ -388,8 +434,11 @@ public final class LiveSession: @unchecked Sendable {
             let image = FrozenPixelBuffer(frame.image), time = frame.timestamp
             let rotation = frame.rotation, lens = frame.lens
             let keyWidth = width, plainCamera = showCamera
+            let people = peopleInFront || depthRule ? frame.people.map(FrozenPixelBuffer.init) : nil
+            let depth = depthRule ? frame.sceneDepth.map(FrozenPixelBuffer.init) : nil
             isKey = keyFrameThread.tryRun(limit: 1) { [self] in
-                keepKeyFrame(image, at: time, rotation: rotation, lens: lens, width: keyWidth, showCamera: plainCamera)
+                keepKeyFrame(image, people: people, depth: depth, at: time, rotation: rotation, lens: lens,
+                             width: keyWidth, showCamera: plainCamera)
             }
             let accepted = isKey
             shared.withLock { s in
@@ -405,11 +454,15 @@ public final class LiveSession: @unchecked Sendable {
     }
 
     /// On the key frame thread.
-    private func keepKeyFrame(_ image: FrozenPixelBuffer, at time: Double, rotation: simd_quatf, lens: Lens,
+    private func keepKeyFrame(_ image: FrozenPixelBuffer, people: FrozenPixelBuffer?, depth: FrozenPixelBuffer?,
+                              at time: Double, rotation: simd_quatf, lens: Lens,
                               width: Int, showCamera: Bool) {
         guard let buffer = renderer.keyFrame(from: image.buffer, width: width) else { return }
         let kept = FrozenPixelBuffer(buffer)
-        keyFrames.add(KeyImage(image: kept, rotation: rotation, lens: lens), at: time)
+        // The mask and the depth map are the camera's own buffers too: copies are kept.
+        let mask = people.flatMap { renderer.copy(mask: $0.buffer) }.map(FrozenPixelBuffer.init)
+        let map = depth.flatMap { renderer.copy(mask: $0.buffer) }.map(FrozenPixelBuffer.init)
+        keyFrames.add(KeyImage(image: kept, rotation: rotation, lens: lens, people: mask, depth: map), at: time)
         pictureThread.run { [self] in
             // Pictures that were waiting for this image.
             if !held.isEmpty {
@@ -460,9 +513,10 @@ public final class LiveSession: @unchecked Sendable {
     /// The phone's details as they are now; the link tells the headset if
     /// they changed.
     private func sendDetails() throws {
-        let (lens, sound) = shared.withLock { ($0.lens, $0.takesHeadsetSound) }
+        let (lens, sound, withoutHands) = shared.withLock { ($0.lens, $0.takesHeadsetSound, $0.withoutHands) }
         try link.setDetails(PhoneDetails(model: profile.identifier, qrMillimetres: Tuning.qrMillimetres,
-                                         leverMillimetres: profile.leverMillimetres, lens: lens, takesSound: sound))
+                                         leverMillimetres: profile.leverMillimetres, lens: lens, takesSound: sound,
+                                         takesDepth: depthRule, withoutHands: withoutHands))
     }
 
     // MARK: video
@@ -563,12 +617,49 @@ public final class LiveSession: @unchecked Sendable {
                 correction = PictureCorrection.matrix(lens: key.lens, scale: scale, drawn: drawn, image: key.rotation)
             }
         }
+        // Depth decides only with both halves: the content's distances in
+        // the frame and the phone's depth map of the image. Without them
+        // the picture is as it was before depth.
+        let byDepth = depthRule && frame.distances && key.depth != nil && key.people != nil
+        let people = peopleInFront || byDepth ? key.people?.buffer : nil
         let composed = Compositor.compose(video: frame.pixelBuffer, over: CIImage(cvPixelBuffer: key.image.buffer),
-                                          correction: correction)
+                                          correction: correction, people: people,
+                                          depth: byDepth ? key.depth?.buffer : nil, rule: rule)
+        // Once a second, what the rule had to work with (the margin is to
+        // be set from it).
+        if byDepth, let mask = key.people?.buffer, let map = key.depth?.buffer,
+           shared.withLock({ s in
+               guard time - s.lastAgreement >= 1 else { return false }
+               s.lastAgreement = time
+               return true
+           }), let a = DepthAgreement.measure(video: frame.pixelBuffer, people: mask, depth: map, rule: rule) {
+            // With no place to count, the five are left at 0.
+            let b = a.behind.count == 5 ? a.behind.map(Double.init) : [0, 0, 0, 0, 0]
+            // The same as Core Image has it in the picture: `shown` beside
+            // `front`, and its two inputs beside the means. -1: not read.
+            var seen: Compositor.Seen?, noRule = ""
+            do {
+                seen = try Compositor.seen(video: frame.pixelBuffer, people: mask, depth: map,
+                                           in: CIImage(cvPixelBuffer: key.image.buffer).extent,
+                                           correction: correction, rule: rule, context: renderer.context)
+            } catch {
+                noRule = (error as? Compositor.NoRule)?.why ?? String(describing: error)
+            }
+            take?.write("rule", at: PhoneClock.now, [
+                "people": a.people, "measured": a.measured, "withContent": a.withContent,
+                "real": Double(a.real), "content": Double(a.content),
+                "behind5": b[0], "behind25": b[1], "behind50": b[2], "behind75": b[3], "behind95": b[4],
+                "front": a.front, "shown": seen?.shown ?? -1,
+                "frontAnywhere": a.frontAnywhere, "shownAnywhere": seen?.shownAnywhere ?? -1,
+                "meanReal": Double(a.meanReal), "seenReal": Double(seen?.real ?? -1),
+                "meanLevel": Double(a.meanLevel), "seenLevel": Double(seen?.level ?? -1),
+                "noRule": noRule,
+            ])
+        }
         guard let picture = renderer.render(Compositor.upright(composed)) else { return }
         present(picture, time: time, shown: Shown(
             moment: frame.timestamp, poseTime: arrival.poseTime, turn: turn, waited: PhoneClock.now - arrival.since,
-            turned: correction != nil))
+            turned: correction != nil, people: people != nil, depth: byDepth))
     }
 
     /// `time`: when the camera image in the picture was taken. `shown`: nil
@@ -578,7 +669,7 @@ public final class LiveSession: @unchecked Sendable {
         if let shown {
             take?.write("picture", at: now, [
                 "for": shown.moment, "image": time, "from": shown.poseTime, "turn": shown.turn, "turned": shown.turned,
-                "waited": shown.waited, "recording": recorder != nil,
+                "waited": shown.waited, "recording": recorder != nil, "people": shown.people, "depth": shown.depth,
             ])
             shared.withLock { s in
                 s.lastPicture = now

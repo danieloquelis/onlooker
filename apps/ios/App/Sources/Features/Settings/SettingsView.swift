@@ -2,7 +2,7 @@ import OnlookerCore
 import OnlookerKit
 import SwiftUI
 
-/// The headset, recording quality and sound, what was allowed, and about.
+/// The headset, recording quality and sound, the picture, what was allowed, and about.
 struct SettingsView: View {
     let status: LiveStatus
     let permissions: Permissions
@@ -10,6 +10,15 @@ struct SettingsView: View {
 
     @AppStorage(PreferenceKey.quality) private var quality = RecordingQuality.standard
     @AppStorage(PreferenceKey.sound) private var sound = SoundSources.both
+    @AppStorage(PreferenceKey.headsetHands) private var hands = HeadsetHands.hidden
+    @AppStorage(PreferenceKey.realInFront) private var realInFront = RealInFront.never
+    @AppStorage(PreferenceKey.depthMargin) private var depthMargin = DepthMargin.core
+    /// What "People in front" and its margin were when this screen was
+    /// first shown, which is what the camera started with: they are read
+    /// when it starts (AppModel) and only this screen changes them.
+    private static let inFrontAtStart = UserDefaults.standard.string(forKey: PreferenceKey.realInFront)
+        .flatMap(RealInFront.init) ?? .never
+    private static let marginAtStart = DepthMargin(rawValue: UserDefaults.standard.integer(forKey: PreferenceKey.depthMargin)) ?? .core
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -36,10 +45,36 @@ struct SettingsView: View {
                 } header: {
                     Text("Recording")
                 } footer: {
+                    // Only what is wrong; the rows say the rest.
                     if sound.phone, permissions.microphone == .denied {
                         Text("The microphone is off for Onlooker, so videos have no sound from this phone.")
-                    } else {
-                        Text("Sound comes from the headset's app, from this phone's microphone, or both.")
+                    }
+                }
+                Section {
+                    Picker(selection: $hands) {
+                        ForEach(HeadsetHands.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Row(glyph: .sliders, title: "Headset's hands") { EmptyView() }
+                    }
+                    Picker(selection: $realInFront) {
+                        ForEach(RealInFront.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Row(glyph: .sliders, title: "People in front") { EmptyView() }
+                    }
+                    if realInFront == .depth {
+                        Picker(selection: $depthMargin) {
+                            ForEach(DepthMargin.allCases) { Text($0.title).tag($0) }
+                        } label: {
+                            Row(glyph: .sliders, title: "Nearer by more than") { EmptyView() }
+                        }
+                    }
+                } header: {
+                    Text("Picture")
+                } footer: {
+                    // "People in front" is read when the camera starts
+                    // (AppModel): said only once it has been changed.
+                    if realInFront != Self.inFrontAtStart || depthMargin != Self.marginAtStart {
+                        Text("People in front changes when Onlooker is next opened.")
                     }
                 }
                 Section {
@@ -52,8 +87,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Allowed")
-                } footer: {
-                    Text("Photos is asked for the first time you save something there.")
                 }
                 Section {
                     LabeledContent("Version", value: Device.appVersion)

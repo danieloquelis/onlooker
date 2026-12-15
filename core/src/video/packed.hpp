@@ -51,6 +51,40 @@ PlaneLayout planar_layout(size_t stride, size_t rows);
 // The bytes a buffer must have for the layout to hold a frame of this size.
 size_t layout_bytes(const PlaneLayout& layout, int width, int height);
 
+// A distance from the lens, along the way it looks, as the level that
+// carries it in the packed frame and back (the depth experiment: the blue
+// colour difference of the alpha half, DESIGN.md, "Depth"). The video's
+// levels 16 to 240 are laid evenly over 0 to tuning::kDepthRange metres.
+// 240 is that far, farther, or nothing there. Not rounded: a shader writes
+// what the first gives, and what a decoder hands back goes into the second.
+float depth_level(float metres);
+float depth_metres(float level);
+
+// The rule of depth (DESIGN.md, "Depth"): how much of the real thing shows
+// in front of content, 0 (the content covers it) to 1 (it covers the
+// content). `real` is the phone's own measure of the real thing there, in
+// metres; `level` is the content's distance as the frame carries it.
+//   - No distance for the content (far), or none for the real thing (not
+//     above 0, or not a number): 0. The content stays, as without depth.
+//   - The real thing nearer than the content by tuning::kDepthMargin: 0
+//     there, rising to 1 over tuning::kDepthRamp more.
+// A phone's shader does the same sum on every pixel, with the numbers from
+// here, and is tested against this.
+float real_in_front(float real, float level);
+
+// What the distances in a packed frame say, for checks and logs.
+struct DepthSummary {
+    uint32_t values = 0;     // distances in the frame, one for each two by two pixels
+    uint32_t content = 0;    // of those, nearer than "far"
+    float nearest = 0;       // metres: 1 in 100 of the content is nearer; 0 if there is none
+    float median = 0;        // of those nearer than far, metres
+    float farthest = 0;      // metres: 99 in 100 of the content are nearer
+};
+// `chroma` is the frame's colour difference, blue and red taking turns,
+// rows `stride` bytes apart: a packed frame's from its row 2h (stride
+// `width`), or a decoded frame's own plane. False if the size is not valid.
+bool depth_summary(const uint8_t* chroma, size_t stride, int width, int height, DepthSummary& out);
+
 // Copies a packed frame into an encoder's buffer. False, and nothing
 // written, if the size is not valid, the layout's strides are too small for
 // the width, or the buffer is smaller than layout_bytes.

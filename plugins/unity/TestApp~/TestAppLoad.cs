@@ -10,6 +10,12 @@
 // And it moves the test app's content to the floor under the wearer's head
 // at start, so the ring of cubes is round the start point wherever the
 // headset's origin is.
+// And stand-ins for drawn hands, for a run with nobody in the headset:
+//   am start ... --es testapp_hands 8
+// puts that many spheres in a ring above the cubes, under one object that
+// carries Meta's OVRMeshRenderer, the component its hand prefab is drawn
+// by. The package leaves such things out of the phone's picture when the
+// phone asks (PROTOCOL.md, `noh`), and the wearer's view keeps them.
 // This is the app's content, not Onlooker's: the package knows nothing of it.
 
 using UnityEngine;
@@ -31,6 +37,7 @@ public class TestAppLoad : MonoBehaviour
         Debug.Log($"TESTAPP content under the head at ({head.x:F2}, {head.z:F2}), frame {Time.frameCount}");
         if (content != null) content.position = new Vector3(head.x, 0f, head.z);
         SetRate(Option("testapp_hz"));
+        Hands(Option("testapp_hands"));
         if (count <= 0) return;
         const int cols = 40;
         const float step = 0.12f;
@@ -48,6 +55,27 @@ public class TestAppLoad : MonoBehaviour
             s.GetComponent<Renderer>().sharedMaterial = lit;
         }
         Debug.Log($"TESTAPP load {count} lit spheres, shader {lit.shader.name}");
+    }
+
+    void Hands(int count)
+    {
+        if (count <= 0) return;
+        var hands = new GameObject("Hand stand-ins");
+        hands.transform.SetParent(content, false);
+        // The component alone, asleep: with no OVRMesh beside it, it draws
+        // nothing of its own and is only what the package looks for.
+        hands.AddComponent<OVRMeshRenderer>().enabled = false;
+        for (int i = 0; i < count; i++)
+        {
+            float a = i * 2f * Mathf.PI / count;
+            var s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(s.GetComponent<Collider>());
+            s.transform.SetParent(hands.transform, false);
+            s.transform.localPosition = new Vector3(Mathf.Sin(a), 1.3f, Mathf.Cos(a));
+            s.transform.localScale = Vector3.one * 0.2f;
+            s.GetComponent<Renderer>().sharedMaterial = lit;
+        }
+        Debug.Log($"TESTAPP hands: {count} stand-ins under an OVRMeshRenderer");
     }
 
     static void SetRate(int hz)

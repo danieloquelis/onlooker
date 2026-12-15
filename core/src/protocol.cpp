@@ -230,6 +230,12 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             int sound = 0;
             if (m.find("snd") && !get_int(m, "snd", sound, false)) return ONLOOKER_ERROR_FORMAT;
             out->sound = sound != 0;
+            int depth = 0;
+            if (m.find("dep") && !get_int(m, "dep", depth, false)) return ONLOOKER_ERROR_FORMAT;
+            out->depth = depth != 0;
+            int no_hands = 0;
+            if (m.find("noh") && !get_int(m, "noh", no_hands, false)) return ONLOOKER_ERROR_FORMAT;
+            out->no_hands = no_hands != 0;
             return ONLOOKER_OK;
         }
         return ONLOOKER_NO_RESULT;   // a message this version does not know: ignore it
@@ -256,7 +262,8 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
 }
 
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3], const float intr[6],
-                                     int sound, double pt, char* buffer, size_t capacity, size_t* written) {
+                                     int sound, int depth, int no_hands, double pt, char* buffer,
+                                     size_t capacity, size_t* written) {
     if (!model || !lever_mm || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
         std::string s = "{\"t\":\"info\",\"model\":";
@@ -278,6 +285,8 @@ onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float
             s += ']';
         }
         if (sound) s += ",\"snd\":1";
+        if (depth) s += ",\"dep\":1";
+        if (no_hands) s += ",\"noh\":1";
         s += ",\"pt\":";
         onlooker::json::append_number(s, pt);
         s += '}';
@@ -339,6 +348,9 @@ static uint32_t get32(const uint8_t* p) {
     return v;
 }
 
+// The top bit of the codec's byte: the frame carries distances.
+constexpr int kDistancesBit = 0x80;
+
 onlooker_status onlooker_video_header_write(const onlooker_video_header* h, uint8_t out[ONLOOKER_VIDEO_HEADER_SIZE]) {
     if (!h || !out) return ONLOOKER_ERROR_ARGUMENT;
     if (h->kind < ONLOOKER_VIDEO_SETTINGS || h->kind > ONLOOKER_VIDEO_FRAME || h->codec < ONLOOKER_CODEC_H264 ||
@@ -347,7 +359,7 @@ onlooker_status onlooker_video_header_write(const onlooker_video_header* h, uint
         return ONLOOKER_ERROR_ARGUMENT;
     std::memcpy(out, "OLV1", 4);
     out[4] = static_cast<uint8_t>(h->kind);
-    out[5] = static_cast<uint8_t>(h->codec);
+    out[5] = static_cast<uint8_t>(h->codec | (h->distances ? kDistancesBit : 0));
     // How long before the timestamp the pose was taken, in tenths of a
     // millisecond; zero says nothing (PROTOCOL.md, "Packet").
     double age = (h->timestamp - h->pose_time) / kPoseAgeUnit;
@@ -366,7 +378,8 @@ onlooker_status onlooker_video_header_write(const onlooker_video_header* h, uint
 onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE], onlooker_video_header* out) {
     if (!in || !out) return ONLOOKER_ERROR_ARGUMENT;
     *out = onlooker_video_header{};
-    if (std::memcmp(in, "OLV1", 4) != 0 || in[4] > ONLOOKER_VIDEO_FRAME || in[5] > ONLOOKER_CODEC_HEVC)
+    if (std::memcmp(in, "OLV1", 4) != 0 || in[4] > ONLOOKER_VIDEO_FRAME ||
+        (in[5] & ~kDistancesBit) > ONLOOKER_CODEC_HEVC)
         return ONLOOKER_ERROR_FORMAT;
     uint32_t size = get32(in + 12);
     if (size > ONLOOKER_VIDEO_MAX_PAYLOAD) return ONLOOKER_ERROR_FORMAT;
@@ -375,7 +388,8 @@ onlooker_status onlooker_video_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADE
     std::memcpy(&timestamp, &bits, 8);
     if (!std::isfinite(timestamp)) return ONLOOKER_ERROR_FORMAT;
     out->kind = in[4];
-    out->codec = in[5];
+    out->codec = in[5] & ~kDistancesBit;
+    out->distances = (in[5] & kDistancesBit) != 0;
     out->width = static_cast<int>(get16(in + 8));
     out->height = static_cast<int>(get16(in + 10));
     out->payload_size = size;

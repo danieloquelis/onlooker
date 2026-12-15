@@ -64,8 +64,8 @@ void PhoneLink::set_details(const PhoneDetails& details) {
 size_t PhoneLink::encode_info(double now, char* out, size_t capacity) {
     size_t n = 0;
     if (onlooker_encode_info(details_.model.c_str(), details_.qr_mm, details_.lever_mm,
-                             details_.has_intr ? details_.intr : nullptr, details_.takes_sound, now, out, capacity,
-                             &n) != ONLOOKER_OK)
+                             details_.has_intr ? details_.intr : nullptr, details_.takes_sound, details_.takes_depth,
+                             details_.no_hands, now, out, capacity, &n) != ONLOOKER_OK)
         return 0;
     return n;
 }

@@ -207,6 +207,8 @@ void HeadsetLink::receive_control() {
             state_.infos++;
             if (m.has_lever && m.has_intr) state_.has_details = true;
             state_.takes_sound = m.sound != 0;
+            state_.takes_depth = m.depth != 0;
+            state_.no_hands = m.no_hands != 0;
         } else if (m.type == ONLOOKER_MESSAGE_PONG) {
             state_.pongs++;
             clock_sync_.add_pong(m.ts, m.pt, arrival);

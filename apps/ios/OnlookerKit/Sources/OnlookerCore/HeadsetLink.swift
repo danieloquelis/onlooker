@@ -11,6 +11,8 @@ public final class HeadsetLink: @unchecked Sendable {
         /// The phone asked for the app's sound.
         public var takesSound: Bool
         public var soundSent: UInt64
+        /// The phone asked for pictures without the drawn hands.
+        public var withoutHands: Bool
     }
 
     private let handle: OpaquePointer
@@ -83,6 +85,6 @@ public final class HeadsetLink: @unchecked Sendable {
         var s = onlooker_headset_link_state()
         try onlooker_headset_link_get_state(handle, &s).check()
         return State(hasDetails: s.has_details != 0, videoOpen: s.video_open != 0, poses: s.poses, videoSent: s.video_sent,
-                     takesSound: s.takes_sound != 0, soundSent: s.sound_sent)
+                     takesSound: s.takes_sound != 0, soundSent: s.sound_sent, withoutHands: s.no_hands != 0)
     }
 }

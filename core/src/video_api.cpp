@@ -9,6 +9,7 @@
 #include "video/decoder.hpp"
 #include "video/encoder.hpp"
 #include "video/packed.hpp"
+#include "tuning.hpp"
 
 struct onlooker_encoder {
     std::unique_ptr<onlooker::video::Encoder> encoder;
@@ -43,6 +44,37 @@ extern "C" {
 
 size_t onlooker_packed_frame_size(int width, int height) { return onlooker::video::packed_frame_bytes(width, height); }
 
+float onlooker_depth_range(void) { return onlooker::tuning::kDepthRange; }
+float onlooker_depth_level(float metres) { return onlooker::video::depth_level(metres); }
+float onlooker_depth_metres(float level) { return onlooker::video::depth_metres(level); }
+
+void onlooker_depth_rule_get(onlooker_depth_rule* out) {
+    if (!out) return;
+    out->range = onlooker::tuning::kDepthRange;
+    out->zero_level = onlooker::video::depth_level(0);
+    out->far_level = onlooker::video::depth_level(onlooker::tuning::kDepthRange);
+    out->far_slack = onlooker::tuning::kDepthFarSlack;
+    out->margin = onlooker::tuning::kDepthMargin;
+    out->ramp = onlooker::tuning::kDepthRamp;
+}
+
+float onlooker_real_in_front(float real_metres, float level) {
+    return onlooker::video::real_in_front(real_metres, level);
+}
+
+onlooker_status onlooker_depth_summary_read(const uint8_t* chroma, size_t stride, int width, int height,
+                                            onlooker_depth_summary* out) {
+    if (!chroma || !out) return ONLOOKER_ERROR_ARGUMENT;
+    onlooker::video::DepthSummary s;
+    if (!onlooker::video::depth_summary(chroma, stride, width, height, s)) return ONLOOKER_ERROR_ARGUMENT;
+    out->values = s.values;
+    out->content = s.content;
+    out->nearest = s.nearest;
+    out->median = s.median;
+    out->farthest = s.farthest;
+    return ONLOOKER_OK;
+}
+
 onlooker_status onlooker_encoder_create(const onlooker_encoder_settings* s, onlooker_encoder** out, char* message,
                                         size_t capacity) {
     copy_message("", message, capacity);
@@ -50,7 +82,7 @@ onlooker_status onlooker_encoder_create(const onlooker_encoder_settings* s, onlo
     *out = nullptr;
     if (!s) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        onlooker::video::EncoderSettings settings{s->codec, s->width, s->height, s->fps, s->bitrate};
+        onlooker::video::EncoderSettings settings{s->codec, s->width, s->height, s->fps, s->bitrate, s->distances != 0};
         if (!onlooker::video::settings_valid(settings)) {
             copy_message("settings out of range", message, capacity);
             return ONLOOKER_ERROR_ARGUMENT;
@@ -134,7 +166,8 @@ onlooker_status onlooker_decoder_decode(onlooker_decoder* d, const onlooker_vide
         (h->codec != ONLOOKER_CODEC_H264 && h->codec != ONLOOKER_CODEC_HEVC))
         return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        return d->decoder->decode(h->codec, payload, h->payload_size, h->timestamp) ? ONLOOKER_OK : ONLOOKER_NO_RESULT;
+        return d->decoder->decode(h->codec, payload, h->payload_size, h->timestamp, h->distances != 0) ? ONLOOKER_OK
+                                                                                                         : ONLOOKER_NO_RESULT;
     });
 }
 
@@ -148,6 +181,7 @@ onlooker_status onlooker_decoder_next_frame(onlooker_decoder* d, onlooker_video_
         out->width = f.width;
         out->height = f.height;
         out->native = f.native;
+        out->distances = f.distances;
         return ONLOOKER_OK;
     });
 }

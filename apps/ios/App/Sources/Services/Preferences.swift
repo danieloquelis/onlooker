@@ -33,9 +33,68 @@ extension SoundSources {
     }
 }
 
+/// When a person in the camera's picture is drawn in front of the headset's
+/// content (docs/DESIGN.md, "Depth"). An experiment still: content in
+/// front is the default.
+enum RealInFront: String, CaseIterable, Identifiable {
+    /// Content is in front of everything, as before depth.
+    case never
+    /// People are in front of all content, by the camera's person mask.
+    case people
+    /// A person is in front only where the phone's depth says they are
+    /// nearer than the content (docs/PROTOCOL.md, "Distances").
+    case depth
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .never: "Never"
+        case .people: "Always"
+        case .depth: "By depth"
+        }
+    }
+}
+
+/// Whether the video has the hands the headset draws for its wearer
+/// (docs/PROTOCOL.md, `noh`). Hidden unless chosen: the camera already
+/// shows the real hands, and the drawn ones never sit quite on them.
+enum HeadsetHands: String, CaseIterable, Identifiable {
+    case hidden, shown
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .hidden: "Hidden"
+        case .shown: "Shown"
+        }
+    }
+}
+
+/// The margin of the rule of depth a take tries: a person hides content
+/// only where nearer by more than this. The core's is chosen, not
+/// measured (docs/DESIGN.md, "Depth").
+enum DepthMargin: Int, CaseIterable, Identifiable {
+    case two = 2, five = 5, core = 0
+    var id: Int { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .two: "2 cm"
+        case .five: "5 cm"
+        case .core: "10 cm"
+        }
+    }
+
+    /// Metres; nil for the core's own.
+    var metres: Float? { self == .core ? nil : Float(rawValue) / 100 }
+}
+
 enum PreferenceKey {
     static let welcomed = "welcomed"
     static let onboarded = "onboarded"
     static let quality = "recordingQuality"
     static let sound = "soundSources"
+    static let realInFront = "realInFront"
+    static let depthMargin = "depthMargin"
+    static let headsetHands = "headsetHands"
 }

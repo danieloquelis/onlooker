@@ -110,6 +110,8 @@ typedef struct onlooker_message {
     int has_pairing;     /* ping: the headset said where its pairing stands */
     int pairing;         /* ping: onlooker_pairing */
     int pairings;        /* ping: locks since the link started */
+    int depth;           /* info: 1 if the phone takes frames that carry distances */
+    int no_hands;        /* info: 1 if the phone wants pictures without the hands the headset draws */
 } onlooker_message;
 
 /* Where the headset's pairing stands (PROTOCOL.md, `ping`). */
@@ -136,10 +138,13 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
                                      size_t* written);
 
 /* Phone to headset. Positions and rotations in phone space; `lever_mm` in
- * millimetres; `intr` may be null before the first camera frame. */
+ * millimetres; `intr` may be null before the first camera frame. `sound`
+ * and `depth`: 1 if the phone takes sound packets, and frames that carry
+ * distances. `no_hands`: 1 if it wants pictures without the hands the
+ * headset draws. */
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3],
-                                     const float intr[6], int sound, double pt, char* buffer, size_t capacity,
-                                     size_t* written);
+                                     const float intr[6], int sound, int depth, int no_hands, double pt,
+                                     char* buffer, size_t capacity, size_t* written);
 onlooker_status onlooker_encode_pong(int id, double ts, double pt, char* buffer, size_t capacity,
                                      size_t* written);
 onlooker_status onlooker_encode_pose(double pt, const float position[3], const float rotation[4],
@@ -172,6 +177,8 @@ typedef struct onlooker_video_header {
     double pose_time;        /* phone clock: the phone pose it was drawn from. On the wire it is how
                               * long before `timestamp`, in tenths of a millisecond, in two bytes;
                               * a header that does not say (zero there) reads as `timestamp` */
+    int distances;           /* 1 if the frame carries distances (PROTOCOL.md, "Distances"): the top
+                              * bit of the codec's byte on the wire */
 } onlooker_video_header;
 
 /* The 24 bytes in front of every packet on the video channel. A `pose_time`
@@ -274,6 +281,59 @@ onlooker_status onlooker_sound_mix_take(onlooker_sound_mix* mix, int all, int16_
  * not valid. */
 size_t onlooker_packed_frame_size(int width, int height);
 
+/* Distances in the packed frame. PROPOSED, for the depth experiment
+ * (DESIGN.md, "Depth"); not in PROTOCOL.md, and no stream carries them yet.
+ *
+ * How far each bit of content is from the lens, along the way the lens
+ * looks, goes where the frame has room: the blue colour difference of the
+ * alpha half (rows 2.5h to 3h-1, the first of each pair), one value for
+ * each two by two pixels. The video's levels 16 to 240 are laid evenly over
+ * 0 to onlooker_depth_range() metres; 240 is that far, farther, or nothing
+ * there. An engine's shader writes onlooker_depth_level(metres) / 255; a
+ * phone puts the level a decoder hands back into onlooker_depth_metres.
+ * Neither rounds. */
+float onlooker_depth_range(void);
+float onlooker_depth_level(float metres);
+float onlooker_depth_metres(float level);
+
+/* The rule of depth: how much of the real thing shows in front of content,
+ * 0 (the content covers it) to 1 (it covers the content). `real_metres` is
+ * the phone's own measure of the real thing at a place (its depth sensor);
+ * `level` is the content's distance there as the frame carries it.
+ *   - No distance for the content (the far level, less
+ *     onlooker_depth_rule.far_slack), or none for the real thing (not above
+ *     0, or not a number): 0. The content stays, as without depth.
+ *   - Otherwise 0 until the real thing is nearer than the content by
+ *     `margin`, then rising to 1 over `ramp` more. The margin keeps a
+ *     headset's drawn hands in front of the real hands they lie on.
+ * A phone does this sum on every pixel in a shader of its own, with the
+ * numbers onlooker_depth_rule_get gives, and is tested against this one. */
+typedef struct onlooker_depth_rule {
+    float range;        /* metres the levels are laid over */
+    float zero_level;   /* the level at 0 m */
+    float far_level;    /* the level at `range`, farther, or nothing there */
+    float far_slack;    /* levels: this close to far_level is read as far */
+    float margin;       /* metres */
+    float ramp;         /* metres */
+} onlooker_depth_rule;
+void onlooker_depth_rule_get(onlooker_depth_rule* out);
+float onlooker_real_in_front(float real_metres, float level);
+
+/* What the distances in a frame say, for checks and logs. `chroma` is the
+ * frame's colour difference, rows `stride` bytes apart: a packed frame's
+ * from its row 2h (stride `width`), or a decoded frame's own plane
+ * (onlooker_video_planes). `width` and `height` are the picture's. */
+typedef struct onlooker_depth_summary {
+    uint32_t values;    /* distances in the frame */
+    uint32_t content;   /* of those, nearer than "far" */
+    float nearest;      /* metres: 1 in 100 of the content is nearer; 0 if there is none */
+    float median;       /* of the content, metres */
+    float farthest;     /* metres: 99 in 100 of the content are nearer */
+} onlooker_depth_summary;
+/* ONLOOKER_ERROR_ARGUMENT for a size that is not valid. */
+onlooker_status onlooker_depth_summary_read(const uint8_t* chroma, size_t stride, int width, int height,
+                                            onlooker_depth_summary* out);
+
 /* ------------------------------------------------------------ the encoder */
 
 /* Hardware video encoder, fed packed frames, giving packets ready to send on
@@ -288,6 +348,7 @@ typedef struct onlooker_encoder_settings {
     int height;
     int fps;        /* frames a second the caller means to submit */
     int bitrate;    /* bits a second */
+    int distances;  /* 1 if the packed frames carry distances: every packet's header then says so */
 } onlooker_encoder_settings;
 
 typedef struct onlooker_encoder_info {
@@ -345,6 +406,7 @@ typedef struct onlooker_video_frame {
     int width;
     int height;
     void* native;
+    int distances;          /* 1 if the packet's header said the frame carries distances */
 } onlooker_video_frame;
 
 typedef struct onlooker_decoder_stats {
@@ -433,6 +495,8 @@ typedef struct onlooker_headset_link_state {
     int takes_sound;            /* the phone's info says it takes sound packets */
     uint64_t sound_sent;        /* sound packets written to the connection */
     uint64_t sound_dropped;     /* blocks left out: no connection, no room, or the clocks not yet known */
+    int takes_depth;            /* the phone's info says it takes frames that carry distances */
+    int no_hands;               /* the phone's info asks for pictures without the hands the headset draws */
 } onlooker_headset_link_state;
 
 /* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
@@ -503,6 +567,8 @@ typedef struct onlooker_phone_details {
     int has_intr;           /* 0 until the first camera frame */
     float intr[6];          /* fx, fy, cx, cy, width, height in pixels */
     int takes_sound;        /* 1: tell the headset to send its app's sound (onlooker_phone_link_next_sound) */
+    int takes_depth;        /* 1: tell the headset to put its content's distances in the frames */
+    int no_hands;           /* 1: ask the headset for pictures without the hands it draws for the wearer */
 } onlooker_phone_details;
 
 typedef struct onlooker_phone_link_state {

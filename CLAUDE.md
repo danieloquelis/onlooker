@@ -59,8 +59,35 @@ without that fault is not explained; the user left it there (2026-12-14)
 content behind them) is started: the first experiment (2026-12-14) shows
 the phone gives the person mask and the scene's depth with the camera
 still at 60 frames a second, for about a tenth of a processor core, at
-256 by 192. How the mask looks on the picture at filming distance is the
-next thing to find out (DESIGN.md, "Depth").
+256 by 192. A take with people drawn in front by the mask alone "in
+general works"; the user's rules from it (2026-12-14): depth decides
+which is in front, and the headset's drawn hands are never hidden.
+Measured the same day: the headset's encoder carries the content's
+distance in an empty part of the frame, right to a level (2.2 cm), and
+the package reads it in both render pipelines at no cost the bench shows.
+Built on that: the phone asks for distances, the headset sends them, the
+phone lets depth decide by a rule in the core (PROTOCOL.md, "Distances").
+Four takes the same day: nothing real ever showed in front of content.
+Two causes, both measured. The phone handed Core Image the distances as
+an image of nothing (the iPhone's decoder pads its rows, the Mac's does
+not), so the rule did nothing: mended 2026-12-15 and checked on the phone
+with a stand-in headset. And Meta's drawn hand is see-through but writes
+depth, so its distance took the cube's place: distances are now the
+solid content's alone, proven on the desk in both pipelines, at about
+2.6 late frames a second in URP (open). One take with both (2026-12-15):
+a real hand before the cubes covers them, a cube before the arm covers
+it, 29.5 pictures a second; the hand's edge is in steps. The core's
+margin (10 cm) is too large; 2 cm, chosen in Settings, worked
+(DESIGN.md, "Depth"). The user changed the second rule (2026-12-15): the
+headset's drawn hands are in the picture or not by a choice in the
+phone's Settings, out unless chosen. Built (the phone asks, the package
+keeps Meta's hand components from drawing in the phone's view only);
+on the desk (2026-12-15) stand-ins for hands are in the picture when
+the phone does not ask and out of it when it does, and the wearer's
+display keeps them. One take (2026-12-15) with Meta's Interaction SDK
+hands: none in the video, the real hand alone, by the user's word and
+three stills (DESIGN.md, "The headset's drawn hands, out of the
+picture").
 Nothing in `spikes/` is product code.
 
 ## Read before working

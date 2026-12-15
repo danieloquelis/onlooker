@@ -172,4 +172,24 @@ constexpr int kMaxDatagram = 4096;
 // The thread wakes at least this often, with nothing to do.
 constexpr double kLinkIdle = 0.1;              // seconds
 
+
+// Depth (DESIGN.md, "Depth"). Proposed, for the experiments; not in
+// PROTOCOL.md yet.
+// The distances a packed frame can carry reach this far, in metres; farther
+// is "far". Chosen: the reach of the phone's depth sensor, which is what
+// they are compared with (about 5 m on the iPhone 15 Pro, by Apple's word,
+// not measured). One video level is then 2.2 cm.
+constexpr float kDepthRange = 5.0f;
+// A level this close to the far one is read as far: the encoder moves a
+// level by 1 where the scene is smooth (999 in 1000, Quest 3, 2026-12-14).
+constexpr float kDepthFarSlack = 4.0f;   // levels
+// A real thing hides content only if it is nearer than the content by more
+// than this. It keeps the headset's drawn hands in front of the real ones
+// they lie on (drawn 2 to 3 cm off, step 6's takes) and covers one level
+// (2.2 cm) and the sensor's error. Chosen, not measured: to be set in a take.
+constexpr float kDepthMargin = 0.10f;    // metres
+// From hidden to shown over this much more, so an edge does not flicker
+// between two levels. Chosen, not measured.
+constexpr float kDepthRamp = 0.04f;      // metres
+
 }  // namespace onlooker::tuning

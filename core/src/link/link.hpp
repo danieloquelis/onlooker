@@ -76,6 +76,8 @@ struct HeadsetState {
     uint64_t messages_dropped = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_sent = 0, video_bytes = 0, video_dropped = 0;
     bool takes_sound = false;   // the phone's info says so
+    bool takes_depth = false;   // the phone's info says so
+    bool no_hands = false;      // the phone's info asks for pictures without the drawn hands
     uint64_t sound_sent = 0, sound_dropped = 0;
 };
 
@@ -147,10 +149,13 @@ struct PhoneDetails {
     bool has_intr = false;
     float intr[6] = {0, 0, 0, 0, 0, 0};
     bool takes_sound = false;
+    bool takes_depth = false;
+    bool no_hands = false;
 
     bool operator==(const PhoneDetails& o) const {
         return model == o.model && qr_mm == o.qr_mm && std::equal(lever_mm, lever_mm + 3, o.lever_mm) &&
-               has_intr == o.has_intr && std::equal(intr, intr + 6, o.intr) && takes_sound == o.takes_sound;
+               has_intr == o.has_intr && std::equal(intr, intr + 6, o.intr) && takes_sound == o.takes_sound &&
+               takes_depth == o.takes_depth && no_hands == o.no_hands;
     }
 };
 

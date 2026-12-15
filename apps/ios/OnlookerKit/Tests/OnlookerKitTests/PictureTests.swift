@@ -10,9 +10,19 @@ import Testing
 /// above alpha (bottom). Here: white content, solid on the left half of the
 /// picture and absent on the right; or, with `topHalf`, solid on the top
 /// half and absent below.
-private func decodedFrame(width: Int, height: Int, topHalf: Bool = false) throws -> CVPixelBuffer {
+///
+/// `distances` puts the depth experiment's levels (docs/DESIGN.md, "Depth")
+/// in the blue colour difference of the alpha half: the first on the left
+/// half of the picture, the second on the right.
+///
+/// `paddedRows`: each row takes more bytes than its pixels, as the iPhone's
+/// decoder makes them (1472 for 1440) and the Mac's does not.
+private func decodedFrame(width: Int, height: Int, topHalf: Bool = false, solidEverywhere: Bool = false,
+                          distances: (left: UInt8, right: UInt8)? = nil, paddedRows: Bool = false) throws -> CVPixelBuffer {
     var made: CVPixelBuffer?
-    let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+    var wanted: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+    if paddedRows { wanted[kCVPixelBufferBytesPerRowAlignmentKey] = 2 * width }
+    let attributes = wanted as CFDictionary
     CVPixelBufferCreate(nil, width, 2 * height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &made)
     let buffer = try #require(made)
     CVPixelBufferLockBaseAddress(buffer, [])
@@ -22,13 +32,21 @@ private func decodedFrame(width: Int, height: Int, topHalf: Bool = false) throws
     for y in 0..<(2 * height) {
         for x in 0..<width {
             // Colour: premultiplied, so black where alpha is 0. Alpha: 235 is 1, 16 is 0.
-            let solid = topHalf ? y % height < height / 2 : x < width / 2
+            let solid = solidEverywhere || (topHalf ? y % height < height / 2 : x < width / 2)
             luma[y * lumaStride + x] = solid ? 235 : 16
         }
     }
     let chroma = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!.assumingMemoryBound(to: UInt8.self)
     let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
     for y in 0..<height { for x in 0..<width { chroma[y * chromaStride + x] = 128 } }
+    if let distances {
+        // The alpha half's rows are the lower half of this plane; blue is the first of each pair.
+        for y in (height / 2)..<height {
+            for x in stride(from: 0, to: width, by: 2) {
+                chroma[y * chromaStride + x] = x < width / 2 ? distances.left : distances.right
+            }
+        }
+    }
     return buffer
 }
 
@@ -55,6 +73,195 @@ private func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UIn
         #expect(right.r > 250 && right.g < 5 && right.b < 5)
         // Alpha one everywhere: adding images must not leave it at two.
         #expect(left.a == 255 && right.a == 255)
+    }
+
+    /// Distances in the alpha half's colour difference leave the picture as
+    /// it was: alpha is its brightness alone. Read as a colour, a far
+    /// distance there is a strong blue, which would take the blue out of
+    /// the camera image wherever there is no content.
+    @Test func distancesDoNotTintThePicture() throws {
+        let video = try decodedFrame(width: 64, height: 48, distances: (left: 40, right: 240))
+        let camera = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 96))
+        let out = try #require(PictureRenderer().render(Compositor.compose(video: video, over: camera)))
+        let left = pixel(out, x: 20, y: 48), right = pixel(out, x: 108, y: 48)
+        #expect(left.r > 250 && left.g > 250 && left.b > 250)
+        #expect(right.r > 250 && right.g > 250 && right.b > 250)
+    }
+
+    /// Depth decides (the user's two rules, 2026-12-14): a person in front
+    /// of content covers it, a person behind it is covered, and a drawn
+    /// hand on the real one it follows stays. Solid white content at 1 m
+    /// on the left half of the picture, content with no distance on the
+    /// right; a red camera image; a person everywhere, at `near` in the
+    /// top half of the image and `far` below.
+    private func byDepth(near: Float, far: Float, person: UInt8 = 255, rule: DepthRule = .core,
+                         paddedRows: Bool = false) throws -> CVPixelBuffer {
+        let (video, mask, depth) = try depthScene(near: near, far: far, person: person, paddedRows: paddedRows)
+        let camera = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 96))
+        return try #require(PictureRenderer().render(
+            Compositor.compose(video: video, over: camera, people: mask, depth: depth, rule: rule)))
+    }
+
+    private func depthScene(near: Float, far: Float, person: UInt8 = 255, paddedRows: Bool = false) throws
+        -> (video: CVPixelBuffer, mask: CVPixelBuffer, depth: CVPixelBuffer) {
+        let video = try decodedFrame(width: 64, height: 48, solidEverywhere: true,
+                                     distances: (left: UInt8(DepthRule.level(metres: 1).rounded()),
+                                                 right: UInt8(DepthRule.core.farLevel)), paddedRows: paddedRows)
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 32, 24, kCVPixelFormatType_OneComponent8, attributes, &made)
+        let mask = try #require(made)
+        CVPixelBufferCreate(nil, 32, 24, kCVPixelFormatType_DepthFloat32, attributes, &made)
+        let depth = try #require(made)
+        CVPixelBufferLockBaseAddress(mask, [])
+        CVPixelBufferLockBaseAddress(depth, [])
+        let m = CVPixelBufferGetBaseAddress(mask)!.assumingMemoryBound(to: UInt8.self)
+        let mStride = CVPixelBufferGetBytesPerRow(mask), dStride = CVPixelBufferGetBytesPerRow(depth)
+        for y in 0..<24 {
+            let row = (CVPixelBufferGetBaseAddress(depth)! + y * dStride).assumingMemoryBound(to: Float32.self)
+            for x in 0..<32 {
+                m[y * mStride + x] = person
+                row[x] = y < 12 ? near : far
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(depth, [])
+        CVPixelBufferUnlockBaseAddress(mask, [])
+        return (video, mask, depth)
+    }
+
+    /// A take may try another margin: a hand 5 cm in front of content is
+    /// hidden by the core's 10 cm and shows with 2 cm.
+    @Test func aTakeMayTryAnotherMargin() throws {
+        var out = try byDepth(near: 0.95, far: 0.95)
+        var left = pixel(out, x: 16, y: 24)
+        #expect(left.g > 240 && left.b > 240)   // the white content
+        let tried = DepthRule.core.with(margin: 0.02)
+        #expect(tried.margin == 0.02 && tried.ramp == 0.02)
+        out = try byDepth(near: 0.95, far: 0.95, rule: tried)
+        left = pixel(out, x: 16, y: 24)
+        #expect(left.r > 240 && left.g < 16 && left.b < 16)   // the red camera image
+    }
+
+    /// The take log's measurement: where the mask says person and the
+    /// content has a distance, how much farther the content is.
+    @Test func whatTheRuleHadToWorkWith() throws {
+        let scene = try depthScene(near: 0.5, far: 1.5)
+        let a = try #require(DepthAgreement.measure(video: scene.video, people: scene.mask, depth: scene.depth))
+        // 32 by 24 places, a person on all, depth on all; content with a distance on the left half.
+        #expect(a.people == 768 && a.measured == 768 && a.withContent == 384)
+        #expect(abs(a.content - 1) < 0.02)
+        // Top half: the person 0.5 m in front. Bottom half: 0.5 m behind.
+        #expect(abs(a.behind[0] + 0.5) < 0.02 && abs(a.behind[4] - 0.5) < 0.02)
+        let none = try depthScene(near: 0.5, far: 0.5, person: 0)
+        let b = try #require(DepthAgreement.measure(video: none.video, people: none.mask, depth: none.depth))
+        #expect(b.people == 0 && b.behind.isEmpty)
+    }
+
+    /// The iPhone's decoder pads each row of a frame. With rows like that
+    /// the distances were handed to Core Image 32 bytes short, it made an
+    /// image of nothing without a word, and content stayed in front in
+    /// four takes (2026-12-14; docs/DESIGN.md, "Depth").
+    @Test func paddedRowsKeepTheirDistances() throws {
+        let scene = try depthScene(near: 0.5, far: 1.5, paddedRows: true)
+        #expect(CVPixelBufferGetBytesPerRowOfPlane(scene.video, 1) > CVPixelBufferGetWidth(scene.video))
+        let context = PictureRenderer().context
+        let a = try #require(DepthAgreement.measure(video: scene.video, people: scene.mask, depth: scene.depth))
+        let seen = try Compositor.seen(video: scene.video, people: scene.mask, depth: scene.depth,
+                                       in: CGRect(x: 0, y: 0, width: 128, height: 96), context: context)
+        #expect(a.front == 192 && abs(seen.shown - a.front) <= 16)
+        #expect(abs(seen.level - a.meanLevel) < 2)
+        // An arm at 0.5 m covers the cube at 1 m: the red camera image, top left.
+        let out = try byDepth(near: 0.5, far: 1.5, paddedRows: true)
+        let top = pixel(out, x: 20, y: 20)
+        #expect(top.r > 240 && top.g < 16 && top.b < 16)
+    }
+
+    /// What Core Image made of the rule is what the processor counts: the
+    /// take log carries both, because on the iPhone they once differed
+    /// while every test here passed.
+    @Test func coreImageSeesWhatTheProcessorCounts() throws {
+        let scene = try depthScene(near: 0.5, far: 1.5)
+        let context = PictureRenderer().context
+        let a = try #require(DepthAgreement.measure(video: scene.video, people: scene.mask, depth: scene.depth))
+        let seen = try Compositor.seen(video: scene.video, people: scene.mask, depth: scene.depth,
+                                       in: CGRect(x: 0, y: 0, width: 128, height: 96), context: context)
+        // The person is in front of content in the top left quarter: 16 by 12 places.
+        #expect(a.front == 192 && seen.places == 768)
+        #expect(abs(seen.shown - a.front) <= 16)   // an edge's worth, from the stretching
+        #expect(a.frontAnywhere == 192 && abs(seen.shownAnywhere - 192) <= 16)
+        #expect(abs(a.meanReal - 1) < 0.001 && abs(seen.real - a.meanReal) < 0.02)
+        #expect(abs(seen.level - a.meanLevel) < 2)
+    }
+
+    @Test func depthDecidesWhatIsInFront() throws {
+        let rule = DepthRule.core
+        let level = DepthRule.level(metres: 1)
+        // An arm at 0.5 m covers the cube at 1 m; one at 1.5 m is covered by it.
+        #expect(DepthRule.realInFront(real: 0.5, level: level) == 1 && DepthRule.realInFront(real: 1.5, level: level) == 0)
+        var out = try byDepth(near: 0.5, far: 1.5)
+        var top = pixel(out, x: 20, y: 20), bottom = pixel(out, x: 20, y: 76)
+        #expect(top.r > 250 && top.g < 5 && top.b < 5)
+        #expect(bottom.r > 250 && bottom.g > 250 && bottom.b > 250)
+        // Content with no distance stays in front of anything.
+        let noDistance = pixel(out, x: 108, y: 20)
+        #expect(noDistance.g > 250 && noDistance.b > 250)
+
+        // The drawn hand on the real one, 3 cm off either way: the drawn one stays.
+        out = try byDepth(near: 0.97, far: 1.03)
+        top = pixel(out, x: 20, y: 20); bottom = pixel(out, x: 20, y: 76)
+        #expect(top.g > 250 && bottom.g > 250)
+
+        // At the margin the content still covers; past the margin and the
+        // ramp the person does; halfway up the ramp it is a mix, as the core says.
+        out = try byDepth(near: 1 - rule.margin - rule.ramp - 0.01, far: 1 - rule.margin + 0.01)
+        top = pixel(out, x: 20, y: 20); bottom = pixel(out, x: 20, y: 76)
+        #expect(top.g < 5 && bottom.g > 250)
+        let halfway = 1 - rule.margin - rule.ramp / 2
+        #expect(abs(DepthRule.realInFront(real: halfway, level: level) - 0.5) < 0.2)
+        out = try byDepth(near: halfway, far: halfway)
+        top = pixel(out, x: 20, y: 20)
+        #expect(top.g > 40 && top.g < 245)
+
+        // No person there: the content stays, whatever the depth.
+        out = try byDepth(near: 0.5, far: 0.5, person: 0)
+        top = pixel(out, x: 20, y: 20)
+        #expect(top.g > 250 && top.b > 250)
+        // No depth there (the sensor says 0): the content stays.
+        out = try byDepth(near: 0, far: 0)
+        top = pixel(out, x: 20, y: 20)
+        #expect(top.g > 250 && top.b > 250)
+    }
+
+    /// With the person mask, the camera shows where it says person, content
+    /// or not; elsewhere the picture is as without it. The mask is coarser
+    /// than the image, as the camera's is.
+    @Test func peopleInFrontOfTheContent() throws {
+        let video = try decodedFrame(width: 64, height: 48)   // solid white content on the left half
+        let camera = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 128, height: 96))
+        // A person in the top half of the image, in a mask a quarter its size.
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 32, 24, kCVPixelFormatType_OneComponent8,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+        let mask = try #require(made)
+        CVPixelBufferLockBaseAddress(mask, [])
+        let base = CVPixelBufferGetBaseAddress(mask)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(mask)
+        for y in 0..<24 { for x in 0..<32 { base[y * stride + x] = y < 12 ? 255 : 0 } }
+        CVPixelBufferUnlockBaseAddress(mask, [])
+
+        let renderer = PictureRenderer()
+        // The copy the session keeps is the mask, byte for byte.
+        let kept = try #require(renderer.copy(mask: mask))
+        let out = try #require(renderer.render(Compositor.compose(video: video, over: camera, people: kept)))
+        // Rows count from the top. Over the content: the person above, the content below.
+        let person = pixel(out, x: 20, y: 24), content = pixel(out, x: 20, y: 72)
+        #expect(person.r > 250 && person.g < 5 && person.b < 5 && person.a == 255)
+        #expect(content.r > 250 && content.g > 250 && content.b > 250 && content.a == 255)
+        // Where there is no content the camera shows either way.
+        let beside = pixel(out, x: 108, y: 24), below = pixel(out, x: 108, y: 72)
+        #expect(beside.r > 250 && beside.g < 5 && below.r > 250 && below.g < 5)
+        // The edge is where the mask has it, softened over a few pixels at most.
+        #expect(pixel(out, x: 20, y: 40).g < 5 && pixel(out, x: 20, y: 56).g > 250)
     }
 
     /// A correction that moves the picture 8 of its pixels to the right

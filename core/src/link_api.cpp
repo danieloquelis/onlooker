@@ -117,6 +117,8 @@ onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onl
         out->video_bytes = s.video_bytes;
         out->video_dropped = s.video_dropped;
         out->takes_sound = s.takes_sound;
+        out->takes_depth = s.takes_depth;
+        out->no_hands = s.no_hands;
         out->sound_sent = s.sound_sent;
         out->sound_dropped = s.sound_dropped;
         return ONLOOKER_OK;
@@ -188,6 +190,8 @@ onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const
         details.has_intr = d->has_intr != 0;
         if (details.has_intr) std::copy(d->intr, d->intr + 6, details.intr);
         details.takes_sound = d->takes_sound != 0;
+        details.takes_depth = d->takes_depth != 0;
+        details.no_hands = d->no_hands != 0;
         link->link->set_details(details);
         return ONLOOKER_OK;
     });

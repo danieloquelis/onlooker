@@ -20,6 +20,7 @@ using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
 namespace Onlooker
@@ -28,6 +29,7 @@ namespace Onlooker
     // which measures the cost of each stage against none at all. Readback:
     // rendered, packed and read back, but not given to the encoder.
     internal enum ViewStage { Off, Render, Readback, Encode }
+
 
     internal sealed unsafe class ExtraView : IDisposable
     {
@@ -58,10 +60,22 @@ namespace Onlooker
         readonly RenderTexture target, packed;
         readonly Material packMaterial;
         readonly CommandBuffer pack;
+        // The distances a picture can carry (PROTOCOL.md, "Distances"), from
+        // the view's own depth: in URP by a pass of the package's on its
+        // camera, which asks URP for the depth; in the built-in pipeline
+        // from the target's depth buffer. Made the first time a phone asks.
+        RenderTexture distanceTexture;
+        Material distanceMaterial;
+        CommandBuffer distanceDraw;   // built-in pipeline
+        DistancePass distancePass;    // URP
+        bool distancesOn;             // main thread
+        DrawnHands hands;             // made with the camera
+        volatile bool encodeDistances;   // what the next encoder's packets say of their frames
         readonly NativeArray<byte>[] frames;
         readonly int frameSize;
         readonly ConcurrentQueue<int> free = new ConcurrentQueue<int>();
-        readonly BlockingCollection<(double time, double poseTime, int buffer)> inbox = new BlockingCollection<(double, double, int)>(Tuning.MaxReadbacks);
+        readonly BlockingCollection<(double time, double poseTime, int buffer, bool distances)> inbox =
+            new BlockingCollection<(double, double, int, bool)>(Tuning.MaxReadbacks);
         readonly Thread worker;
         readonly IntPtr link;
         volatile bool running = true;
@@ -134,6 +148,7 @@ namespace Onlooker
             cam.cullingMask = main != null ? main.cullingMask : ~0;
             cam.targetTexture = target;
             cam.enabled = false;
+            hands = new DrawnHands(cam);
             var data = cam.GetUniversalAdditionalCameraData();
             data.allowXRRendering = false;
             data.renderPostProcessing = false;
@@ -143,6 +158,87 @@ namespace Onlooker
             worker.Start();
             Log.Info($"picture {Width}x{Height} at {Tuning.Fps} a second, {Tuning.VideoCodec} at {Tuning.Bitrate / 1000000} Mbit/s, " +
                      $"{SystemInfo.graphicsDeviceType}, {Pipeline()}");
+        }
+
+        // Whether the pictures go without the hands the headset draws for
+        // the wearer (PROTOCOL.md, `noh`). The phone asks, and may change
+        // its mind. Main thread.
+        public void LeaveOutHands(bool on) => hands.LeaveOut(on);
+
+        // Whether the pictures carry how far their content is from the
+        // phone's lens. The phone asks (its `info`), and may change its
+        // mind. Main thread.
+        public void SetDistances(bool on)
+        {
+            if (on == distancesOn) return;
+            distancesOn = on;
+            bool urp = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset;
+            if (on && distanceTexture == null) MakeDistances(urp);
+            packMaterial.SetFloat("_HasDistances", on ? 1f : 0f);
+            if (urp)
+            {
+                RenderPipelineManager.beginCameraRendering -= AddDistancePass;
+                if (on) RenderPipelineManager.beginCameraRendering += AddDistancePass;
+            }
+            else
+            {
+                cam.RemoveCommandBuffer(DistancesAt, distanceDraw);
+                if (on) cam.AddCommandBuffer(DistancesAt, distanceDraw);
+            }
+            if (!on) Log.Info("distances off");
+        }
+
+        // Built-in pipeline: the distances are read once the solid content
+        // is drawn and before the see-through content (PROTOCOL.md,
+        // "Distances").
+        const CameraEvent DistancesAt = CameraEvent.BeforeForwardAlpha;
+
+        void MakeDistances(bool urp)
+        {
+            distanceTexture = new RenderTexture(Width / 2, Height / 2, 0, GraphicsFormat.R8_UNorm)
+            {
+                name = "Onlooker Distances",
+                filterMode = FilterMode.Point,
+            };
+            distanceTexture.Create();
+            distanceMaterial = new Material(Resources.Load<Shader>("OnlookerDistance"));
+            distanceMaterial.SetVector("_Out", new Vector4(Width / 2, Height / 2, 0f, 0f));
+            distanceMaterial.SetVector("_Planes", new Vector4(cam.nearClipPlane, cam.farClipPlane, SystemInfo.usesReversedZBuffer ? 1f : 0f, 0f));
+            // The levels are the core's: at 0 m, a metre's worth, and the far one.
+            float zero = Native.onlooker_depth_level(0f), range = Native.onlooker_depth_range();
+            float far = Native.onlooker_depth_level(range);
+            distanceMaterial.SetVector("_Levels", new Vector4(zero, (far - zero) / range, far, 0f));
+            packMaterial.SetTexture("_Distances", distanceTexture);
+
+            string how;
+            if (urp)
+            {
+                distancePass = new DistancePass(distanceMaterial, distanceTexture);
+                how = "a pass on the view's camera, before the see-through content";
+            }
+            else
+            {
+                // The target's own depth, part-way through the view: the
+                // camera runs this between its solid and its see-through
+                // content, then goes on drawing into the target. The depth
+                // has several samples a pixel; the graphics driver brings
+                // them down to one (Quest 3, Vulkan: it does, DESIGN.md,
+                // "Depth").
+                distanceMaterial.SetTexture("_Depth", target, RenderTextureSubElement.Depth);
+                how = "the target's depth, before the see-through content";
+                distanceDraw = new CommandBuffer { name = "Onlooker Distances" };
+                distanceDraw.SetRenderTarget(distanceTexture);
+                distanceDraw.DrawProcedural(Matrix4x4.identity, distanceMaterial, 0, MeshTopology.Triangles, 3);
+                distanceDraw.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+            }
+            Log.Info($"distances on: from {how}; {Width / 2}x{Height / 2}, up to {range:F1} m; " +
+                     $"depth of {Tuning.Msaa} samples brought down to one by the driver: {(SystemInfo.supportsMultisampleResolveDepth ? "yes" : "no")}; " +
+                     $"depth 1 is the {(SystemInfo.usesReversedZBuffer ? "near" : "far")} plane");
+        }
+
+        void AddDistancePass(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == cam) camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(distancePass);
         }
 
         // The app's render pipeline, for the log. URP is the one the first
@@ -209,6 +305,7 @@ namespace Onlooker
                 double time = shot.Time, poseTime = shot.PoseTime;
 
                 cam.transform.SetPositionAndRotation(shot.Position, shot.Rotation);
+                hands.Look();
                 cam.enabled = true;
                 yield return endOfFrame;
                 cam.enabled = false;
@@ -221,6 +318,8 @@ namespace Onlooker
                     Lost++;
                     continue;
                 }
+                bool withDistances = distancesOn;
+                encodeDistances = withDistances;
                 Graphics.ExecuteCommandBuffer(pack);
                 pending++;
                 var array = frames[buffer];
@@ -232,7 +331,7 @@ namespace Onlooker
                         ReadBack++;
                         free.Enqueue(buffer);
                     }
-                    else if (request.hasError || !running || !inbox.TryAdd((time, poseTime, buffer)))
+                    else if (request.hasError || !running || !inbox.TryAdd((time, poseTime, buffer, withDistances)))
                     {
                         free.Enqueue(buffer);
                         Lost++;
@@ -248,6 +347,7 @@ namespace Onlooker
         {
             IntPtr encoder = IntPtr.Zero;
             ulong connection = 0;
+            bool encoderDistances = false;
             var message = new byte[256];
             try
             {
@@ -262,9 +362,11 @@ namespace Onlooker
                     }
                     if (encoder == IntPtr.Zero && s.video_open != 0)
                     {
+                        encoderDistances = encodeDistances;
                         var settings = new EncoderSettings
                         {
                             codec = (int)Tuning.VideoCodec, width = Width, height = Height, fps = Tuning.Fps, bitrate = Tuning.Bitrate,
+                            distances = encoderDistances ? 1 : 0,
                         };
                         IntPtr made;
                         Status status;
@@ -283,11 +385,20 @@ namespace Onlooker
                         Native.onlooker_encoder_get_info(encoder, &info);
                         encoderName = Native.Text(info.name, 128);
                         Log.Info($"encoder {encoderName}, stride {info.luma_stride}, {info.luma_rows} rows, " +
-                                 $"{(info.full_settings != 0 ? "all settings taken" : "plain settings only")}");
+                                 $"{(info.full_settings != 0 ? "all settings taken" : "plain settings only")}" +
+                                 (encoderDistances ? ", frames with distances" : ""));
                     }
 
                     if (inbox.TryTake(out var frame, 10))
                     {
+                        // Every packet's header says whether its frame has
+                        // distances: a frame of the other kind gets a new
+                        // encoder, and is itself left out.
+                        if (encoder != IntPtr.Zero && frame.distances != encoderDistances)
+                        {
+                            Native.onlooker_encoder_destroy(encoder);
+                            encoder = IntPtr.Zero;
+                        }
                         if (encoder != IntPtr.Zero)
                         {
                             var data = (byte*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(frames[frame.buffer]);
@@ -335,11 +446,76 @@ namespace Onlooker
             AsyncGPUReadback.WaitAllRequests();
             foreach (var f in frames)
                 if (f.IsCreated) f.Dispose();
+            hands.Dispose();
             if (cam != null) UnityEngine.Object.Destroy(cam.gameObject);
             target.Release();
             packed.Release();
             pack.Release();
             UnityEngine.Object.Destroy(packMaterial);
+            if (distancePass != null)
+            {
+                RenderPipelineManager.beginCameraRendering -= AddDistancePass;
+                distancePass.Dispose();
+            }
+            distanceDraw?.Release();
+            if (distanceTexture != null) distanceTexture.Release();
+            if (distanceMaterial != null) UnityEngine.Object.Destroy(distanceMaterial);
         }
+    }
+
+    // URP: draws the distances from the depth URP hands a pass that asks for
+    // it. Added to the view's camera only, from the package's own code: the
+    // app's renderer and its settings are not touched.
+    //
+    // The pass runs once the solid content and the sky are drawn, before the
+    // see-through content. URP copies the depth no later than the earliest
+    // pass that reads it (UniversalRenderer, CalculateDepthCopySchedule), so
+    // the copy is the solid content's alone. Run after the see-through
+    // content instead, the pass was handed a depth with Meta's drawn hands
+    // in it (DESIGN.md, "Depth", the fifth experiment).
+    internal sealed class DistancePass : ScriptableRenderPass, IDisposable
+    {
+        static readonly int DepthId = Shader.PropertyToID("_Depth");
+        readonly Material material;
+        readonly RTHandle output;
+        readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+
+        sealed class PassData
+        {
+            public TextureHandle Depth;
+            public Material Material;
+            public MaterialPropertyBlock Block;
+        }
+
+        public DistancePass(Material material, RenderTexture output)
+        {
+            this.material = material;
+            this.output = RTHandles.Alloc(output);
+            renderPassEvent = RenderPassEvent.AfterRenderingSkybox;
+            ConfigureInput(ScriptableRenderPassInput.Depth);
+        }
+
+        public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+        {
+            var depth = frame.Get<UniversalResourceData>().cameraDepthTexture;
+            if (!depth.IsValid()) return;
+            var to = graph.ImportTexture(output);
+            using (var builder = graph.AddRasterRenderPass<PassData>("Onlooker Distances", out var data))
+            {
+                data.Depth = depth;
+                data.Material = material;
+                data.Block = block;
+                builder.UseTexture(depth, AccessFlags.Read);
+                builder.SetRenderAttachment(to, 0, AccessFlags.WriteAll);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc((PassData d, RasterGraphContext context) =>
+                {
+                    d.Block.SetTexture(DepthId, (RTHandle)d.Depth);
+                    context.cmd.DrawProcedural(Matrix4x4.identity, d.Material, 0, MeshTopology.Triangles, 3, 1, d.Block);
+                });
+            }
+        }
+
+        public void Dispose() => output.Release();
     }
 }

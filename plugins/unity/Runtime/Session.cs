@@ -84,6 +84,7 @@ namespace Onlooker
         double shotDisplay;   // headset clock: the display time of the frame the last picture was drawn in
         double lead;          // seconds from the last frame asked about to its display time
         bool leadFromSystem;
+        bool forceDistances;
         OVRPlugin.HandState handState;
 
         void Start()
@@ -127,8 +128,8 @@ namespace Onlooker
             }
             var sizes = new (string name, int have, int want)[]
             {
-                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 200),
-                ("link state", sizeof(HeadsetLinkState), 144), ("encoder settings", sizeof(EncoderSettings), 20),
+                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 208),
+                ("link state", sizeof(HeadsetLinkState), 152), ("encoder settings", sizeof(EncoderSettings), 24),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
                 ("aligner state", sizeof(AlignerState), 168), ("picture", sizeof(Picture), 48),
@@ -410,6 +411,9 @@ namespace Onlooker
 
         void StartView()
         {
+            // A test may ask for the distances whatever the phone says:
+            // `--es onlooker_depth on`.
+            forceDistances = StartOption("onlooker_depth") == "on";
             view = new ExtraView(intr, link, Camera.main);
             view.FrameRendered += OnRendered;
             rendering = StartCoroutine(view.Render(NextShot, Sending));
@@ -479,6 +483,10 @@ namespace Onlooker
             shot = default;
             HeadsetLinkState s;
             Native.onlooker_headset_link_get_state(link, &s);
+            // The phone asks for the distances in its `info`, and may stop asking.
+            view?.SetDistances(forceDistances || s.takes_depth != 0);
+            // And for pictures without the hands the headset draws.
+            view?.LeaveOutHands(s.no_hands != 0);
             if (s.clock_known == 0) return false;
             leadFromSystem = FrameClock.Lead(out lead);
             double display = Now + lead;

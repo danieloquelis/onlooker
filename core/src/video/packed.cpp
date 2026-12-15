@@ -1,5 +1,7 @@
 #include "packed.hpp"
 
+#include "tuning.hpp"
+
 #include <algorithm>
 #include <cstring>
 
@@ -84,6 +86,60 @@ bool copy_packed(const uint8_t* packed, int width, int height, const PlaneLayout
         for (size_t x = 0; x < values; x++) {
             blue[x * l.chroma_step] = from[2 * x];
             red[x * l.chroma_step] = from[2 * x + 1];
+        }
+    }
+    return true;
+}
+
+float depth_level(float metres) {
+    if (!(metres > 0)) return 16.0f;   // also what is not a number
+    float share = metres / tuning::kDepthRange;
+    return 16.0f + 224.0f * (share > 1 ? 1.0f : share);
+}
+
+float depth_metres(float level) {
+    float share = (level - 16.0f) / 224.0f;
+    return tuning::kDepthRange * (share < 0 ? 0.0f : share > 1 ? 1.0f : share);
+}
+
+float real_in_front(float real, float level) {
+    if (!(real > 0)) return 0;
+    if (!(level < depth_level(tuning::kDepthRange) - tuning::kDepthFarSlack)) return 0;
+    float past = (depth_metres(level) - real - tuning::kDepthMargin) / tuning::kDepthRamp;
+    return past < 0 ? 0.0f : past > 1 ? 1.0f : past;
+}
+
+bool depth_summary(const uint8_t* chroma, size_t stride, int width, int height, DepthSummary& out) {
+    out = DepthSummary{};
+    if (!chroma || !packed_size_valid(width, height) || stride < static_cast<size_t>(width)) return false;
+    const size_t w = static_cast<size_t>(width), h = static_cast<size_t>(height);
+    // The rows under the colour's colour difference, the blue of each pair.
+    const uint8_t* rows = chroma + (h / 2) * stride;
+    uint32_t counts[256] = {};
+    for (size_t y = 0; y < h / 2; y++)
+        for (size_t x = 0; x < w; x += 2) counts[rows[y * stride + x]]++;
+    for (int level = 0; level < 256; level++) {
+        out.values += counts[level];
+        if (level < 240) out.content += counts[level];
+    }
+    if (out.content == 0) return true;
+    // Nearest: what 1 in 100 of the content is nearer than. The very
+    // nearest value is the encoder's ringing at an edge, not a surface.
+    bool have_nearest = false, have_median = false;
+    uint64_t seen = 0;
+    for (int level = 0; level < 240; level++) {
+        seen += counts[level];
+        if (!have_nearest && seen * 100 >= out.content) {
+            out.nearest = depth_metres(static_cast<float>(level));
+            have_nearest = true;
+        }
+        if (!have_median && seen * 2 >= out.content) {
+            out.median = depth_metres(static_cast<float>(level));
+            have_median = true;
+        }
+        if (seen * 100 >= static_cast<uint64_t>(out.content) * 99) {
+            out.farthest = depth_metres(static_cast<float>(level));
+            break;
         }
     }
     return true;

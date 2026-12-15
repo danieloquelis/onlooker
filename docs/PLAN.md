@@ -282,6 +282,38 @@ In this order:
 
 1. Depth: the wearer and the room in front of content that is behind them.
    Today content is always in front, and that is the flaw a viewer sees first.
+   Started 2026-12-14: the phone gives a person mask and the scene's depth
+   at no loss of frames, and a take with people drawn in front by the mask
+   alone "in general works". The rules, from the user (2026-12-14): depth
+   decides which is in front, a real arm behind a cube is hidden by it;
+   and what the headset draws for the hands is never hidden (changed
+   2026-12-15: the drawn hands are in the picture or not by a choice on
+   the phone, out unless chosen; built, proven on the desk with stand-ins
+   for hands, and one take works; DESIGN.md, "The
+   headset's drawn hands, out of the picture"). Measured the
+   same day: the headset's encoder carries the content's distance in a
+   part of the frame that was empty, a level (2.2 cm) off at most where
+   the content is smooth, and the Unity package reads that distance in
+   both render pipelines at no cost in frames the bench can show. Built on
+   it: the phone asks for the distances, the headset sends them, and the
+   phone shows a person in front of content only where its own depth is
+   nearer by a margin (the rule and its numbers are in the core). Four
+   takes the same day: nothing real ever showed in front of content. Two
+   causes, both measured. On the phone (found 2026-12-15): the distances
+   reached Core Image as an image of nothing, because the iPhone's
+   decoder pads its rows and the Mac's does not; the rule did nothing in
+   any take. Mended, and checked on the phone with a stand-in headset.
+   On the headset: Meta's drawn hand is see-through but writes depth, so
+   the frame carried its distance in place of the cube's. Changed: a
+   frame's distances are the solid content's alone. Proven on the desk in
+   both pipelines; in URP it costs about 2.6 late frames a second, not yet
+   looked into. Where a real hand wins before a cube, the hand drawn on it
+   is not shown. A take with both (2026-12-15): a real hand before the
+   cubes covers them and a cube before the arm covers it, at 29.5
+   pictures a second; the hand's edge is in steps. Next: the margin's
+   value (the core's 10 cm is too large; the
+   two depths agree to about 2 cm). DESIGN.md, "Depth"; PROTOCOL.md,
+   "Distances".
 2. Sound: the app's own sound, from the headset, in the phone's recording
    (the user, 2026-12-13). Built on 2026-12-14: the package takes it at the
    app's audio listener, the link carries it with its time, the phone

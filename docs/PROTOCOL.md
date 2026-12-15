@@ -26,6 +26,24 @@ phone's settings without pairing again ("Phone to headset", below). A
 headset already took `snd` from every `info` it got. Tested in the core;
 not yet in a take.
 
+The fourth change (2026-12-14) lets a frame carry how far its content is
+from the phone's lens, so the phone can put a real thing in front of
+content that is behind it: a field in `info` by which the phone asks for
+it, a bit in the frame's header that says a frame has it, and where it
+sits in the frame ("Distances", below). A headset sends none to a phone
+that does not ask, so the older apps go on working. One take on the
+devices has a real hand in front of content and content in front of an
+arm, by it (2026-12-15; DESIGN.md, "Depth").
+
+The fifth change (2026-12-15) lets the phone ask for pictures without the
+hands the headset draws: a field in `info` (`noh`, below). The phone's
+camera already shows the real hands, and the drawn ones never sit quite
+on them. What the wearer sees does not change. A headset that does not
+know the field draws its hands as before. **Built**: tested in the
+core, and on the headset's desk with stand-ins for hands (2026-12-15;
+DESIGN.md, "The headset's drawn hands, out of the picture"), and one
+take with Meta's hands the same day.
+
 The two spike apps are throwaway code, but they are the truth for any detail
 this page leaves out. The two stand-ins are test tools built on the core's
 link, so their messages and timers are the core's. They leave out what a
@@ -113,7 +131,7 @@ headset from seeing it and starting another pairing.
 
 | `t` | Fields | When |
 |---|---|---|
-| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd` (int, may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
+| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd`, `dep`, `noh` (ints, each may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
 | `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
 | `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
 
@@ -140,6 +158,19 @@ to, sent with five decimals.
   headset goes by the newest `info`: a phone whose person turns the
   headset's sound off or on sends its `info` again. `lever` and `intr` are
   read once for each pairing.
+- `dep`: 1 if the phone takes frames that carry distances ("Distances").
+  Absent or 0: it does not, and the headset sends none. A phone that does
+  not know them would close the connection on the first such frame's
+  header, and would tint its picture if it did not. The headset goes by
+  the newest `info`, as with `snd`.
+- `noh`: 1 if the phone wants its pictures without the hands the headset
+  draws for the wearer. Absent or 0: the pictures have them, as the app
+  draws them. It is about the picture sent to the phone only; the wearer
+  sees their hands either way. The headset leaves out what it can tell
+  is a drawn hand: which things those are depends on the engine and the
+  headset's SDK, and is the wrapper's to know (the Unity package: Meta's
+  own hand components). Hands an app draws its own way stay. The headset
+  goes by the newest `info`, as with `snd`.
 
 `pose`:
 
@@ -222,7 +253,7 @@ A header of 24 bytes, little-endian, then the payload.
 |---|---|---|
 | 0 | 4 | The characters `OLV1` |
 | 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame, 3 sound |
-| 5 | 1 | Codec: 0 H.264, 1 HEVC |
+| 5 | 1 | Codec, in the low 7 bits: 0 H.264, 1 HEVC. The top bit (128) set: the frame carries distances |
 | 6 | 2 | Pose age: unsigned, in tenths of a millisecond. 0: not said |
 | 8 | 2 | Width of the picture in pixels |
 | 10 | 2 | Height of the picture in pixels (the colour half, see below) |
@@ -355,6 +386,45 @@ One video frame holds the extra view twice: colour on top, alpha below.
 
 Encoder settings used in spike 5: constant bit rate 12 Mbit/s, 30 frames a
 second, key frame every second, no B-frames, real-time priority.
+
+### Distances
+
+A frame whose header has the top bit of the codec byte set also says how
+far its content is from the phone's lens. The headset sets the bit, on
+every packet of the stream, only for a phone whose `info` has `dep`.
+
+- Where: the blue colour difference of the alpha half, which is otherwise
+  128. In the encoded frame's colour-difference plane that is the lower
+  half of the rows, the first value of each pair. The red difference there
+  stays 128. One distance stands for two by two pixels of the picture.
+- What: the distance from the lens to the nearest solid content drawn in
+  those pixels, measured along the way the lens looks (not along the
+  ray), in metres. The headset has it from the extra view's depth as it
+  is once the solid content is drawn, before the see-through content.
+- See-through content has no distance of its own, also where it writes
+  depth. Behind it the distance is the solid content's, or none. (Meta's
+  drawn hands are see-through and write depth. With their distance in the
+  frame, a real hand in front of a cube could not be told from the hand
+  drawn on it: one take, 2026-12-14, DESIGN.md, "Depth".)
+- How: video levels 16 to 240 laid evenly over 0 to 5 m, so one level is
+  2.2 cm. 240 is 5 m, farther, or no distance: nothing solid drawn there.
+- The phone takes a level within 4 of 240 as far: the encoder moves a
+  level by 1 where the content is smooth and by more at edges (measured,
+  DESIGN.md, "Depth").
+- Alpha is the alpha half's brightness alone. A phone that reads that half
+  as a colour image must take the brightness out of it first.
+
+What the phone does with a distance is its own business. The first rule,
+in the core for every phone (`onlooker_real_in_front`): where the phone
+sees a person, and its own depth for that place is nearer than the
+content's distance by more than a margin, the camera image shows in place
+of the content. Content with no distance stays in front, as before: so
+the headset's drawn hands stay on the real hands they lie on, where
+nothing solid is behind them. The margin covers what the two depths
+disagree by.
+
+The numbers (the range, the levels, the margin) are the core's, in one
+place; a wrapper asks for them (`onlooker_depth_rule_get`).
 
 ## What version 0 leaves out
 

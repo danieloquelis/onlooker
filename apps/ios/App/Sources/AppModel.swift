@@ -85,10 +85,23 @@ final class AppModel {
             let rate = defaults.object(forKey: "cameraFramesASecond") as? Int
                 ?? (defaults.string(forKey: "cameraFramesASecond")).flatMap(Int.init)
             // And for the person mask and depth: `-cameraExtras people`, `scene` or `both`.
-            let extras = defaults.string(forKey: "cameraExtras").flatMap(CameraExtras.init(name:)) ?? []
+            var extras = defaults.string(forKey: "cameraExtras").flatMap(CameraExtras.init(name:)) ?? []
+            // People in front of content: the choice in Settings, read
+            // when the camera starts. `-realInFront depth` at launch sets
+            // it for that run only.
+            let inFront = defaults.string(forKey: PreferenceKey.realInFront).flatMap(RealInFront.init) ?? .never
+            let peopleInFront = inFront == .people, depth = inFront == .depth
+            let margin = DepthMargin(rawValue: defaults.integer(forKey: PreferenceKey.depthMargin)) ?? .core
+            // The headset's drawn hands: the choice in Settings, which the
+            // camera screen also passes on whenever it changes.
+            let hands = defaults.string(forKey: PreferenceKey.headsetHands).flatMap(HeadsetHands.init) ?? .hidden
+            if peopleInFront { extras.insert(.people) }
+            if depth { extras.formUnion([.people, .scene]) }
             let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate, extras: extras),
                                           microphone: PhoneMicrophone(),
-                                          library: library, sink: display, take: TakeLog())
+                                          library: library, sink: display, take: TakeLog(),
+                                          peopleInFront: peopleInFront, depth: depth,
+                                          depthMargin: margin.metres, headsetHands: hands == .shown)
             camera = CameraModel(session: session, library: library)
             session.start()
         } catch {

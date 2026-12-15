@@ -110,18 +110,30 @@ TEST(protocol, encoders_round_trip) {
     CHECK(m.key == 1);
 
     float lever[3] = {47, -21, 8}, intr[6] = {1331.4783f, 1331.4783f, 956.9569f, 720.78467f, 1920, 1440};
-    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, intr, 0, 225208.88293812503, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, intr, 0, 0, 0, 225208.88293812503, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) ==
           R"({"t":"info","model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"intr":[1331.4783,1331.4783,956.9569,720.78467,1920,1440],"pt":225208.88293812503})");
-    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 1, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 0, 0, 1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && !m.has_intr && m.has_lever);
     // A phone that takes sound says so; one that does not leaves it out.
     CHECK(!m.sound);
-    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 1, 1, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 1, 0, 0, 1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) == R"({"t":"info","model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"pt":1})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 1);
     const char* off = R"({"t":"info","model":"x","qrMM":50,"lever":[47,-21,8],"snd":0,"pt":1})";
     CHECK(onlooker_message_decode(off, std::strlen(off), &m) == ONLOOKER_OK && m.sound == 0);
+    // The same for frames that carry distances.
+    CHECK(!m.depth);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 1, 1, 0, 1, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(std::string(b) == R"({"t":"info","model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"dep":1,"pt":1})");
+    CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 1 && m.depth == 1);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 1, 0, 1, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 0 && m.depth == 1);
+    // Without the hands the headset draws (PROTOCOL.md, `noh`): absent means with them.
+    CHECK(!m.no_hands);
+    CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 0, 1, 1, b, sizeof b, &n) == ONLOOKER_OK);
+    CHECK(std::string(b) == R"({"t":"info","model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"noh":1,"pt":1})");
+    CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.no_hands == 1 && m.depth == 0);
 
     // The ping's ts comes back exactly as sent.
     CHECK(onlooker_encode_pong(3, 13.4364, 225208.88795591667, b, sizeof b, &n) == ONLOOKER_OK);

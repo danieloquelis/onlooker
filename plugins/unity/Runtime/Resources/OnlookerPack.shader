@@ -6,7 +6,10 @@
 //   rows H to 2H-1       alpha, as brightness
 //   rows 2H to 2.5H-1    colour difference of the colour half, at half size,
 //                        blue and red taking turns along the row
-//   rows 2.5H to 3H-1    colour difference of the alpha half: none (grey)
+//   rows 2.5H to 3H-1    colour difference of the alpha half: none (grey).
+//                        In the depth experiment (DESIGN.md, "Depth") the
+//                        blue of each pair is a distance instead, as
+//                        OnlookerDistance.shader made it.
 //
 // The source holds colour multiplied by alpha, in linear light. The video
 // holds the same colour with the sRGB curve, BT.709 weights, video range.
@@ -24,6 +27,8 @@ Shader "Hidden/Onlooker/Pack"
             #pragma fragment frag
 
             Texture2D _Source;
+            Texture2D _Distances;    // half the view's size; used if _HasDistances is 1
+            float _HasDistances;
             SamplerState sampler_point_clamp;
             SamplerState sampler_linear_clamp;
             float4 _Size;   // width and height of the view
@@ -72,6 +77,13 @@ Shader "Hidden/Onlooker/Pack"
                     float blue = dot(e, float3(-0.1146, -0.3854, 0.5));
                     float red = dot(e, float3(0.5, -0.4542, -0.0458));
                     value = 128.0 + 224.0 * (x - 2.0 * pair < 0.5 ? blue : red);
+                }
+                else if (_HasDistances > 0.5)
+                {
+                    float y = row - 2.5 * h;
+                    float pair = floor(x * 0.5);
+                    if (x - 2.0 * pair < 0.5)
+                        value = 255.0 * _Distances.SampleLevel(sampler_point_clamp, float2((2.0 * pair + 1.0) / w, 1.0 - (2.0 * y + 1.0) / h), 0).r;
                 }
                 return float4(value / 255.0, 0.0, 0.0, 1.0);
             }

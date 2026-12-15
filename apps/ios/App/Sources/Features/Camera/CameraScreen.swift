@@ -15,6 +15,7 @@ struct CameraScreen: View {
 
     @AppStorage(PreferenceKey.quality) private var quality = RecordingQuality.standard
     @AppStorage(PreferenceKey.sound) private var sound = SoundSources.both
+    @AppStorage(PreferenceKey.headsetHands) private var hands = HeadsetHands.hidden
     @State private var showsLibrary = false
     @State private var showsSettings = false
 
@@ -66,6 +67,8 @@ struct CameraScreen: View {
             if sound.phone, permissions.microphone == .notAsked { await permissions.requestMicrophone() }
             model.setSound(sound, microphoneAllowed: permissions.microphone == .allowed)
         }
+        // And whenever the person changes whether the headset's hands are in the picture.
+        .task(id: hands) { model.setHeadsetHands(shown: hands == .shown) }
         .sheet(isPresented: $showsLibrary, onDismiss: { model.refreshLastItem() }) {
             LibraryView(library: model.library, permissions: permissions)
         }

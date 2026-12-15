@@ -1,6 +1,7 @@
 // The video packet header, against PROTOCOL.md and the real headset's stream;
 // the units of the stream; the packed frame and the layouts encoders take.
 
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -51,6 +52,17 @@ TEST(video, header_layout) {
     CHECK(back.pose_time == h.timestamp);   // a header that does not say: drawn from the pose of its own time
     CHECK(back.kind == h.kind && back.codec == h.codec && back.width == 1440 && back.height == 1080);
     CHECK(back.payload_size == 123456 && back.timestamp == h.timestamp);
+    CHECK(back.distances == 0);
+
+    // A frame that carries distances: the top bit of the codec's byte, and
+    // the codec still reads as itself (PROTOCOL.md, "Distances").
+    h.distances = 1;
+    CHECK(onlooker_video_header_write(&h, b) == ONLOOKER_OK);
+    CHECK(b[5] == (0x80 | 1));
+    CHECK(onlooker_video_header_read(b, &back) == ONLOOKER_OK);
+    CHECK(back.distances == 1 && back.codec == ONLOOKER_CODEC_HEVC && back.width == 1440);
+    b[5] = 0x80 | 2;   // no such codec, with or without the bit
+    CHECK(onlooker_video_header_read(b, &back) == ONLOOKER_ERROR_FORMAT);
 }
 
 TEST(video, bad_headers_are_refused) {
@@ -77,6 +89,92 @@ TEST(video, bad_headers_are_refused) {
     h.payload_size = 0;
     h.width = 70000;
     CHECK(onlooker_video_header_write(&h, b) == ONLOOKER_ERROR_ARGUMENT);
+}
+
+// The depth experiment: a distance as a video level and back, and what a
+// frame's distances say.
+TEST(video, distances_as_levels) {
+    const float range = onlooker_depth_range();
+    CHECK(range > 0);
+    CHECK_NEAR(onlooker_depth_level(0), 16, 1e-4);
+    CHECK_NEAR(onlooker_depth_level(range), 240, 1e-4);
+    CHECK_NEAR(onlooker_depth_level(range / 2), 128, 1e-4);
+    // Past the range, and what is no distance at all, stay inside the levels.
+    CHECK_NEAR(onlooker_depth_level(10 * range), 240, 1e-4);
+    CHECK_NEAR(onlooker_depth_level(-1), 16, 1e-4);
+    CHECK_NEAR(onlooker_depth_level(std::nanf("")), 16, 1e-4);
+    for (float metres : {0.05f, 0.3f, 1.0f, 2.5f, 4.9f})
+        CHECK_NEAR(onlooker_depth_metres(onlooker_depth_level(metres)), metres, 1e-4);
+    // A level a decoder hands back a little outside the range.
+    CHECK_NEAR(onlooker_depth_metres(12), 0, 1e-6);
+    CHECK_NEAR(onlooker_depth_metres(244), range, 1e-6);
+    // One level is the step: 2.2 cm with 5 m.
+    CHECK_NEAR(onlooker_depth_metres(101) - onlooker_depth_metres(100), range / 224, 1e-5);
+}
+
+// The user's two rules (2026-12-14): what is behind the content is covered
+// by it, and the headset's drawn hands are never hidden by the real ones.
+TEST(video, the_rule_of_depth) {
+    onlooker_depth_rule r{};
+    onlooker_depth_rule_get(&r);
+    CHECK(r.range == onlooker_depth_range() && r.margin > 0 && r.ramp > 0 && r.far_slack >= 1);
+    CHECK_NEAR(r.zero_level, 16, 1e-4);
+    CHECK_NEAR(r.far_level, 240, 1e-4);
+    const float cube = onlooker_depth_level(1.0f);
+    // An arm well in front of a cube covers it; behind it, the cube covers the arm.
+    CHECK_NEAR(onlooker_real_in_front(0.5f, cube), 1, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(1.5f, cube), 0, 1e-6);
+    // A drawn hand on the real hand it follows, 3 cm off either way: the drawn one stays.
+    CHECK_NEAR(onlooker_real_in_front(0.97f, cube), 0, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(1.03f, cube), 0, 1e-6);
+    // From hidden to shown over the ramp, past the margin.
+    CHECK_NEAR(onlooker_real_in_front(1.0f - r.margin, cube), 0, 1e-3);
+    CHECK_NEAR(onlooker_real_in_front(1.0f - r.margin - r.ramp / 2, cube), 0.5, 1e-3);
+    CHECK_NEAR(onlooker_real_in_front(1.0f - r.margin - r.ramp, cube), 1, 1e-3);
+    // Content with no distance stays, whatever is in front; a level the
+    // encoder moved a little off far is still far.
+    CHECK_NEAR(onlooker_real_in_front(0.3f, r.far_level), 0, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(0.3f, r.far_level - r.far_slack + 1), 0, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(0.3f, r.far_level - r.far_slack - 1), 1, 1e-6);
+    // No measure of the real thing: the content stays.
+    CHECK_NEAR(onlooker_real_in_front(0, cube), 0, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(-1, cube), 0, 1e-6);
+    CHECK_NEAR(onlooker_real_in_front(std::nanf(""), cube), 0, 1e-6);
+}
+
+TEST(video, what_a_frames_distances_say) {
+    const int w = 64, h = 48;
+    std::vector<uint8_t> frame(onlooker_packed_frame_size(w, h), 128);
+    onlooker_depth_summary s{};
+    const uint8_t* chroma = frame.data() + w * 2 * h;
+    CHECK(onlooker_depth_summary_read(chroma, w, w, 47, &s) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_depth_summary_read(chroma, w - 2, w, h, &s) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_depth_summary_read(nullptr, w, w, h, &s) == ONLOOKER_ERROR_ARGUMENT);
+
+    // Far everywhere, but a quarter of the values at 1 m, a row of those at
+    // 0.5 m, and one stray value nearer still, which is not the nearest.
+    uint8_t* rows = frame.data() + w * 2 * h + (h / 2) * w;   // the distances' rows
+    const uint8_t one = static_cast<uint8_t>(std::lround(onlooker_depth_level(1.0f)));
+    const uint8_t half = static_cast<uint8_t>(std::lround(onlooker_depth_level(0.5f)));
+    for (int y = 0; y < h / 2; y++)
+        for (int x = 0; x < w / 2; x++) {
+            rows[y * w + 2 * x] = y < h / 8 ? one : 240;
+            rows[y * w + 2 * x + 1] = 7;   // the red of the pair: not a distance
+        }
+    for (int x = 0; x < w / 2; x++) rows[2 * x] = half;
+    rows[0] = 20;
+    CHECK(onlooker_depth_summary_read(chroma, w, w, h, &s) == ONLOOKER_OK);
+    CHECK(s.values == static_cast<uint32_t>(w / 2 * h / 2));
+    CHECK(s.content == static_cast<uint32_t>(w / 2 * h / 8));
+    CHECK_NEAR(s.nearest, 0.5, 0.012);
+    CHECK_NEAR(s.median, 1.0, 0.012);
+    CHECK_NEAR(s.farthest, 1.0, 0.012);
+
+    // No content: nothing made up.
+    for (int y = 0; y < h / 2; y++)
+        for (int x = 0; x < w / 2; x++) rows[y * w + 2 * x] = 240;
+    CHECK(onlooker_depth_summary_read(chroma, w, w, h, &s) == ONLOOKER_OK);
+    CHECK(s.content == 0 && s.nearest == 0 && s.median == 0 && s.farthest == 0);
 }
 
 TEST(video, the_real_headset_stream) {

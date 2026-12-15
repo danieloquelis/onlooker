@@ -14,6 +14,7 @@ private final class SilentSession: CameraControlling, @unchecked Sendable {
     func dismissLostPlace() { dismissed += 1 }
     private(set) var sound: [(SoundSources, Bool)] = []
     func setSound(_ sources: SoundSources, microphoneAllowed: Bool) { sound.append((sources, microphoneAllowed)) }
+    func setHeadsetHands(shown: Bool) {}
     func returnedFromBackground() {}
 }
 
