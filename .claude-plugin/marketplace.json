@@ -1,0 +1,12 @@
+{
+  "name": "onlooker",
+  "owner": { "name": "Onlooker" },
+  "description": "Onlooker: an iPhone films someone wearing a Quest 3, with the headset app's content in the shot, live.",
+  "plugins": [
+    {
+      "name": "onlooker",
+      "source": "./ai/onlooker",
+      "description": "Adds the Onlooker Unity package to a Meta Quest Unity app, and helps build, run and check it."
+    }
+  ]
+}

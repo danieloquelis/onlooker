@@ -417,8 +417,8 @@ What version 1 wraps around the messages above:
 ### The QR
 
 The pairing QR, plus `v=1`. A headset that does not know the field sends
-a `hello` in the clear, and the phone shows that the headset's app is too
-old.
+a `hello` in the clear, which the phone does not act on ("Control
+datagram", below).
 
 `k` is still 16 characters from `a-z0-9`: 36^16, about 2^82. The phone keeps
 it with its pairing ("Keeping a pairing") and makes a new one only when it
@@ -462,8 +462,8 @@ direction of use, so no two senders ever share a key and a nonce:
   for a newer one.
 
 A plain datagram, one that starts with `{`, comes from an app of an older
-version. A version 1 side does not act on it, and shows that the other app
-is too old.
+version. A version 1 side does not act on it, and counts it (`version0` in
+the phone's take log). The phone's screen does not say so yet.
 
 ### Video channel
 

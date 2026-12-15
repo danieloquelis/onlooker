@@ -1,0 +1,17 @@
+# Onlooker
+
+> An iPhone films someone wearing a Meta Quest 3, and the video shows the headset app's content in the shot, from the phone's point of view, live. Open source (MIT). On the headset side it is one Unity package; installing it is the whole integration.
+
+To add Onlooker to a Quest Unity app, follow the skill below. It needs no clone of this repository: the package installs by Git URL, `https://github.com/danieloquelis/onlooker.git#upm/v<version>` (newest tag: `git ls-remote --tags https://github.com/danieloquelis/onlooker.git 'upm/*'`).
+
+## Add it to a Unity app
+
+- [Skill: add Onlooker to a Quest Unity app](https://raw.githubusercontent.com/danieloquelis/onlooker/main/ai/onlooker/skills/add-to-unity/SKILL.md): checks, install, build, filming, how to check it runs, troubleshooting
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/danieloquelis/onlooker/main/README.md): what it is, the three steps
+- [How it works](https://raw.githubusercontent.com/danieloquelis/onlooker/main/docs/DESIGN.md): every part, and the things that catch people out
+- [Protocol](https://raw.githubusercontent.com/danieloquelis/onlooker/main/docs/PROTOCOL.md): what the headset and the phone say to each other
+- [Developing](https://raw.githubusercontent.com/danieloquelis/onlooker/main/docs/DEVELOPING.md): building, running and testing the core, the package and the iPhone app
+- [Roadmap](https://raw.githubusercontent.com/danieloquelis/onlooker/main/docs/ROADMAP.md): what version 0.1 does, its limits, what comes next

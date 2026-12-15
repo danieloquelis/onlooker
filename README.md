@@ -26,6 +26,17 @@ What it does, its limits and what comes next: [docs/ROADMAP.md](docs/ROADMAP.md)
    the wearer, until it says paired. The phone then shows and records the
    live shot with your app's content in it.
 
+## With an AI coding agent
+
+A skill tells the agent how to add Onlooker to your Unity project, build
+it and check it runs. In Claude Code:
+
+```
+/plugin install onlooker --marketplace danieloquelis/onlooker
+```
+
+Other agents: [`ai/onlooker`](ai/onlooker/README.md).
+
 ## Repository layout
 
 | Path | What | State |
@@ -34,6 +45,7 @@ What it does, its limits and what comes next: [docs/ROADMAP.md](docs/ROADMAP.md)
 | `plugins/unity/` | Unity package | Installs by Git URL and works with no edits, in Meta's MR Utility Kit sample too |
 | `apps/ios/` | iPhone capture and compositing app | Pairs, shows 30 pictures a second, records with sound, takes photos |
 | `docs/` | How it works, the protocol, the developer guide, the roadmap | |
+| `ai/onlooker/` | A skill for AI coding agents: adding the package to a Unity app | |
 
 Planned later, added when work on them begins: `plugins/unreal/`,
 `apps/android/`, `apps/desktop/`.
