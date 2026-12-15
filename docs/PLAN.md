@@ -217,7 +217,9 @@ preview and recording on the phone. Content always drawn in front of the
 camera image.
 
 Not in: depth, sound, the moving mode, encoding without a copy, output to a
-screen, other engines, headsets or phones.
+screen, other engines, headsets or phones. (Depth and sound were built
+ahead of steps 7 and 8, on the user's word of 2026-12-13: phase 2, items 1
+and 2, both done.)
 
 The steps. Each ends with a check that can be shown, and the next one starts
 when the check passes. [DESIGN.md](DESIGN.md) has the details for each.
@@ -276,58 +278,62 @@ back to. The next work is sound and depth (phase 2, items 1 and 2), ahead
 of steps 7 and 8. Step 6 stays open meanwhile: the offset, the re-scan at
 2 m and the hand mark.
 
+**2026-12-15:** sound and depth are done (phase 2, items 1 and 2). Step 6
+is still open, with the same three things, and one more: pairing took
+20.9 s in the last take against the mark of 8 s (5.0 and 6.8 s before),
+not looked into. The drawn hands are now out of the picture unless the
+person filming chooses them, so the offset and the hand mark show only
+when they are chosen. Proposed, for the user to decide: judge step 6
+without the hand mark, and keep the offset as a known flaw of "Shown".
+Next after step 6: steps 7 and 8.
+
 ### 2. Quality
 
 In this order:
 
 1. Depth: the wearer and the room in front of content that is behind them.
-   Today content is always in front, and that is the flaw a viewer sees first.
-   Started 2026-12-14: the phone gives a person mask and the scene's depth
-   at no loss of frames, and a take with people drawn in front by the mask
-   alone "in general works". The rules, from the user (2026-12-14): depth
-   decides which is in front, a real arm behind a cube is hidden by it;
-   and what the headset draws for the hands is never hidden (changed
-   2026-12-15: the drawn hands are in the picture or not by a choice on
-   the phone, out unless chosen; built, proven on the desk with stand-ins
-   for hands, and one take works; DESIGN.md, "The
-   headset's drawn hands, out of the picture"). Measured the
-   same day: the headset's encoder carries the content's distance in a
-   part of the frame that was empty, a level (2.2 cm) off at most where
-   the content is smooth, and the Unity package reads that distance in
-   both render pipelines at no cost in frames the bench can show. Built on
-   it: the phone asks for the distances, the headset sends them, and the
-   phone shows a person in front of content only where its own depth is
-   nearer by a margin (the rule and its numbers are in the core). Four
-   takes the same day: nothing real ever showed in front of content. Two
-   causes, both measured. On the phone (found 2026-12-15): the distances
-   reached Core Image as an image of nothing, because the iPhone's
-   decoder pads its rows and the Mac's does not; the rule did nothing in
-   any take. Mended, and checked on the phone with a stand-in headset.
-   On the headset: Meta's drawn hand is see-through but writes depth, so
-   the frame carried its distance in place of the cube's. Changed: a
-   frame's distances are the solid content's alone. Proven on the desk in
-   both pipelines; in URP it costs about 2.6 late frames a second, not yet
-   looked into. Where a real hand wins before a cube, the hand drawn on it
-   is not shown. A take with both (2026-12-15): a real hand before the
-   cubes covers them and a cube before the arm covers it, at 29.5
-   pictures a second; the hand's edge is in steps. Next: the margin's
-   value (the core's 10 cm is too large; the
-   two depths agree to about 2 cm). DESIGN.md, "Depth"; PROTOCOL.md,
-   "Distances".
+   **Done (2026-12-15): two takes work.** A real hand before the cubes
+   covers them and a cube before the arm covers it, at 29.5 and 29.96
+   pictures a second. The rule, from the user (2026-12-14): depth decides
+   which is in front. The headset sends its solid content's distances in
+   a part of the frame that was empty; the phone shows a person in front
+   only where its own depth is nearer by a margin; the rule and its
+   numbers are in the core. It took five experiments and four failed
+   takes, with two causes: the iPhone's decoder pads its rows, so the
+   distances reached the rule as an image of nothing; and Meta's drawn
+   hand is see-through but writes depth, so its distance took the
+   cube's place. DESIGN.md, "Depth"; PROTOCOL.md, "Distances".
+
+   The headset's drawn hands (the user, 2026-12-15, changing their rule
+   of 2026-12-14 that they are never hidden): in the picture or not by a
+   choice on the phone, out unless chosen. One take works. DESIGN.md,
+   "The headset's drawn hands, out of the picture".
+
+   Left open, none of it in the way of a take:
+   - Depth is off unless chosen in the phone's Settings, and a change
+     needs the app opened again.
+   - The core's margin is 10 cm, chosen and too large. 2 cm, chosen in
+     Settings, worked in both takes. It should become the core's, from a
+     measurement.
+   - The hand's edge against content is in steps: the phone's mask and
+     depth are 256 by 192.
+   - In URP the solid content's distances cost about 2.6 late frames a
+     second.
+   - Hands an app draws its own way are not known to the package and
+     stay in the picture. URP and the core SDK's own hand prefab are not
+     tested for hiding.
 2. Sound: the app's own sound, from the headset, in the phone's recording
-   (the user, 2026-12-13). Built on 2026-12-14: the package takes it at the
-   app's audio listener, the link carries it with its time, the phone
-   writes it into the video file. One take (2026-12-14) has the sound in
-   the file, unbroken, with 30 pictures a second beside it. Not judged:
-   whether it is in step with the picture. Not measured: how long after
-   its stamp the wearer hears a sound. Decided by the user (2026-12-14):
-   the phone's Settings say where a recording's sound comes from, the
-   headset, the phone's microphone, or both, and both is the default.
-   Built the same day; one take with both has both in the file, unbroken.
-   The other two choices are tested on the Mac only. With both, the app's
-   sound was heard twice, 100 ms apart (the headset's audio delay,
-   measured); the headset now stamps a sound with the moment it is heard.
-   One take with it has no second copy. DESIGN.md, "Sound".
+   (the user, 2026-12-13). **Done (2026-12-14).** The package takes it at
+   the app's audio listener, the link carries it with its time, the phone
+   writes it into the video file. The phone's Settings say where a
+   recording's sound comes from: the headset, the phone's microphone, or
+   both (the default; the user, 2026-12-14). The headset stamps a sound
+   with the moment it is heard, so with both the app's sound is in the
+   file once. Takes have it unbroken beside 30 pictures a second.
+   DESIGN.md, "Sound".
+
+   Left open: whether the sound is in step with the picture is not
+   judged; headset alone and phone alone are tested on the Mac only.
 3. The moving mode: correcting the phone's pose while it is carried.
 4. Encoding on the headset without the copy through memory.
 5. Saved layers for post-production, output to a screen.

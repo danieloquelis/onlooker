@@ -4,90 +4,69 @@ A phone films someone wearing an XR headset, and the video shows the headset's
 digital content in the shot, from the phone's point of view, live. Open source
 (MIT). First target: Meta Quest 3 with Unity, filmed by an iPhone 15 Pro.
 
-**State, 2026-12-13:** the five spikes are done and the gate is passed. The
-product is being built. Step 1 of the first release is done: `core/` has the
-portable part (clock, pose history, alignment, control messages, video
-packets) behind its C API, tested on the Mac. Step 2 (video) is done: the
-VideoToolbox decoder passes its check on the Mac, and the AMediaCodec encoder
-passes its check on the Quest 3. Step 3 (the link, and stand-ins in C++)
-is built and run on the Mac and against the spike 5 apps on both devices:
-every mark met except the headset app's frame rate (about 25 a second
-against a stand-in, as in spike 5; DESIGN.md, "Link"). Step 4 (the Unity
-package) passes its check: added to an app with no scene changes, it starts
-by itself, pairs with the spike 5 phone app by the QR code and sends the
-picture (one take, 2026-12-08), and its bench is no worse than spike 5's
-(2026-12-12; DESIGN.md, "The extra view"). Its unknowns are measured
-(2026-12-12): a URP app with HDR, post-processing and a renderer feature
-gives a correct picture, passthrough holes work, 90 Hz holds; 120 Hz costs
-about 4 late frames a second, from the readback, not yet fixed. Step 5 (the iPhone app) passes its check
-(2026-12-13): it pairs with the Unity package's test app, shows 30 pictures
-a second, records and takes photos; pairing again closes the code by itself
-once the headset says it has locked, and a restarted phone app pairs again
-from the code alone. Step 6 (one take together) is under way: the first
-take (2026-12-13) passed the frame rate and pairing, failed on hands (drawn
-about 51 ms after the camera image under them) and on skipped poses, and
-did not reach 2 m for the re-scan. The fix is built: a picture carries the
-moment it shows, the headset draws one for each of the phone's key images,
-and the phone matches by that moment and undoes its own turn (DESIGN.md,
-"How one frame travels"). Two takes with it the same evening: 30 pictures a
-second, none lost or skipped, no hand over 2 cm by the times, pairing in
-5 s. Open: a steady 2 to 3 cm between the drawn hand and the real one, at
-rest too, cause not known (DESIGN.md, "Step 6's takes with the fix"); the
-re-scan at 2 m; the hand mark, not yet agreed. The user left the offset
-for later (2026-12-13) and put sound and depth next. Sound (2026-12-14):
-the package takes the app's sound at Unity's audio listener, the link
-carries it with its time, the phone writes it into the video file. One take
-has it in the file, unbroken, with 30 pictures a second beside it; whether
-it is in step with the picture is not judged, and how long after its stamp
-the wearer hears a sound is not measured. The phone's Settings choose the
-sound's source: headset, phone's microphone, or both (the default; the
-user, 2026-12-14); one take with both has both in the file, unbroken; the
-other two choices are tested on the Mac only. With both, the app's sound
-was in the recording twice, 100 ms apart: the headset's audio delay,
-measured. The headset now stamps a sound with the moment it is heard; one
-take with it has no second copy (DESIGN.md, "Sound"). In that take the
-pictures fell to 15 a second: the phone, hot, slowed its camera to 30 and
-the app took every second frame. Key frames now go by time: one take on
-the hot phone, camera at 30, has 30 pictures a second. One cause of the
-heat is found and fixed in the core: the link's thread took a whole
-processor core once iOS had taken its sockets (the app back from the
-background); one run on the phone has it at rest. The video listener
-dies silently there, so the app now tells the link to make its sockets
-again when it is back in front: built, not yet run on the phone. Heat
-without that fault is not explained; the user left it there (2026-12-14)
-(DESIGN.md, "Traps already paid for"). Depth (the wearer in front of
-content behind them) is started: the first experiment (2026-12-14) shows
-the phone gives the person mask and the scene's depth with the camera
-still at 60 frames a second, for about a tenth of a processor core, at
-256 by 192. A take with people drawn in front by the mask alone "in
-general works"; the user's rules from it (2026-12-14): depth decides
-which is in front, and the headset's drawn hands are never hidden.
-Measured the same day: the headset's encoder carries the content's
-distance in an empty part of the frame, right to a level (2.2 cm), and
-the package reads it in both render pipelines at no cost the bench shows.
-Built on that: the phone asks for distances, the headset sends them, the
-phone lets depth decide by a rule in the core (PROTOCOL.md, "Distances").
-Four takes the same day: nothing real ever showed in front of content.
-Two causes, both measured. The phone handed Core Image the distances as
-an image of nothing (the iPhone's decoder pads its rows, the Mac's does
-not), so the rule did nothing: mended 2026-12-15 and checked on the phone
-with a stand-in headset. And Meta's drawn hand is see-through but writes
-depth, so its distance took the cube's place: distances are now the
-solid content's alone, proven on the desk in both pipelines, at about
-2.6 late frames a second in URP (open). One take with both (2026-12-15):
-a real hand before the cubes covers them, a cube before the arm covers
-it, 29.5 pictures a second; the hand's edge is in steps. The core's
-margin (10 cm) is too large; 2 cm, chosen in Settings, worked
-(DESIGN.md, "Depth"). The user changed the second rule (2026-12-15): the
-headset's drawn hands are in the picture or not by a choice in the
-phone's Settings, out unless chosen. Built (the phone asks, the package
-keeps Meta's hand components from drawing in the phone's view only);
-on the desk (2026-12-15) stand-ins for hands are in the picture when
-the phone does not ask and out of it when it does, and the wearer's
-display keeps them. One take (2026-12-15) with Meta's Interaction SDK
-hands: none in the video, the real hand alone, by the user's word and
-three stills (DESIGN.md, "The headset's drawn hands, out of the
-picture").
+**State, 2026-12-15.** The five spikes are done and the gate is passed.
+The product is being built. PLAN.md has the steps; DESIGN.md has every
+number.
+
+- **Steps 1 to 5 of the first release: passed.** `core/` has the portable
+  part behind its C API (clock, pose history, alignment, control
+  messages, video packets), the decoder for Apple, the encoder for the
+  Quest 3, the link and the stand-ins. The Unity package starts by itself
+  in an app with no scene changes. The iPhone app pairs, shows 30
+  pictures a second, records and takes photos. Known and not fixed: the
+  headset app runs at about 25 frames a second against a stand-in
+  (DESIGN.md, "Link"); 120 Hz costs about 4 late frames a second, from
+  the readback.
+- **Step 6 (one take together): open.** A picture carries the moment it
+  shows and the phone matches by it (DESIGN.md, "How one frame
+  travels"). Takes since have 30 pictures a second, none lost, and no
+  hand over 2 cm by the times. Open: the re-scan at 2 m, never done; a
+  steady 2 to 3 cm between the drawn hand and the real one, cause not
+  known, left by the user (2026-12-13); the hand mark, not agreed;
+  pairing took 20.9 s in the last take (2026-12-15) against the mark of
+  8 s (5 to 7 s in earlier takes), not looked into.
+- **Sound: done** (2026-12-14; DESIGN.md, "Sound"). The package takes the
+  app's sound at Unity's audio listener, the link carries it with its
+  time, the phone writes it into the video file. The phone's Settings
+  choose the source: headset, phone's microphone, or both (the default).
+  The headset stamps a sound with the moment it is heard, so "both" has
+  no second copy. Not judged: whether the sound is in step with the
+  picture. Headset alone and phone alone are tested on the Mac only.
+- **Depth: done, works in two takes** (2026-12-15; DESIGN.md, "Depth";
+  PROTOCOL.md, "Distances"). The user's rule: depth decides which is in
+  front. The headset sends its solid content's distances in an empty
+  part of the frame (2.2 cm a level). The phone shows a person in front
+  of content only where its own depth is nearer by a margin; the rule is
+  in the core. Off unless chosen in Settings ("People in front", By
+  depth), and a change needs the app opened again. Open: the core's
+  margin is 10 cm, too large, and the 2 cm that worked in both takes is
+  only a choice in Settings; the hand's edge is in steps (the phone's
+  mask and depth are 256 by 192); URP costs about 2.6 late frames a
+  second.
+- **The headset's drawn hands: out of the picture by choice**
+  (2026-12-15; DESIGN.md, "The headset's drawn hands, out of the
+  picture"). The user changed their rule that drawn hands are never
+  hidden. "Headset's hands" in the phone's Settings, Hidden unless
+  chosen; the phone asks (`noh`), and the package keeps Meta's hand
+  components from drawing in the phone's view only. The wearer keeps
+  them. One take works. Not tested: URP, the core SDK's own hand prefab,
+  a change of the choice in mid take on the devices.
+- **Heat on the phone: partly explained** (DESIGN.md, "Traps already
+  paid for"). The link's thread took a whole processor core once iOS had
+  taken its sockets: fixed in the core. The app tells the link to make
+  its sockets again when it is back in front: built, not yet run on the
+  phone. Heat without that fault is not explained; the user left it
+  (2026-12-14). A hot phone slows its camera to 30; key frames go by
+  time, so 30 pictures a second hold.
+- **Two traps from the depth work.** The iPhone's decoder pads its rows
+  and the Mac's does not: a test that passes on the Mac can fail on the
+  phone (four takes lost to it). C# does not check the package's
+  declarations against the core's header: a changed argument list
+  crashed the headset app (2026-12-15).
+
+Next, by the plan: steps 7 and 8, and step 6's open points when the user
+comes back to them.
+
 Nothing in `spikes/` is product code.
 
 ## Read before working
