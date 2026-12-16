@@ -105,7 +105,9 @@ final class AppModel {
                 : try? PairingStore(folder: URL.applicationSupportDirectory.appending(path: "Pairing"))
             let session = try LiveSession(profile: profile, camera: ARCameraSource(framesASecond: rate, extras: extras),
                                           microphone: PhoneMicrophone(),
-                                          library: library, sink: display, take: TakeLog(),
+                                          library: library, sink: display,
+                                          // `-takeLog YES` at launch: a log of the run in Documents/Logs (DEVELOPING.md).
+                                          take: defaults.bool(forKey: "takeLog") ? TakeLog() : nil,
                                           peopleInFront: peopleInFront, depth: depth,
                                           depthMargin: margin.metres, headsetHands: hands == .shown,
                                           keeper: keeper)

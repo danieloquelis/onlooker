@@ -1,7 +1,7 @@
 {
   "name": "onlooker",
   "description": "Adds the Onlooker Unity package to a Meta Quest Unity app, and helps build, run and check it.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Onlooker"
   },

@@ -875,7 +875,9 @@ What has caught people out, each now handled in the code or a test:
 - **A system dialog left open** (the spatial data prompt, the boundary)
   blocks an app from starting, with no error in the app's log.
 - **The headset's system log is no record of a take**: other services
-  fill its buffer within minutes. Both apps write a take log to a file.
+  fill its buffer within minutes. Both apps write a take log to a file;
+  the phone only when started with `-takeLog YES` (DEVELOPING.md, "The take
+  logs").
 - **`CIAdditionCompositing` adds the alpha of both images**, giving 2. Set
   alpha to one afterwards.
 - **Core Image colour-manages a decoded frame** unless told not to. The

@@ -383,7 +383,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 52 tests, about 40 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 54 tests, about 40 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -581,9 +581,10 @@ headset frame of its key image, none with two, none without. It judges the
 sound too (PROTOCOL.md, "Sound"): how far each packet's stamp is from the
 count of samples, breaks, and where the beeps start.
 
-The headset stand-in also runs against the app on the phone: start the app,
-leave it in front and unlocked, and give the phone's address. The phone's
-take log then says what the app did with each picture (below).
+The headset stand-in also runs against the app on the phone: start the app
+with `-takeLog YES`, leave it in front and unlocked, and give the phone's
+address. The phone's take log then says what the app did with each picture
+(below).
 
 Started with `--es onlooker_debug <address>`, the package connects straight
 to the stand-in phone with the stand-ins' key and a made-up alignment, so no
@@ -604,7 +605,7 @@ Needs a wearer: someone has to put the headset on. Ask for one take and say
 exactly what to do in it. What has worked:
 
 1. Headset on, start the app. Answer the spatial data prompt if it appears.
-2. Start the phone app.
+2. Start the phone app with `-takeLog YES` (below).
 3. Hold the phone still with its screen towards the headset until both say
    paired. About 5 s.
 4. Film for a minute or two. Move a hand and the head quickly at some point.
@@ -628,7 +629,15 @@ position (is content still on its spots?).
 
 Both apps write a take log, one JSON line for each thing that happened:
 the headset to `/sdcard/Android/data/<package>/files/onlooker/`, the phone
-to its Documents/Logs, one file each time the app starts. The headset's
+to its Documents/Logs, one file each time the app starts. The phone writes
+one only when started with `-takeLog YES`:
+
+```sh
+xcrun devicectl device process launch --terminate-existing \
+    --device <phone identifier> -- dev.onlooker.app -takeLog YES
+```
+
+Launch options can be combined (`-takeLog YES -standInKey YES`). The headset's
 lines are in the format the core's replay reads, so a take also replays
 through the aligner. After a take, fetch the logs and the video:
 

@@ -102,7 +102,7 @@ is seen, `pairing with the phone at <address>`, `phone <model>: lens ...`,
 |---|---|
 | No `Onlooker:` lines at all | Not a development build |
 | Lines stop before `pairing with the phone` | The Spatial Data permission was refused (the headset's app permissions), the phone is on another network, or the code is not in the headset's view |
-| Both apps run, the phone never pairs, and the phone's take log counts `version0` in its `link` lines | The headset's package speaks an older protocol version: update the package, or the phone app |
+| Both apps run, the phone never pairs, and the phone's take log (written when the app is started with `-takeLog YES`) counts `version0` in its `link` lines | The headset's package speaks an older protocol version: update the package, or the phone app |
 | The app does not start, nothing in its log | A system dialog (Guardian, a permission prompt) is open on the headset |
 | The whole picture is opaque on the phone | An effect in the app writes alpha 1 over the frame |
 | Drawn hands still in the picture with "hidden" chosen | The app draws its hands its own way; only Meta's hand components are known |
