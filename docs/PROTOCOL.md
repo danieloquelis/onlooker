@@ -117,11 +117,15 @@ silence for "locked".
 | `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
 | `bye` | `forget` (bool, optional) | Version 1: the phone's session is stopping ("Ending") |
 
-`pt` is always the phone's clock in seconds: the time since the phone started,
-which is the clock its camera frames are stamped with. `pose`, `pong` and
-`info` must all use that one clock, or the offset the headset works out means
-nothing. In `pose` it is the timestamp of the camera frame the pose belongs
-to, sent with five decimals.
+`pt` is always the phone's clock in seconds. `pose`, `pong` and `info` must
+all use that one clock, or the offset the headset works out means nothing.
+The clock must run steadily, and it must not go back when the phone's app
+starts again: a headset whose app was left running holds the time of the
+last picture it drew, and draws none for a time before it. The iPhone app
+sets its clock from the date once, at its start, and counts on from there;
+its camera frames' times are put on that clock too. It never sends the
+phone's own uptime. In `pose` `pt` is the timestamp of the camera frame the
+pose belongs to, sent with five decimals.
 
 `info`:
 

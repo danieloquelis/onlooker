@@ -122,7 +122,7 @@ public final class PhoneMicrophone: MicrophoneSource, @unchecked Sendable {
             }
         }
         // Without a host time, the block ended about now.
-        let time = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime)
+        let time = when.isHostTimeValid ? PhoneClock.fromUptime(AVAudioTime.seconds(forHostTime: when.hostTime))
                                         : PhoneClock.now - Double(frames) / Double(rate)
         handler(MicrophoneBlock(samples: samples, format: SoundFormat(rate: rate, channels: channels), time: time))
     }

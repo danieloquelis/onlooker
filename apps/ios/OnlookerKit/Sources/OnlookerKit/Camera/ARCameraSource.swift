@@ -127,14 +127,15 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
         }
         var relocalizing = false
         if case .limited(.relocalizing) = frame.camera.trackingState { relocalizing = true }
+        let time = PhoneClock.fromUptime(frame.timestamp)
         var depth: DepthSample?
-        if !extras.isEmpty, frame.timestamp - lastSample >= Tuning.depthSampleInterval {
-            lastSample = frame.timestamp
+        if !extras.isEmpty, time - lastSample >= Tuning.depthSampleInterval {
+            lastSample = time
             depth = DepthSample(mask: frame.segmentationBuffer, peopleDepth: frame.estimatedDepthData,
                                 scene: frame.sceneDepth?.depthMap, confidence: frame.sceneDepth?.confidenceMap)
         }
         handler(CameraFrame(
-            timestamp: frame.timestamp, image: frame.capturedImage, transform: frame.camera.transform,
+            timestamp: time, image: frame.capturedImage, transform: frame.camera.transform,
             lens: Lens(focalLength: [k.columns.0.x, k.columns.1.y], principalPoint: [k.columns.2.x, k.columns.2.y],
                        imageSize: [Float(size.width), Float(size.height)]),
             tracking: tracking, depth: depth, people: extras.contains(.people) ? frame.segmentationBuffer : nil,

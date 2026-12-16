@@ -382,6 +382,29 @@ TEST(aligner, a_late_frame_draws_for_the_key_image_nearest_it) {
     CHECK(f.drawn[before].key_time - last > 3.5 / 30);
 }
 
+// The phone's app starts again while the headset's goes on. The phone's
+// clock does not go back (PROTOCOL.md, `pt`), so the key images of the new
+// run come after the picture drawn last, and pictures go on.
+TEST(aligner, pictures_go_on_when_the_phones_app_starts_again) {
+    Session s;
+    s.run(1);
+    s.aligner.force(s.truth, s.now);
+    Frames f;
+    f.run(s, 1);
+    size_t before = f.drawn.size();
+    CHECK(before >= 28);
+    // Away for 3 s: no poses. Then a new session, its clock gone on.
+    s.now += 3;
+    s.next_pose = s.now;
+    s.aligner.restart_phone();
+    s.aligner.add_pong(s.now, s.now + s.clock_offset + 0.0025, s.now + 0.005);
+    f.run(s, 1);
+    // A second of the new run: 30 key images, less the first few while the
+    // new poses give the rhythm.
+    CHECK(f.drawn.size() - before >= 25);
+    CHECK(f.drawn[before].key_time > f.drawn[before - 1].key_time + 3);
+}
+
 TEST(aligner, no_picture_from_a_silent_phone) {
     Session s;
     s.run(1);

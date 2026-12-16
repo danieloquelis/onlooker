@@ -85,8 +85,16 @@ public enum Tuning {
     public static let soundKeptBeforeRecording: Double = 1.0
 }
 
-/// The phone's clock: the one ARKit stamps camera frames with, which the
-/// link puts in pongs and poses (PROTOCOL.md, "Clocks").
+/// The phone's clock: the times the link puts in pongs and poses
+/// (PROTOCOL.md, "Clocks"). It is set from the date once, when first read,
+/// and counts on from there by the system's uptime. So it runs steadily,
+/// it does not go back when the app starts again (a headset left running
+/// holds times from the run before), and the uptime itself never leaves
+/// the phone. Camera frames and the microphone are stamped with the
+/// uptime: `fromUptime` brings their times here.
 public enum PhoneClock {
-    public static var now: Double { ProcessInfo.processInfo.systemUptime }
+    private static let start = (uptime: ProcessInfo.processInfo.systemUptime,
+                                date: Date().timeIntervalSinceReferenceDate)
+    public static var now: Double { fromUptime(ProcessInfo.processInfo.systemUptime) }
+    public static func fromUptime(_ uptime: Double) -> Double { start.date + (uptime - start.uptime) }
 }
