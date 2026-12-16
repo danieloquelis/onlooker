@@ -41,10 +41,10 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIRequiredDeviceCapabilities: [arkit]
+        UIRequiredDeviceCapabilities: [arkit, iphone-performance-gaming-tier]
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UIAppFonts: [Outfit.ttf]
-        ITSAppUsesNonExemptEncryption: false
+        ITSAppUsesNonExemptEncryption: true
         NSCameraUsageDescription: Films with the back camera and keeps track of where the phone is, so the headset's content lines up.
         NSMicrophoneUsageDescription: Adds voices and the room to your videos. Without it, videos have the headset's sound only.
         NSLocalNetworkUsageDescription: Talks to the headset on your Wi-Fi. Nothing leaves your network.
