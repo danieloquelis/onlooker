@@ -45,8 +45,9 @@ filmed by an iPhone 15 Pro, both on the same Wi-Fi.
 - Still mode only: a phone carried around drifts from its pairing; show
   the code again to re-sync.
 - One phone at a time.
-- One phone model: the iPhone 15 Pro (`PhoneProfile.swift`). Another model
-  needs its `lever` and screen density measured.
+- iPhones from the 15 Pro on (`PhoneProfile.swift`), from Apple's
+  drawings; only the iPhone 15 Pro is checked on the phone. Not the
+  iPhone Duo.
 - One headset: the Quest 3 (its tracker profile, `core/src/profile.hpp`),
   in apps that use Meta's `OVRCameraRig`.
 - Sound is Unity's own audio only, not FMOD or Wwise.
@@ -76,8 +77,8 @@ In this order:
    shows its own code and gets its own key and alignment; all of them align
    to the one room anchor. The headset renders, copies and encodes one view
    per phone. Two encodes at once on the Quest 3 are not measured yet.
-7. **More phone models** for the iPhone app, each with its `lever` and
-   screen density.
+7. **Each iPhone model checked on the phone**, as the iPhone 15 Pro is,
+   and the iPhone Duo.
 
 ### Later
 

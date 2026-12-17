@@ -675,16 +675,26 @@ What the package does to work in an app it knows nothing about:
   only; the front camera is never used.
 - The QR is drawn from its module grid at exactly 50 mm across, in the
   centre of the screen: `lever` is measured to the screen's centre. iOS
-  does not report how many pixels make a millimetre, so each phone model
-  has its figure next to its `lever` (`PhoneProfile.swift`), and the app
-  refuses to pair on a model it has no figure for. Only `iPhone16,1` (the
-  iPhone 15 Pro) is listed: `lever` `[39.9, -21.1, 8]` mm, 460 pixels per
-  inch at 3 pixels per point. The lever is from Apple's dimensional drawing
-  of the phone, from the lens ARKit films with to the centre of the
-  display's active area. A fit to the headset's code readings, with the
-  phone shown upright, upside down and on its side, agrees within 3 mm
-  along and across the phone; the depth it leaves loose. The code carries the address the phone sends from
-  on the local network, and is redrawn when the address changes.
+  does not report the display's size in millimetres or where the lens
+  is, so each phone model has both in `PhoneProfile.swift`, and the app
+  refuses to pair on a model it has none for. Points per millimetre are
+  the screen's width in points over the display's width, which follows
+  the phone's display zoom.
+- Every model from the iPhone 15 Pro on is listed, from the numbers on
+  Apple's dimensional drawings: the display's active area, and the main
+  lens's centre. The main lens is the only one, or the one labelled rear
+  camera 2, whose keepout cone (84 to 90 degrees) is the wide lens's. The
+  lever is from that lens to the display's centre; its depth is the
+  phone's thickness. The iPhone Duo, which folds, is not listed.
+- Only the iPhone 15 Pro is checked on the phone. A fit to the headset's
+  code readings, with the phone shown upright, upside down and on its
+  side, gives `[37.5, -23.8]` mm along and across against the drawing's
+  `[39.9, -21.1]`, the fit's leftover error 5.9 mm against 6.4 mm with the
+  drawing's. The depth it leaves loose: the phone always faced the
+  headset. The headset measures its code at 49.96 mm across (median of 35
+  readings).
+- The code carries the address the phone sends from on the local network,
+  and is redrawn when the address changes.
 - Key images: about 30 times a second a camera frame is scaled to the
   picture's width and kept, 24 deep, each with the camera's rotation and
   lens. The rule goes by the frames' times, not their count

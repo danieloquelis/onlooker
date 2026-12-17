@@ -28,7 +28,7 @@ one engine and one phone:
 |---|---|---|
 | Headset | Meta Quest 3 | Pico, Android XR |
 | Engine | Unity 6000.0+ | Unreal |
-| Phone | iPhone 15 Pro | Android |
+| Phone | iPhone 15 Pro and newer | Android |
 
 Version 0.1 is an alpha. Its limits and what comes next are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

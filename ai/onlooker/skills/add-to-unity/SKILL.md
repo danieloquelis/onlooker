@@ -69,9 +69,10 @@ Tell the user, as one short list:
 1. On the headset: start the app. The wearer allows the Spatial Data
    prompt (it is needed to read the pairing code). Never grant it through
    adb: it is the wearer's choice.
-2. On an iPhone 15 Pro on the same Wi-Fi: open the Onlooker app. It is not
-   in the App Store yet; it is built from `apps/ios` in the repository
-   (that part does need a clone and Xcode; see `apps/ios/README.md`).
+2. On an iPhone 15 Pro or newer, on the same Wi-Fi: open the Onlooker
+   app. It is not in the App Store yet; it is built from `apps/ios` in the
+   repository (that part does need a clone and Xcode; see
+   `apps/ios/README.md`).
 3. The phone shows a code. Hold the phone still, about a metre in front of
    the headset, screen to the wearer, until it says paired (a few seconds).
 4. Film. The phone records video with sound, and takes photos. To re-sync
@@ -120,7 +121,7 @@ is seen, `pairing with the phone at <address>`, `phone <model>: lens ...`,
 
 ## Limits of this version
 
-One phone at a time, the iPhone 15 Pro only, the Quest 3 only, the still
+One phone at a time, iPhones from the 15 Pro on, the Quest 3 only, the still
 mode (pair near where you film; a carried phone drifts until the code is
 shown again), IPv4 on one Wi-Fi.
 

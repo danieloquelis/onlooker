@@ -24,10 +24,12 @@ struct PairView<Leading: View, Trailing: View>: View {
         ZStack {
             // At the very centre of the screen, not of the space left between
             // the text: `lever` is measured to the screen's centre (DESIGN.md,
-            // "iPhone app").
-            code
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
+            // "iPhone app"). The whole screen's width in points sets its size.
+            GeometryReader { screen in
+                code(screenWidthPoints: screen.size.width)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 HStack {
@@ -77,8 +79,9 @@ struct PairView<Leading: View, Trailing: View>: View {
     private static var statusGap: CGFloat { 18 }
 
     /// The code at its stated size, on white with a quiet margin.
-    @ViewBuilder private var code: some View {
-        let width = CGFloat(Double(Tuning.qrMillimetres) * profile.pointsPerMillimetre)
+    @ViewBuilder private func code(screenWidthPoints: CGFloat) -> some View {
+        let width = CGFloat(Double(Tuning.qrMillimetres)
+            * profile.pointsPerMillimetre(screenWidthPoints: Double(screenWidthPoints)))
         let margin = width * 0.12
         ZStack {
             if let url = status.pairingURL {

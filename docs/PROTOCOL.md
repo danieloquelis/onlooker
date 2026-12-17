@@ -134,7 +134,7 @@ pose belongs to, sent with five decimals.
 - `lever`: from the lens of the back camera to the centre of the QR on the
   screen, in millimetres, in the phone camera's frame (below). The phone's
   tracking reports the lens; the headset sees the QR. The value depends on
-  the phone model. For the iPhone 15 Pro: `[39.9, -21.1, 8]`.
+  the phone model. For the iPhone 15 Pro: `[39.9, -21.1, 8.25]`.
 - `intr`: `[fx, fy, cx, cy, width, height]`, the back camera's focal lengths
   and centre in pixels of an image `width` by `height`, y running down. The
   headset builds the extra camera's projection from these.
