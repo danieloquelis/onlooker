@@ -46,6 +46,27 @@ enum RealInFront: String, CaseIterable, Identifiable {
     case depth
     var id: String { rawValue }
 
+    /// What the camera must give for it.
+    var needs: CameraExtras {
+        switch self {
+        case .never: []
+        case .people: .people
+        case .depth: [.people, .scene]
+        }
+    }
+
+    /// The choices a phone whose camera gives `extras` can make.
+    static func available(with extras: CameraExtras) -> [RealInFront] {
+        allCases.filter { extras.isSuperset(of: $0.needs) }
+    }
+
+    /// This choice, or the nearest one the phone can make: by depth without
+    /// a depth sensor is people always in front.
+    func available(with extras: CameraExtras) -> RealInFront {
+        if extras.isSuperset(of: needs) { return self }
+        return self == .depth ? RealInFront.people.available(with: extras) : .never
+    }
+
     var title: LocalizedStringKey {
         switch self {
         case .never: "Never"

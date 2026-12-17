@@ -90,7 +90,8 @@ final class AppModel {
             // People in front of content: the choice in Settings, read
             // when the camera starts. `-realInFront depth` at launch sets
             // it for that run only.
-            let inFront = defaults.string(forKey: PreferenceKey.realInFront).flatMap(RealInFront.init) ?? .never
+            let inFront = (defaults.string(forKey: PreferenceKey.realInFront).flatMap(RealInFront.init) ?? .never)
+                .available(with: ARCameraSource.supportedExtras)
             let peopleInFront = inFront == .people, depth = inFront == .depth
             let margin = DepthMargin(rawValue: defaults.integer(forKey: PreferenceKey.depthMargin)) ?? .core
             // The headset's drawn hands: the choice in Settings, which the

@@ -819,7 +819,10 @@ come).
 
 The wearer and the room in front of content that is behind them. The rule:
 depth decides which is in front. Off unless chosen on the phone (Settings,
-"People in front", By depth); a change needs the app opened again.
+"People in front", By depth); a change needs the app opened again. Settings
+offers By depth only on a phone whose camera gives the scene's depth (a
+LiDAR sensor); there, a choice of it kept from another phone counts as
+Always.
 
 1. The phone asks for distances in its `info` (`dep`; PROTOCOL.md,
    "Distances"), and the headset says in each packet's header that the

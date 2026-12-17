@@ -16,11 +16,18 @@ struct SettingsView: View {
     /// What "People in front" and its margin were when this screen was
     /// first shown, which is what the camera started with: they are read
     /// when it starts (AppModel) and only this screen changes them.
-    private static let inFrontAtStart = UserDefaults.standard.string(forKey: PreferenceKey.realInFront)
-        .flatMap(RealInFront.init) ?? .never
+    private static let inFrontAtStart = (UserDefaults.standard.string(forKey: PreferenceKey.realInFront)
+        .flatMap(RealInFront.init) ?? .never).available(with: cameraExtras)
+    /// What this phone's camera can give: "By depth" needs a depth sensor.
+    private static let cameraExtras = ARCameraSource.supportedExtras
     private static let marginAtStart = DepthMargin(rawValue: UserDefaults.standard.integer(forKey: PreferenceKey.depthMargin)) ?? .core
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+
+    /// The choice as this phone makes it (AppModel reads it the same way).
+    private var inFrontOnThisPhone: Binding<RealInFront> {
+        Binding(get: { realInFront.available(with: Self.cameraExtras) }, set: { realInFront = $0 })
+    }
 
     var body: some View {
         NavigationStack {
@@ -56,12 +63,12 @@ struct SettingsView: View {
                     } label: {
                         Row(glyph: .sliders, title: "Headset's hands") { EmptyView() }
                     }
-                    Picker(selection: $realInFront) {
-                        ForEach(RealInFront.allCases) { Text($0.title).tag($0) }
+                    Picker(selection: inFrontOnThisPhone) {
+                        ForEach(RealInFront.available(with: Self.cameraExtras)) { Text($0.title).tag($0) }
                     } label: {
                         Row(glyph: .sliders, title: "People in front") { EmptyView() }
                     }
-                    if realInFront == .depth {
+                    if inFrontOnThisPhone.wrappedValue == .depth {
                         Picker(selection: $depthMargin) {
                             ForEach(DepthMargin.allCases) { Text($0.title).tag($0) }
                         } label: {
@@ -73,7 +80,7 @@ struct SettingsView: View {
                 } footer: {
                     // "People in front" is read when the camera starts
                     // (AppModel): said only once it has been changed.
-                    if realInFront != Self.inFrontAtStart || depthMargin != Self.marginAtStart {
+                    if inFrontOnThisPhone.wrappedValue != Self.inFrontAtStart || depthMargin != Self.marginAtStart {
                         Text("People in front changes when Onlooker is next opened.")
                     }
                 }

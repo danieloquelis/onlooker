@@ -19,6 +19,15 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
 
     public static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
 
+    /// What of the extras this phone's camera can give. The scene's depth
+    /// needs a depth sensor (LiDAR), which not every phone has.
+    public static var supportedExtras: CameraExtras {
+        var extras: CameraExtras = []
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) { extras.insert(.people) }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { extras.insert(.scene) }
+        return extras
+    }
+
     private let framesASecond: Int?
     private let extras: CameraExtras
     /// The time of the last frame whose depth was put in numbers. Only on `queue`.
@@ -86,10 +95,12 @@ public final class ARCameraSource: NSObject, CameraSource, ARSessionDelegate, @u
                 configuration.videoFormat = format
             }
         }
+        // Each one only if the phone has it: the person mask goes on without the scene's depth.
+        let given = extras.intersection(Self.supportedExtras)
         var semantics: ARConfiguration.FrameSemantics = []
-        if extras.contains(.people) { semantics.insert(.personSegmentationWithDepth) }
-        if extras.contains(.scene) { semantics.insert(.sceneDepth) }
-        if ARWorldTrackingConfiguration.supportsFrameSemantics(semantics) { configuration.frameSemantics = semantics }
+        if given.contains(.people) { semantics.insert(.personSegmentationWithDepth) }
+        if given.contains(.scene) { semantics.insert(.sceneDepth) }
+        configuration.frameSemantics = semantics
         session.run(configuration, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
     }
 
