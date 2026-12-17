@@ -678,8 +678,12 @@ What the package does to work in an app it knows nothing about:
   does not report how many pixels make a millimetre, so each phone model
   has its figure next to its `lever` (`PhoneProfile.swift`), and the app
   refuses to pair on a model it has no figure for. Only `iPhone16,1` (the
-  iPhone 15 Pro) is listed: `lever` `[47, -21, 8]` mm, 460 pixels per inch
-  at 3 pixels per point. The code carries the address the phone sends from
+  iPhone 15 Pro) is listed: `lever` `[39.9, -21.1, 8]` mm, 460 pixels per
+  inch at 3 pixels per point. The lever is from Apple's dimensional drawing
+  of the phone, from the lens ARKit films with to the centre of the
+  display's active area. A fit to the headset's code readings, with the
+  phone shown upright, upside down and on its side, agrees within 3 mm
+  along and across the phone; the depth it leaves loose. The code carries the address the phone sends from
   on the local network, and is redrawn when the address changes.
 - Key images: about 30 times a second a camera frame is scaled to the
   picture's width and kept, 24 deep, each with the camera's rotation and
