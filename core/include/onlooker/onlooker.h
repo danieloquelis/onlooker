@@ -25,7 +25,7 @@
  * "Phone space" is the phone's own tracking space. "Headset space" is
  * relative to the room anchor the wrapper keeps. Both have gravity along -y.
  *
- * The wire format is docs/PROTOCOL.md, version 0.
+ * The wire format is docs/PROTOCOL.md.
  */
 #ifndef ONLOOKER_H
 #define ONLOOKER_H
@@ -51,7 +51,7 @@ typedef enum onlooker_status {
 } onlooker_status;
 
 /* The protocol version this library speaks. */
-#define ONLOOKER_PROTOCOL_VERSION 1
+#define ONLOOKER_PROTOCOL_VERSION 2
 /* Ports on the phone (PROTOCOL.md, "Roles"). */
 #define ONLOOKER_CONTROL_PORT 47800
 #define ONLOOKER_VIDEO_PORT 47801
@@ -85,11 +85,11 @@ typedef enum onlooker_message_type {
     ONLOOKER_MESSAGE_INFO = 3,    /* phone to headset */
     ONLOOKER_MESSAGE_PONG = 4,    /* phone to headset */
     ONLOOKER_MESSAGE_POSE = 5,    /* phone to headset */
-    ONLOOKER_MESSAGE_BYE = 6      /* either way (version 1) */
+    ONLOOKER_MESSAGE_BYE = 6      /* either way */
 } onlooker_message_type;
 
 /* The length of a sid or a world id as text, without the nul (PROTOCOL.md,
- * "Version 1"). */
+ * "Version 2"). */
 #define ONLOOKER_ID_LENGTH 16
 
 /* The key the stand-ins and the package's test run use when none is given.
@@ -472,11 +472,51 @@ void onlooker_video_frame_release(onlooker_video_frame* frame);
 onlooker_status onlooker_video_frame_map(const onlooker_video_frame* frame, onlooker_video_planes* out);
 onlooker_status onlooker_video_frame_unmap(const onlooker_video_frame* frame);
 
+/* ----------------------------------------------------------- the cipher */
+
+/* What encrypts a link (PROTOCOL.md, "Keys and the cipher"): ChaCha20-
+ * Poly1305 as in RFC 8439 and HKDF with SHA-512 as in RFC 5869. The
+ * protocol around them (keys, nonces, framing, the replay check) is the
+ * core's, the same on every device. Only these three functions can come
+ * from outside: a link is made with the core's own, or with ones the
+ * caller hands in from its platform's encryption.
+ *
+ * Each returns 0 when done and anything else when not. The core hands
+ * them no null pointer, also where a size is 0. A link calls them from its
+ * own thread and from its callers' threads, at the same time: they must be
+ * safe for that, must not call the link, and `context` must outlive every
+ * link made with it. */
+#define ONLOOKER_CIPHER_KEY_SIZE 32
+#define ONLOOKER_CIPHER_NONCE_SIZE 12
+#define ONLOOKER_CIPHER_TAG_SIZE 16
+
+typedef struct onlooker_cipher {
+    void* context;   /* handed back in each call; may be null */
+    /* Encrypts `size` bytes of `plain` into `sealed` and writes the tag,
+     * which also signs the `aad_size` bytes of `aad`. `plain` and `sealed`
+     * are the same buffer or do not overlap. */
+    int (*seal)(void* context, const uint8_t* key, const uint8_t* nonce, const uint8_t* aad, size_t aad_size,
+                const uint8_t* plain, size_t size, uint8_t* sealed, uint8_t* tag);
+    /* The reverse. Not 0, and nothing useful in `plain`, if the tag does
+     * not fit: another key, or something was changed. */
+    int (*open)(void* context, const uint8_t* key, const uint8_t* nonce, const uint8_t* aad, size_t aad_size,
+                const uint8_t* sealed, size_t size, const uint8_t* tag, uint8_t* plain);
+    /* HKDF: `out_size` bytes from `key` (of any size), `salt` and `info`. */
+    int (*derive)(void* context, const uint8_t* key, size_t key_size, const uint8_t* salt, size_t salt_size,
+                  const uint8_t* info, size_t info_size, uint8_t* out, size_t out_size);
+} onlooker_cipher;
+
+/* The core's own, from Monocypher. Null in a core built without it
+ * (ONLOOKER_BUILTIN_CIPHER off, as for the iPhone, which hands in the
+ * system's). */
+const onlooker_cipher* onlooker_cipher_builtin(void);
+
 /* ------------------------------------------------------------- the link */
 
-/* The two channels of PROTOCOL.md, version 1, on either device: control
+/* The two channels of PROTOCOL.md, version 2, on either device: control
  * over UDP, video over TCP, both encrypted with keys made from the QR's
- * `k`. A datagram or a video record that does not open is dropped. Each link runs one thread of its own, which
+ * `k`, by the link's cipher (above). A datagram or a video record that does
+ * not open is dropped. Each link runs one thread of its own, which
  * answers at once what must be answered at once (pongs, the phone's info),
  * keeps the protocol's timers (hellos, pings, reconnecting the video) and
  * notes when each message arrived. The caller polls for the rest.
@@ -531,7 +571,7 @@ typedef struct onlooker_headset_link_state {
     int bye;                    /* the phone said bye, and nothing since */
     int bye_forget;             /* that bye asked to drop the pairing */
     uint64_t unopened;          /* datagrams that did not open with the key: another phone, or a wrong key */
-    uint64_t version0;          /* version 0 messages, in the clear: the phone's app is too old */
+    uint64_t old_version;       /* datagrams of an older protocol version: the phone's app is too old */
 } onlooker_headset_link_state;
 
 /* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
@@ -540,15 +580,19 @@ typedef struct onlooker_headset_link_state {
  * `video_port` 0 is the protocol's. `now` is the headset's clock.
  * ONLOOKER_ERROR_NETWORK if the address is not usable; `message` (optional)
  * says why. To pair with another phone, destroy it and make a new one.
- * ONLOOKER_ERROR_ARGUMENT if `pair` has no key: version 1 needs one. */
+ * ONLOOKER_ERROR_ARGUMENT if `pair` has no key. `cipher`: what encrypts the
+ * link, copied; null for the core's own. ONLOOKER_ERROR_UNSUPPORTED if it
+ * is null and this build has none, or one of its functions is missing;
+ * ONLOOKER_ERROR_INTERNAL if it made no keys. */
 onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
-                                             onlooker_headset_link** out, char* message, size_t capacity);
+                                             const onlooker_cipher* cipher, onlooker_headset_link** out,
+                                             char* message, size_t capacity);
 /* The same for a pairing kept from before the app started again
  * (onlooker_pairing_record): the first hello has no reset, so the phone
  * keeps its map. */
 onlooker_status onlooker_headset_link_create_resumed(const onlooker_pair_info* pair, int video_port, double now,
-                                                     onlooker_headset_link** out, char* message,
-                                                     size_t capacity);
+                                                     const onlooker_cipher* cipher, onlooker_headset_link** out,
+                                                     char* message, size_t capacity);
 /* Sends `bye` three times at once (PROTOCOL.md, "Ending"). `forget`: the
  * phone should drop the pairing too. */
 onlooker_status onlooker_headset_link_send_bye(onlooker_headset_link* link, int forget);
@@ -647,7 +691,8 @@ typedef struct onlooker_phone_link_state {
     int lost;               /* a headset was heard, and no ping for the lost time since (or it said bye) */
     int headset_sessions;   /* the headset's runs heard so far: 2 or more means its app started again */
     uint64_t unopened;      /* datagrams that did not open with the key */
-    uint64_t version0;      /* version 0 messages, in the clear: the headset's app is too old */
+    uint64_t old_version;   /* datagrams of an older protocol version: the headset's app is too old */
+    int old_headset;        /* such a headset is calling: one of those datagrams came within the lost time */
     uint64_t video_refused; /* video connections from an address that has not said hello */
 } onlooker_phone_link_state;
 
@@ -682,9 +727,13 @@ onlooker_phone_stage onlooker_phone_stage_of(const onlooker_phone_facts* facts,
 
 /* Listens on both ports (0: the protocol's). `now` is the phone's clock: the
  * one its camera frames are stamped with, which pongs and info carry.
- * ONLOOKER_ERROR_NETWORK if a port is taken. */
-onlooker_status onlooker_phone_link_create(int control_port, int video_port, double now, onlooker_phone_link** out,
-                                           char* message, size_t capacity);
+ * `cipher`: what encrypts the link, copied; null for the core's own.
+ * ONLOOKER_ERROR_NETWORK if a port is taken, ONLOOKER_ERROR_UNSUPPORTED if
+ * `cipher` is null and this build has none, or one of its functions is
+ * missing. */
+onlooker_status onlooker_phone_link_create(int control_port, int video_port, double now,
+                                           const onlooker_cipher* cipher, onlooker_phone_link** out, char* message,
+                                           size_t capacity);
 void onlooker_phone_link_destroy(onlooker_phone_link* link);
 
 /* Copied. Hellos are answered only once these are set; set them again when
@@ -692,7 +741,9 @@ void onlooker_phone_link_destroy(onlooker_phone_link* link);
 onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const onlooker_phone_details* details);
 
 /* The key the QR shows (`k`). Nothing is taken until it is set. Setting
- * another one forgets the headset: it must scan the new code. */
+ * another one forgets the headset: it must scan the new code.
+ * ONLOOKER_ERROR_INTERNAL, and nothing changed, if the cipher made no keys
+ * from it. */
 onlooker_status onlooker_phone_link_set_key(onlooker_phone_link* link, const char* key);
 
 /* Sends `bye` three times at once to the headset that said hello last.
@@ -792,8 +843,8 @@ void onlooker_aligner_destroy(onlooker_aligner* aligner);
 onlooker_status onlooker_aligner_set_qr_size(onlooker_aligner* aligner, float size_mm);
 
 /* The code's rotation in the phone camera's frame, in the axes of
- * onlooker_qr_reading. The phone's to state, as it states `lever`. Protocol
- * version 0 does not carry it; without this call the aligner takes a code
+ * onlooker_qr_reading. The phone's to state, as it states `lever`. The
+ * protocol does not carry it; without this call the aligner takes a code
  * drawn upright on a screen held upright, (0, 0, 0.7071, 0.7071). */
 onlooker_status onlooker_aligner_set_qr_in_camera(onlooker_aligner* aligner, const float rotation[4]);
 

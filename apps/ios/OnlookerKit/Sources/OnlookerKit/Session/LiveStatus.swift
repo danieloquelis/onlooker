@@ -44,6 +44,10 @@ public struct LiveStatus: Equatable, Sendable {
     /// Where the headset's pairing stands, as its pings say. Nil if it has
     /// not said.
     public var headsetPairing: HeadsetPairing?
+    /// A headset whose package speaks an older protocol version is calling
+    /// (PROTOCOL.md, "Version"): nothing works with it until it is updated.
+    /// Said over whatever the stage shows.
+    public var headsetNeedsUpdate = false
 
     public init() {}
 

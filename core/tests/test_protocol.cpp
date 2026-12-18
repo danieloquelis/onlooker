@@ -1,4 +1,4 @@
-// Control messages and the pairing URL, against PROTOCOL.md version 0.
+// Control messages and the pairing URL, against PROTOCOL.md.
 
 #include <cstring>
 #include <string>
@@ -87,7 +87,7 @@ TEST(protocol, encoders_round_trip) {
     onlooker_message m;
 
     CHECK(onlooker_encode_hello(1, b, sizeof b, &n) == ONLOOKER_OK);
-    CHECK(std::string(b) == R"({"t":"hello","v":1,"reset":true})" && n == std::strlen(b));
+    CHECK(std::string(b) == R"({"t":"hello","v":2,"reset":true})" && n == std::strlen(b));
     CHECK(onlooker_encode_ping(3, 13.4364, -1, 0, nullptr, -1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) == R"({"t":"ping","id":3,"ts":13.43640})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && !m.has_pairing && !m.has_drawing && !m.world[0]);
@@ -95,7 +95,7 @@ TEST(protocol, encoders_round_trip) {
     CHECK(std::string(b) == R"({"t":"ping","id":4,"ts":13.60000,"pa":2,"pn":2})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK);
     CHECK(m.has_pairing && m.pairing == ONLOOKER_PAIRING_LOCKED && m.pairings == 2);
-    // Version 1: which of the phone's worlds the alignment is for, and
+    // Which of the phone's worlds the alignment is for, and
     // whether the headset's app is drawing.
     CHECK(onlooker_encode_ping(5, 14, ONLOOKER_PAIRING_LOCKED, 2, "00000000000000aa", 1, b, sizeof b, &n) ==
           ONLOOKER_OK);
@@ -127,27 +127,27 @@ TEST(protocol, encoders_round_trip) {
     float lever[3] = {47, -21, 8}, intr[6] = {1331.4783f, 1331.4783f, 956.9569f, 720.78467f, 1920, 1440};
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, intr, 0, 0, 0, nullptr, 225208.88293812503, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(std::string(b) ==
-          R"({"t":"info","v":1,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"intr":[1331.4783,1331.4783,956.9569,720.78467,1920,1440],"pt":225208.88293812503})");
+          R"({"t":"info","v":2,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"intr":[1331.4783,1331.4783,956.9569,720.78467,1920,1440],"pt":225208.88293812503})");
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 0, 0, nullptr, 1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && !m.has_intr && m.has_lever);
     // A phone that takes sound says so; one that does not leaves it out.
     CHECK(!m.sound);
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 1, 0, 0, nullptr, 1, b, sizeof b, &n) == ONLOOKER_OK);
-    CHECK(std::string(b) == R"({"t":"info","v":1,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"pt":1})");
+    CHECK(std::string(b) == R"({"t":"info","v":2,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"pt":1})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 1);
     const char* off = R"({"t":"info","model":"x","qrMM":50,"lever":[47,-21,8],"snd":0,"pt":1})";
     CHECK(onlooker_message_decode(off, std::strlen(off), &m) == ONLOOKER_OK && m.sound == 0);
     // The same for frames that carry distances.
     CHECK(!m.depth);
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 1, 1, 0, nullptr, 1, b, sizeof b, &n) == ONLOOKER_OK);
-    CHECK(std::string(b) == R"({"t":"info","v":1,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"dep":1,"pt":1})");
+    CHECK(std::string(b) == R"({"t":"info","v":2,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"snd":1,"dep":1,"pt":1})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 1 && m.depth == 1);
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 1, 0, nullptr, 1, b, sizeof b, &n) == ONLOOKER_OK);
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.sound == 0 && m.depth == 1);
     // Without the hands the headset draws (PROTOCOL.md, `noh`): absent means with them.
     CHECK(!m.no_hands);
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 0, 1, nullptr, 1, b, sizeof b, &n) == ONLOOKER_OK);
-    CHECK(std::string(b) == R"({"t":"info","v":1,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"noh":1,"pt":1})");
+    CHECK(std::string(b) == R"({"t":"info","v":2,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"noh":1,"pt":1})");
     CHECK(onlooker_message_decode(b, n, &m) == ONLOOKER_OK && m.no_hands == 1 && m.depth == 0);
 
     // The ping's ts comes back exactly as sent.
@@ -160,7 +160,7 @@ TEST(protocol, encoders_say_how_much_room_they_need) {
     char small[8];
     size_t n = 0;
     CHECK(onlooker_encode_hello(1, small, sizeof small, &n) == ONLOOKER_ERROR_BUFFER);
-    CHECK(n == std::strlen(R"({"t":"hello","v":1,"reset":true})") + 1);
+    CHECK(n == std::strlen(R"({"t":"hello","v":2,"reset":true})") + 1);
     CHECK(onlooker_encode_hello(1, nullptr, 0, &n) == ONLOOKER_ERROR_BUFFER);
     char exact[34];
     CHECK(onlooker_encode_hello(1, exact, sizeof exact, &n) == ONLOOKER_OK);
@@ -189,10 +189,10 @@ TEST(protocol, pair_url) {
     size_t n = 0;
     CHECK(onlooker_pair_url_parse("onlooker://pair?h=192.0.2.7&p=47800&k=abc123def456ghi7&s=50", &info) == ONLOOKER_OK);
     CHECK(onlooker_pair_url_format(&info, b, sizeof b, &n) == ONLOOKER_OK);
-    CHECK(std::string(b) == "onlooker://pair?h=192.0.2.7&p=47800&k=abc123def456ghi7&s=50&v=1");
+    CHECK(std::string(b) == "onlooker://pair?h=192.0.2.7&p=47800&k=abc123def456ghi7&s=50&v=2");
 }
 
-TEST(protocol, version1_fields_and_bye) {
+TEST(protocol, version_fields_and_bye) {
     char b[512];
     size_t n = 0;
     onlooker_message m;
@@ -200,12 +200,12 @@ TEST(protocol, version1_fields_and_bye) {
     CHECK(decode(b, m) == ONLOOKER_OK && m.type == ONLOOKER_MESSAGE_BYE && m.forget == 1);
     CHECK(onlooker_encode_bye(0, b, sizeof b, &n) == ONLOOKER_OK && decode(b, m) == ONLOOKER_OK && m.forget == 0);
     CHECK(onlooker_encode_hello(0, b, sizeof b, &n) == ONLOOKER_OK && decode(b, m) == ONLOOKER_OK);
-    CHECK(m.type == ONLOOKER_MESSAGE_HELLO && m.version == 1 && m.reset == 0);
+    CHECK(m.type == ONLOOKER_MESSAGE_HELLO && m.version == ONLOOKER_PROTOCOL_VERSION && m.reset == 0);
     float lever[3] = {47, -21, 8};
     CHECK(onlooker_encode_info("iPhone16,1", 50, lever, nullptr, 0, 0, 0, "00000000000000aa", 1, b, sizeof b, &n) ==
           ONLOOKER_OK);
-    CHECK(std::string(b) == R"({"t":"info","v":1,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"w":"00000000000000aa","pt":1})");
-    CHECK(decode(b, m) == ONLOOKER_OK && m.version == 1 && std::string(m.world) == "00000000000000aa");
+    CHECK(std::string(b) == R"({"t":"info","v":2,"model":"iPhone16,1","qrMM":50,"lever":[47,-21,8],"w":"00000000000000aa","pt":1})");
+    CHECK(decode(b, m) == ONLOOKER_OK && m.version == ONLOOKER_PROTOCOL_VERSION && std::string(m.world) == "00000000000000aa");
     // A world id longer than 16 is not sent, and not taken.
     CHECK(onlooker_encode_info("x", 50, lever, nullptr, 0, 0, 0, "00000000000000aaa", 1, b, sizeof b, &n) ==
           ONLOOKER_ERROR_ARGUMENT);

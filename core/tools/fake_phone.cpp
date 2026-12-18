@@ -4,7 +4,7 @@
 //   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands]
 //                       [--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]
 //
-// `--key`: the QR's `k` (PROTOCOL.md, "Version 1"); the stand-ins and the
+// `--key`: the QR's `k` (PROTOCOL.md, "Version 2"); the stand-ins and the
 // package's test run share a default, ONLOOKER_STAND_IN_KEY.
 //
 // Listens on the protocol's ports, answers the headset's hellos and pings,
@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
 
     char message[256];
     onlooker_phone_link* link = nullptr;
-    if (onlooker_phone_link_create(control_port, video_port, clock_now(), &link, message, sizeof message) != ONLOOKER_OK) {
+    if (onlooker_phone_link_create(control_port, video_port, clock_now(), nullptr, &link, message, sizeof message) != ONLOOKER_OK) {
         std::fprintf(stderr, "cannot listen: %s\n", message);
         return 1;
     }

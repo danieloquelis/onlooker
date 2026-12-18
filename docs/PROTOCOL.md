@@ -2,10 +2,9 @@
 
 What the headset and the phone say to each other.
 
-Protocol version 1. This page describes the messages on the two channels
-first, then what version 1 wraps around them: the key and the cipher,
-keeping a pairing across restarts, losing the link and ending ("Version
-1"). Fields that ask for something extra (sound, distances, `noh`) are
+Protocol version 2. This page describes the messages on the two channels
+first, then what is wrapped around them: the key and the cipher, keeping a
+pairing across restarts, losing the link and ending ("Version 2"). Fields that ask for something extra (sound, distances, `noh`) are
 acted on only for a side that asks, and a side ignores fields it does not
 know.
 
@@ -70,10 +69,10 @@ Unknown fields must be ignored. Unknown messages must be ignored.
 |---|---|---|
 | `hello` | `reset` (bool, optional) | First message after reading the QR, with `reset: true`. Repeated without `reset` every 0.5 s until an `info` with both `lever` and `intr` has arrived |
 | `ping` | `id` (int), `ts` (number: headset clock, seconds), `pa` (int, optional), `pn` (int, optional), `pw` (string, optional), `dr` (int, optional) | Every 0.2 s for the first 25, then every second, and at once when `pa`, `pn`, `pw` or `dr` changes |
-| `bye` | `forget` (bool, optional) | Version 1: the headset's app is closing ("Ending") |
+| `bye` | `forget` (bool, optional) | The headset's app is closing ("Ending") |
 
-In version 1, `hello` also carries `v: 1`, and its first one has no `reset`
-when the headset comes back to a kept pairing ("Keeping a pairing").
+`hello` also carries `v: 2`, and its first one has no `reset` when the
+headset comes back to a kept pairing ("Keeping a pairing").
 
 `hello` with `reset: true` makes the phone restart its tracking with a clean
 map and count a new epoch (see `pose`). Pairing starts from a clean map so the
@@ -115,7 +114,7 @@ silence for "locked".
 | `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd`, `dep`, `noh` (ints, each may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
 | `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
 | `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
-| `bye` | `forget` (bool, optional) | Version 1: the phone's session is stopping ("Ending") |
+| `bye` | `forget` (bool, optional) | The phone's session is stopping ("Ending") |
 
 `pt` is always the phone's clock in seconds. `pose`, `pong` and `info` must
 all use that one clock, or the offset the headset works out means nothing.
@@ -149,9 +148,8 @@ pose belongs to, sent with five decimals.
   not know them would close the connection on the first such frame's
   header, and would tint its picture if it did not. The headset goes by
   the newest `info`, as with `snd`.
-- `v`: 1, in version 1.
-- `w`: version 1, the phone's world id, 16 hex characters ("Keeping a
-  pairing").
+- `v`: 2, the protocol version.
+- `w`: the phone's world id, 16 hex characters ("Keeping a pairing").
 - `noh`: 1 if the phone wants its pictures without the hands the headset
   draws for the wearer. Absent or 0: the pictures have them, as the app
   draws them. It is about the picture sent to the phone only; the wearer
@@ -406,9 +404,9 @@ disagree by.
 The numbers (the range, the levels, the margin) are the core's, in one
 place; a wrapper asks for them (`onlooker_depth_rule_get`).
 
-## Version 1
+## Version 2
 
-What version 1 wraps around the messages above:
+What is wrapped around the messages above:
 
 1. Every message and every video packet is encrypted and signed with keys
    made from the QR's `k`. A message that does not open is dropped.
@@ -420,40 +418,63 @@ What version 1 wraps around the messages above:
 
 ### The QR
 
-The pairing QR, plus `v=1`. A headset that does not know the field sends
-a `hello` in the clear, which the phone does not act on ("Control
-datagram", below).
+The pairing QR, plus `v=2`.
 
-`k` is still 16 characters from `a-z0-9`: 36^16, about 2^82. The phone keeps
-it with its pairing ("Keeping a pairing") and makes a new one only when it
+`k` is 16 characters from `a-z0-9`: 36^16, about 2^82. The phone keeps it
+with its pairing ("Keeping a pairing") and makes a new one only when it
 pairs afresh: no saved pairing, or the person chose to start over.
 
 ### Keys and the cipher
 
-The cipher is XChaCha20-Poly1305: a 24-byte nonce, a 16-byte tag. The core
-takes it from Monocypher, one C file, public domain or BSD, built into the
-core so every platform has the same code (`core/third_party/monocypher`,
-version 4.0.2).
+Two standard pieces, and nothing else:
 
-Three keys of 32 bytes are made from `k` with keyed BLAKE2b, one for each
-direction of use, so no two senders ever share a key and a nonce:
+- **The cipher** is ChaCha20-Poly1305 as in RFC 8439: a 32-byte key, a
+  12-byte nonce, a 16-byte tag, and bytes that are signed without being
+  encrypted.
+- **Keys** are made with HKDF as in RFC 5869, with SHA-512.
 
-| Key | Label hashed with `k` |
+Both are in every system's own encryption library. What this page says
+around them (which keys, which nonces, the framing, the check for repeats)
+is the core's, the same code on every device. The cipher itself is three
+functions that a link is made with (`onlooker_cipher` in the core's
+header: seal, open, make a key):
+
+| Where | The cipher's code |
 |---|---|
-| Control, headset to phone | `onlooker 1 control headset` |
-| Control, phone to headset | `onlooker 1 control phone` |
-| Video channel | `onlooker 1 video` |
+| The core's own, used unless another is handed in | Monocypher 4.0.2 (`core/third_party/monocypher`), public domain or BSD, built into the core |
+| The iPhone app | Apple's CryptoKit. Its core is built without Monocypher (`ONLOOKER_BUILTIN_CIPHER` off), so the app holds no encryption code of its own |
+
+The core's tests check its own cipher against the two standards' examples,
+and the iPhone package's tests check that each of the two opens what the
+other sealed.
+
+Every key is 32 bytes from HKDF with `k` as the input key, the 10
+characters `onlooker 2` as the salt, and an `info` that says what the key
+is for. No two senders share a key:
+
+| Key | `info` |
+|---|---|
+| Control, headset to phone | `control headset` |
+| Control, phone to headset | `control phone` |
+| One video connection | `video`, then that connection's 16 random bytes ("Video channel", below) |
 
 ### Control datagram
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | The characters `OLC1` |
-| 4 | 24 | Nonce, random for each datagram |
-| 28 | 8 + 8 + n | Encrypted: `sid`, `count`, then the message, the JSON object described above |
-| 44 + n | 16 | Tag |
+| 0 | 4 | The characters `OLC2`. Signed with the rest, not encrypted |
+| 4 | 12 | Nonce, random for each datagram |
+| 16 | 8 + 8 + n | Encrypted: `sid`, `count`, then the message, the JSON object described above |
+| 32 + n | 16 | Tag |
 
-60 bytes more than the plain message: at 60 poses a second, 3.6 kB a second.
+48 bytes more than the plain message: at 60 poses a second, 2.9 kB a second.
+
+A nonce must not come twice under one key, and a datagram has no place to
+keep a count that survives the app starting again, so the nonce is 96
+random bits. The chance that any two of n datagrams share one is about
+n² / 2^97. A side sends about 62 datagrams a second: a year without a
+pause is 2 · 10^9 datagrams, and a chance of about 2 in 10^11. A `k` lasts
+as long as its pairing.
 
 `sid` and `count` are 8 bytes each, little-endian, before the JSON:
 
@@ -465,38 +486,46 @@ direction of use, so no two senders ever share a key and a nonce:
   sent again is dropped, and so is one from a `sid` the receiver has left
   for a newer one.
 
-A plain datagram, one that starts with `{`, comes from an app of an older
-version. A version 1 side does not act on it, and counts it (`version0` in
-the phone's take log). The phone's screen does not say so yet.
-
 ### Video channel
 
 The headset connects as described under "Video channel" above. Then:
 
 | Size | Field |
 |---|---|
-| 4 | The characters `OLS1`, in the clear |
-| 16 | A random nonce prefix for this connection, in the clear |
+| 4 | The characters `OLS2`, in the clear |
+| 16 | Random bytes, new for this connection, in the clear |
 
 and after that one record for each packet described above:
 
 | Size | Field |
 |---|---|
-| 4 | Length of what follows, without the tag, little-endian, in the clear |
+| 4 | Length of what follows, without the tag, little-endian. Signed with the record, not encrypted |
 | n | The packet, header and payload, encrypted |
 | 16 | Tag |
 
-A record's nonce is the connection's prefix followed by the record's
-number, from 0, in 8 bytes little-endian. Neither is sent. The phone closes
-the connection when a record does not open, and takes the video channel
-only from the address that sent the last `hello` it could open. The
-headset connects only once the phone's `info` has come.
+Each connection has a key of its own, made from `k` and the connection's
+16 random bytes (the table of keys, above). A record's nonce is its number
+in the connection, from 0, in 8 bytes little-endian, then 4 zero bytes. It
+is not sent. Since no two connections share a key, a number never comes
+twice under one. A record that is out of its place, cut short or from
+another connection does not open.
+
+The phone closes the connection when a record does not open, and takes the
+video channel only from the address that sent the last `hello` it could
+open. The headset connects only once the phone's `info` has come.
 
 ### Version
 
-`hello` and `info` carry `v: 1`. Since an older side cannot open a
-version 1 message, the version is checked by the shape of what arrives (a
-`{`, or `OLC1`), and `v` is for later versions.
+`hello` and `info` carry `v: 2`, and the QR carries `v=2`. A side cannot
+open a message of another version, so the version is told by the shape of
+what arrives: a datagram that starts with `{` (version 0, in the clear) or
+with `OLC1` (version 1) comes from an app that is too old. A side does not
+act on it, and counts it (`oldVersion` in the phone's take log).
+
+Such a headset goes on calling, since nothing answers it. While its
+datagrams come, the phone's link says so (`old_headset` in its state), and
+stops saying so once none has come for the lost time (`kPhoneLostAfter`,
+"Losing the link"). The phone shows it ("What the phone shows").
 
 ### Keeping a pairing
 
@@ -510,7 +539,7 @@ read when the app starts:
 
 The headset writes its part when the anchor is saved and at every lock,
 as the core's pairing record (`onlooker_pairing_record_write`, a JSON
-object with `"record":"onlooker pairing","v":1`) after the anchor's id,
+object with `"record":"onlooker pairing","v":1`, the record's own version) after the anchor's id,
 in one file in the app's own storage. The phone writes `pairing.json`
 (`k` and `w`) and `world.map` in its Application Support folder. `w` is
 written only together with its map, and only for a world a headset has
@@ -563,6 +592,11 @@ timer is among the facts. The first row that fits is the stage:
 
 Pictures arriving come before "Headset away" because they are a fact and
 `dr` is only what the headset said.
+
+Over any stage, the code included: while a headset of an older version is
+calling ("Version"), the phone says that the headset needs an update, in
+place of any other banner. Nothing else can work with that headset, and
+showing it the code again would not help.
 
 The phone's record that a headset has lined up is set when a ping carries
 `pw` equal to the phone's `w`, and dropped with the world, or by a `bye`

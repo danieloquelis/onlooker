@@ -22,11 +22,23 @@ build() {   # <name> <cmake platform arguments...>
 }
 
 mkdir -p "$work"
-build ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+# The iPhone's core holds no cipher of its own: the app hands each link
+# Apple's (OnlookerCore's LinkCipher). The Mac's keeps the core's own, so
+# that the package's tests can run a headset's link, as a headset has it,
+# against the phone's.
+build ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DONLOOKER_BUILTIN_CIPHER=OFF \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min
-build simulator -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+build simulator -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DONLOOKER_BUILTIN_CIPHER=OFF \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$ios_min
-build mac -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$mac_min
+build mac -DONLOOKER_BUILTIN_CIPHER=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$mac_min
+
+# Checked here, where it is made: no Monocypher in what the iPhone app links.
+for slice in ios simulator; do
+    if nm "$work/$slice/libonlooker.a" 2>/dev/null | grep -q '_crypto_'; then
+        echo "error: the $slice core holds Monocypher (ONLOOKER_BUILTIN_CIPHER)" >&2
+        exit 1
+    fi
+done
 
 # The headers Swift imports: the C API and a module map naming it COnlooker.
 headers="$work/headers"

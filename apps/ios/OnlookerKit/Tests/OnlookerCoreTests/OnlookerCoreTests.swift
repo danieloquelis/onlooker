@@ -35,7 +35,7 @@ private let repository = URL(fileURLWithPath: #filePath)
             model: "Test1,1", qrMillimetres: 50, leverMillimetres: [47, -21, 8],
             lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440])))
         let code = PairingCode(host: "127.0.0.1", port: Self.control, key: "k", sizeMillimetres: 50)
-        let headset = try HeadsetLink(pairing: code, videoPort: Self.video, now: now())
+        let headset = try HeadsetLink(pairing: code, videoPort: Self.video, cipher: .builtin, now: now())
         return (phone, headset)
     }
 
@@ -78,7 +78,7 @@ private let repository = URL(fileURLWithPath: #filePath)
             lens: Lens(focalLength: [1500, 1500], principalPoint: [960, 720], imageSize: [1920, 1440]),
             takesSound: true))
         let code = PairingCode(host: "127.0.0.1", port: Self.control, key: "k", sizeMillimetres: 50)
-        let headset = try HeadsetLink(pairing: code, videoPort: Self.video, now: now())
+        let headset = try HeadsetLink(pairing: code, videoPort: Self.video, cipher: .builtin, now: now())
         _ = try wait(phone, headset) { try headset.state().takesSound && headset.state().videoOpen }
         #expect(try headset.state().takesSound)
 

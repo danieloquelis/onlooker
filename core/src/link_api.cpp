@@ -56,18 +56,32 @@ extern "C" {
 
 namespace {
 
+const char kNoCipher[] = "no cipher: this core is built without its own, and none was handed in";
+const char kNoKeys[] = "the cipher made no keys";
+
 onlooker_status headset_create(const onlooker_pair_info* pair, int video_port, double now, bool resumed,
-                               onlooker_headset_link** out, char* message, size_t capacity) {
+                               const onlooker_cipher* given, onlooker_headset_link** out, char* message,
+                               size_t capacity) {
     copy_text("", message, capacity);
     if (!out) return ONLOOKER_ERROR_ARGUMENT;
     *out = nullptr;
     if (!pair || !std::isfinite(now) || video_port < 0 || video_port > 65535) return ONLOOKER_ERROR_ARGUMENT;
     std::string key(pair->key, strnlen(pair->key, sizeof pair->key));
     if (key.empty()) {
-        copy_text("no key in the pairing: version 1 needs the QR's k", message, capacity);
+        copy_text("no key in the pairing: the link needs the QR's k", message, capacity);
         return ONLOOKER_ERROR_ARGUMENT;
     }
+    onlooker::link::Cipher cipher(given);
+    if (!cipher.valid()) {
+        copy_text(kNoCipher, message, capacity);
+        return ONLOOKER_ERROR_UNSUPPORTED;
+    }
     return guarded([&] {
+        onlooker::link::Keys keys = onlooker::link::derive_keys(cipher, key);
+        if (!keys.valid) {
+            copy_text(kNoKeys, message, capacity);
+            return ONLOOKER_ERROR_INTERNAL;
+        }
         std::string host(pair->host, strnlen(pair->host, sizeof pair->host));
         sockaddr_in control, video;
         if (!onlooker::link::ipv4_address(host, pair->port, control) ||
@@ -76,7 +90,7 @@ onlooker_status headset_create(const onlooker_pair_info* pair, int video_port, d
             return ONLOOKER_ERROR_NETWORK;
         }
         std::string error;
-        auto link = onlooker::link::HeadsetLink::open(control, video, key, resumed, now, error);
+        auto link = onlooker::link::HeadsetLink::open(control, video, cipher, keys, resumed, now, error);
         if (!link) {
             copy_text(error, message, capacity);
             return ONLOOKER_ERROR_NETWORK;
@@ -88,14 +102,18 @@ onlooker_status headset_create(const onlooker_pair_info* pair, int video_port, d
 
 }  // namespace
 
+const onlooker_cipher* onlooker_cipher_builtin(void) { return onlooker::link::builtin_cipher(); }
+
 onlooker_status onlooker_headset_link_create(const onlooker_pair_info* pair, int video_port, double now,
-                                             onlooker_headset_link** out, char* message, size_t capacity) {
-    return headset_create(pair, video_port, now, false, out, message, capacity);
+                                             const onlooker_cipher* cipher, onlooker_headset_link** out,
+                                             char* message, size_t capacity) {
+    return headset_create(pair, video_port, now, false, cipher, out, message, capacity);
 }
 
 onlooker_status onlooker_headset_link_create_resumed(const onlooker_pair_info* pair, int video_port, double now,
-                                                     onlooker_headset_link** out, char* message, size_t capacity) {
-    return headset_create(pair, video_port, now, true, out, message, capacity);
+                                                     const onlooker_cipher* cipher, onlooker_headset_link** out,
+                                                     char* message, size_t capacity) {
+    return headset_create(pair, video_port, now, true, cipher, out, message, capacity);
 }
 
 onlooker_status onlooker_headset_link_send_bye(onlooker_headset_link* link, int forget) {
@@ -154,7 +172,7 @@ onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onl
         out->bye = s.bye;
         out->bye_forget = s.bye_forget;
         out->unopened = s.unopened;
-        out->version0 = s.version0;
+        out->old_version = s.old_version;
         return ONLOOKER_OK;
     });
 }
@@ -180,17 +198,23 @@ onlooker_status onlooker_headset_link_set_sound_delay(onlooker_headset_link* lin
 
 // ------------------------------------------------------------------ phone
 
-onlooker_status onlooker_phone_link_create(int control_port, int video_port, double now, onlooker_phone_link** out,
-                                           char* message, size_t capacity) {
+onlooker_status onlooker_phone_link_create(int control_port, int video_port, double now,
+                                           const onlooker_cipher* given, onlooker_phone_link** out, char* message,
+                                           size_t capacity) {
     copy_text("", message, capacity);
     if (!out) return ONLOOKER_ERROR_ARGUMENT;
     *out = nullptr;
     if (control_port < 0 || control_port > 65535 || video_port < 0 || video_port > 65535 || !std::isfinite(now))
         return ONLOOKER_ERROR_ARGUMENT;
+    onlooker::link::Cipher cipher(given);
+    if (!cipher.valid()) {
+        copy_text(kNoCipher, message, capacity);
+        return ONLOOKER_ERROR_UNSUPPORTED;
+    }
     return guarded([&] {
         std::string error;
         auto link = onlooker::link::PhoneLink::open(port_or(control_port, ONLOOKER_CONTROL_PORT),
-                                                    port_or(video_port, ONLOOKER_VIDEO_PORT), now, error);
+                                                    port_or(video_port, ONLOOKER_VIDEO_PORT), cipher, now, error);
         if (!link) {
             copy_text(error, message, capacity);
             return ONLOOKER_ERROR_NETWORK;
@@ -235,8 +259,7 @@ onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const
 onlooker_status onlooker_phone_link_set_key(onlooker_phone_link* link, const char* key) {
     if (!link || !key || !key[0] || std::strlen(key) > 64) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        link->link->set_key(key);
-        return ONLOOKER_OK;
+        return link->link->set_key(key) ? ONLOOKER_OK : ONLOOKER_ERROR_INTERNAL;
     });
 }
 
@@ -365,7 +388,8 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->lost = s.lost;
         out->headset_sessions = s.headset_sessions;
         out->unopened = s.unopened;
-        out->version0 = s.version0;
+        out->old_version = s.old_version;
+        out->old_headset = s.old_headset;
         out->video_refused = s.video_refused;
         return ONLOOKER_OK;
     });

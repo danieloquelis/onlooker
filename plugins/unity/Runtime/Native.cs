@@ -94,7 +94,7 @@ namespace Onlooker
         public int bye;
         public int bye_forget;
         public ulong unopened;
-        public ulong version0;
+        public ulong old_version;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -246,8 +246,9 @@ namespace Onlooker
         [DllImport(Lib)] public static extern float onlooker_depth_range();
         [DllImport(Lib)] public static extern float onlooker_depth_level(float metres);
 
-        // The headset's link.
-        [DllImport(Lib)] public static extern Status onlooker_headset_link_create(PairInfo* pair, int videoPort, double now, IntPtr* link, byte* message, UIntPtr capacity);
+        // The headset's link. `cipher`: an onlooker_cipher, or zero for the
+        // core's own, which is what the package uses.
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_create(PairInfo* pair, int videoPort, double now, IntPtr cipher, IntPtr* link, byte* message, UIntPtr capacity);
         [DllImport(Lib)] public static extern void onlooker_headset_link_destroy(IntPtr link);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_next_message(IntPtr link, double now, Message* message, double* arrival);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_video(IntPtr link, byte* packet, UIntPtr size);
@@ -257,7 +258,7 @@ namespace Onlooker
         // `world`: nul-terminated, IdLength characters at most; null for none.
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings, byte* world);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_drawing(IntPtr link, int drawing);
-        [DllImport(Lib)] public static extern Status onlooker_headset_link_create_resumed(PairInfo* pair, int videoPort, double now, IntPtr* link, byte* message, UIntPtr capacity);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_create_resumed(PairInfo* pair, int videoPort, double now, IntPtr cipher, IntPtr* link, byte* message, UIntPtr capacity);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_bye(IntPtr link, int forget);
 
         // The encoder.

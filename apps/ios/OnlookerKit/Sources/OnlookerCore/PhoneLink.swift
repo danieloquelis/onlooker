@@ -60,7 +60,7 @@ public enum LinkEvent: Equatable, Sendable {
     case hello(address: String, reset: Bool, time: Double)
     case videoOpened(address: String, time: Double)
     case videoClosed(address: String, time: Double)
-    /// No ping from the headset for a while (PROTOCOL.md, "Version 1").
+    /// No ping from the headset for a while (PROTOCOL.md, "Losing the link").
     case lost(address: String, time: Double)
     /// The headset closed. `forget`: it dropped the pairing too.
     case bye(address: String, forget: Bool, time: Double)
@@ -128,9 +128,13 @@ public struct PhoneLinkState: Equatable, Sendable {
     public var lost: Bool
     /// How many runs of the headset's app have spoken to this link.
     public var headsetSessions: Int
-    /// Datagrams that did not open with the key; of them, ones in protocol
-    /// version 0 (an app too old); video connections from someone else.
-    public var unopened, version0, videoRefused: UInt64
+    /// Datagrams that did not open with the key; datagrams of an older
+    /// protocol version (an app too old); video connections from someone
+    /// else.
+    public var unopened, oldVersion, videoRefused: UInt64
+    /// A headset of an older protocol version is calling: it can do nothing
+    /// with this phone until its app is updated.
+    public var oldHeadset: Bool
 }
 
 /// One packet of the headset app's sound, as the core read it. Its samples
@@ -197,10 +201,13 @@ public final class PhoneLink: @unchecked Sendable {
     private let handle: OpaquePointer
 
     /// `now`: the phone's clock, the one camera frames are stamped with.
-    public init(controlPort: Int = 0, videoPort: Int = 0, now: Double) throws {
+    /// `cipher`: what encrypts the link.
+    public init(controlPort: Int = 0, videoPort: Int = 0, cipher: LinkCipher = .system, now: Double) throws {
         var made: OpaquePointer?
         let (status, message) = CText.withMessage { buffer, capacity in
-            onlooker_phone_link_create(Int32(controlPort), Int32(videoPort), now, &made, buffer, capacity)
+            cipher.withCipher { cipher in
+                onlooker_phone_link_create(Int32(controlPort), Int32(videoPort), now, cipher, &made, buffer, capacity)
+            }
         }
         try status.check(message)
         guard let made else { throw OnlookerError(ONLOOKER_ERROR_INTERNAL) }
@@ -309,7 +316,8 @@ public final class PhoneLink: @unchecked Sendable {
             videoDropped: s.video_dropped, badPackets: s.bad_packets,
             soundPackets: s.sound_packets, soundDropped: s.sound_dropped,
             socketsReopened: s.sockets_reopened, lost: s.lost != 0, headsetSessions: Int(s.headset_sessions),
-            unopened: s.unopened, version0: s.version0, videoRefused: s.video_refused)
+            unopened: s.unopened, oldVersion: s.old_version, videoRefused: s.video_refused,
+            oldHeadset: s.old_headset != 0)
     }
 }
 

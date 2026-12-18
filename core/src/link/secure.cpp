@@ -8,13 +8,17 @@
 #include <sys/random.h>
 #endif
 
-extern "C" {
-#include "../../third_party/monocypher/monocypher.h"
-}
-
 namespace onlooker::link {
 
 namespace {
+
+constexpr char kDatagramMarker[] = "OLC2";
+constexpr char kStreamMarker[] = "OLS2";
+// What the keys are made with, beside `k` (PROTOCOL.md, "Keys and the cipher").
+constexpr std::string_view kSalt = "onlooker 2";
+constexpr std::string_view kHeadsetControl = "control headset";
+constexpr std::string_view kPhoneControl = "control phone";
+constexpr std::string_view kVideo = "video";
 
 void put64(uint8_t* p, uint64_t v) {
     for (int i = 0; i < 8; i++) p[i] = static_cast<uint8_t>(v >> (8 * i));
@@ -28,26 +32,50 @@ void put32(uint8_t* p, uint32_t v) {
     for (int i = 0; i < 4; i++) p[i] = static_cast<uint8_t>(v >> (8 * i));
 }
 
-void derive(std::string_view k, const char* label, Key& out) {
-    crypto_blake2b_keyed(out.data(), out.size(), reinterpret_cast<const uint8_t*>(k.data()), k.size(),
-                         reinterpret_cast<const uint8_t*>(label), std::strlen(label));
+const uint8_t* bytes(std::string_view text) { return reinterpret_cast<const uint8_t*>(text.data()); }
+
+// A video connection's key: from `k` and the connection's random bytes.
+bool stream_key(const Cipher& cipher, const Keys& keys, const uint8_t* salt, Key& out) {
+    std::string info(kVideo);
+    info.append(reinterpret_cast<const char*>(salt), kStreamSaltSize);
+    return keys.valid && cipher.derive(keys.k, info, out);
 }
 
-// A stream record's nonce: the connection's prefix, then the record's number.
-void stream_nonce(const uint8_t* prefix, uint64_t count, uint8_t* nonce) {
-    std::memcpy(nonce, prefix, kStreamPrefixSize);
-    put64(nonce + kStreamPrefixSize, count);
+// A record's nonce: its number in the connection. The key is the
+// connection's own, so the number alone never comes twice under one key.
+void stream_nonce(uint64_t count, uint8_t* nonce) {
+    put64(nonce, count);
+    std::memset(nonce + 8, 0, kNonceSize - 8);
 }
 
 }  // namespace
 
-Keys derive_keys(std::string_view k) {
+Cipher::Cipher(const onlooker_cipher* given) {
+    if (!given) given = builtin_cipher();
+    if (given) cipher_ = *given;
+}
+
+bool Cipher::seal(const Key& key, const uint8_t* nonce, const uint8_t* aad, size_t aad_size, const uint8_t* plain,
+                  size_t size, uint8_t* sealed, uint8_t* tag) const {
+    return cipher_.seal && cipher_.seal(cipher_.context, key.data(), nonce, aad, aad_size, plain, size, sealed, tag) == 0;
+}
+
+bool Cipher::open(const Key& key, const uint8_t* nonce, const uint8_t* aad, size_t aad_size, const uint8_t* sealed,
+                  size_t size, const uint8_t* tag, uint8_t* plain) const {
+    return cipher_.open && cipher_.open(cipher_.context, key.data(), nonce, aad, aad_size, sealed, size, tag, plain) == 0;
+}
+
+bool Cipher::derive(std::string_view k, std::string_view info, Key& out) const {
+    return cipher_.derive && cipher_.derive(cipher_.context, bytes(k), k.size(), bytes(kSalt), kSalt.size(), bytes(info),
+                                            info.size(), out.data(), out.size()) == 0;
+}
+
+Keys derive_keys(const Cipher& cipher, std::string_view k) {
     Keys keys;
-    // Keyed BLAKE2b takes a key of at most 64 bytes; the QR's is 16 characters.
-    if (k.empty() || k.size() > 64) return keys;
-    derive(k, "onlooker 1 control headset", keys.headset_control);
-    derive(k, "onlooker 1 control phone", keys.phone_control);
-    derive(k, "onlooker 1 video", keys.video);
+    if (k.empty()) return keys;
+    if (!cipher.derive(k, kHeadsetControl, keys.headset_control) || !cipher.derive(k, kPhoneControl, keys.phone_control))
+        return keys;
+    keys.k = std::string(k);
     keys.valid = true;
     return keys;
 }
@@ -79,34 +107,39 @@ std::string sid_text(uint64_t sid) {
     return s;
 }
 
-size_t seal_datagram(const Key& key, uint64_t sid, uint64_t count, const char* message, size_t size, uint8_t* out,
-                     size_t capacity) {
+size_t seal_datagram(const Cipher& cipher, const Key& key, uint64_t sid, uint64_t count, const char* message,
+                     size_t size, uint8_t* out, size_t capacity) {
     size_t total = kDatagramOverhead + size;
     if (capacity < total) return 0;
-    std::memcpy(out, "OLC1", 4);
-    uint8_t* nonce = out + 4;
+    std::memcpy(out, kDatagramMarker, kMarkerSize);
+    uint8_t* nonce = out + kMarkerSize;
     random_bytes(nonce, kNonceSize);
     uint8_t* body = nonce + kNonceSize;
     put64(body, sid);
     put64(body + 8, count);
     std::memcpy(body + kEnvelopeSize, message, size);
     size_t plain = kEnvelopeSize + size;
-    crypto_aead_lock(body, body + plain, key.data(), nonce, nullptr, 0, body, plain);
-    return total;
+    // The marker is signed with the message, not encrypted.
+    return cipher.seal(key, nonce, out, kMarkerSize, body, plain, body, body + plain) ? total : 0;
 }
 
-bool open_datagram(const Key& key, const uint8_t* data, size_t size, uint64_t& sid, uint64_t& count,
-                   std::string& message) {
-    if (size < kDatagramOverhead || std::memcmp(data, "OLC1", 4) != 0) return false;
-    const uint8_t* nonce = data + 4;
+bool open_datagram(const Cipher& cipher, const Key& key, const uint8_t* data, size_t size, uint64_t& sid,
+                   uint64_t& count, std::string& message) {
+    if (size < kDatagramOverhead || std::memcmp(data, kDatagramMarker, kMarkerSize) != 0) return false;
+    const uint8_t* nonce = data + kMarkerSize;
     const uint8_t* body = nonce + kNonceSize;
-    size_t plain = size - 4 - kNonceSize - kTagSize;
+    size_t plain = size - kMarkerSize - kNonceSize - kTagSize;
     std::vector<uint8_t> out(plain);
-    if (crypto_aead_unlock(out.data(), body + plain, key.data(), nonce, nullptr, 0, body, plain) != 0) return false;
+    if (!cipher.open(key, nonce, data, kMarkerSize, body, plain, body + plain, out.data())) return false;
     sid = get64(out.data());
     count = get64(out.data() + 8);
     message.assign(reinterpret_cast<const char*>(out.data()) + kEnvelopeSize, plain - kEnvelopeSize);
     return true;
+}
+
+bool is_older_version(const uint8_t* data, size_t size) {
+    if (size > 0 && data[0] == '{') return true;                      // version 0
+    return size >= kMarkerSize && std::memcmp(data, "OLC1", kMarkerSize) == 0;   // version 1
 }
 
 Replay::Verdict Replay::check(uint64_t sid, uint64_t count) {
@@ -138,39 +171,42 @@ Replay::Verdict Replay::check(uint64_t sid, uint64_t count) {
     return Verdict::NewSid;
 }
 
-void StreamSealer::start(const Key& key, std::vector<uint8_t>& out) {
-    key_ = key;
-    random_bytes(prefix_, sizeof prefix_);
-    count_ = 0;
+bool StreamSealer::start(const Cipher& cipher, const Keys& keys, std::vector<uint8_t>& out) {
     out.resize(kStreamStartSize);
-    std::memcpy(out.data(), "OLS1", 4);
-    std::memcpy(out.data() + 4, prefix_, kStreamPrefixSize);
+    std::memcpy(out.data(), kStreamMarker, kMarkerSize);
+    uint8_t* salt = out.data() + kMarkerSize;
+    random_bytes(salt, kStreamSaltSize);
+    cipher_ = cipher;
+    count_ = 0;
+    return stream_key(cipher, keys, salt, key_);
 }
 
-void StreamSealer::seal(const uint8_t* packet, size_t size, std::vector<uint8_t>& out) {
+bool StreamSealer::seal(const uint8_t* packet, size_t size, std::vector<uint8_t>& out) {
     out.resize(kRecordLengthSize + size + kTagSize);
     put32(out.data(), static_cast<uint32_t>(size));
     uint8_t nonce[kNonceSize];
-    stream_nonce(prefix_, count_++, nonce);
+    stream_nonce(count_++, nonce);
     uint8_t* body = out.data() + kRecordLengthSize;
-    crypto_aead_lock(body, body + size, key_.data(), nonce, nullptr, 0, packet, size);
+    // The length is signed with the packet, not encrypted.
+    return cipher_.seal(key_, nonce, out.data(), kRecordLengthSize, packet, size, body, body + size);
 }
 
-bool StreamOpener::start(const Key& key, const uint8_t* start) {
-    if (std::memcmp(start, "OLS1", 4) != 0) return false;
-    key_ = key;
-    std::memcpy(prefix_, start + 4, kStreamPrefixSize);
+bool StreamOpener::start(const Cipher& cipher, const Keys& keys, const uint8_t* start) {
+    if (std::memcmp(start, kStreamMarker, kMarkerSize) != 0) return false;
+    cipher_ = cipher;
     count_ = 0;
-    return true;
+    return stream_key(cipher, keys, start + kMarkerSize, key_);
 }
 
 bool StreamOpener::open(const uint8_t* record, size_t size, std::vector<uint8_t>& out) {
     if (size < kTagSize) return false;
     size_t plain = size - kTagSize;
     out.resize(plain);
+    uint8_t length[kRecordLengthSize];
+    put32(length, static_cast<uint32_t>(plain));
     uint8_t nonce[kNonceSize];
-    stream_nonce(prefix_, count_++, nonce);
-    return crypto_aead_unlock(out.data(), record + plain, key_.data(), nonce, nullptr, 0, record, plain) == 0;
+    stream_nonce(count_++, nonce);
+    return cipher_.open(key_, nonce, length, kRecordLengthSize, record, plain, record + plain, out.data());
 }
 
 }  // namespace onlooker::link

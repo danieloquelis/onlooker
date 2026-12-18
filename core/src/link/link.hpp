@@ -1,4 +1,4 @@
-// The link: the two sockets of PROTOCOL.md, version 1, on either device.
+// The link: the two sockets of PROTOCOL.md, version 2, on either device.
 // DESIGN.md, "Link". Everything on them is sealed with keys made from the
 // QR's `k` (secure.hpp).
 //
@@ -85,17 +85,18 @@ struct HeadsetState {
     int phone_sessions = 0;     // the phone's sids heard
     std::string world;          // from the newest info
     bool bye = false, bye_forget = false;
-    uint64_t unopened = 0, version0 = 0;
+    uint64_t unopened = 0, old_version = 0;
 };
 
 class HeadsetLink {
 public:
     // `control`: the phone's address and control port, from the QR. `video`:
     // the same address, the video port. Null and `error` on failure.
-    // `key`: the QR's `k`. `resumed`: a kept pairing, so the first hello
-    // has no reset.
+    // `keys`: made from the QR's `k` with `cipher`. `resumed`: a kept
+    // pairing, so the first hello has no reset.
     static std::unique_ptr<HeadsetLink> open(const sockaddr_in& control, const sockaddr_in& video,
-                                             const std::string& key, bool resumed, double now, std::string& error);
+                                             const Cipher& cipher, const Keys& keys, bool resumed, double now,
+                                             std::string& error);
     ~HeadsetLink();
 
     // The oldest message not yet taken, with when it arrived on the caller's
@@ -118,7 +119,7 @@ public:
     void send_bye(bool forget);
 
 private:
-    HeadsetLink(Fd control, const sockaddr_in& video, const Keys& keys, bool resumed, double now);
+    HeadsetLink(Fd control, const sockaddr_in& video, const Cipher& cipher, const Keys& keys, bool resumed, double now);
     void run();
     void receive_control();
     void video_step(short events, double steady);
@@ -129,6 +130,7 @@ private:
 
     Fd control_;
     sockaddr_in video_address_;
+    const Cipher cipher_;
     const Keys keys_;
     const bool resumed_;
     const uint64_t sid_;
@@ -212,17 +214,20 @@ struct PhoneState {
     bool has_key = false;
     bool lost = false;               // heard once, then no ping for kPhoneLostAfter, or a bye
     int headset_sessions = 0;        // the headset's sids heard
-    uint64_t unopened = 0, version0 = 0, video_refused = 0;
+    uint64_t unopened = 0, old_version = 0, video_refused = 0;
+    bool old_headset = false;        // an older version's datagram came within kPhoneLostAfter
 };
 
 class PhoneLink {
 public:
-    static std::unique_ptr<PhoneLink> open(int control_port, int video_port, double now, std::string& error);
+    static std::unique_ptr<PhoneLink> open(int control_port, int video_port, const Cipher& cipher, double now,
+                                           std::string& error);
     ~PhoneLink();
 
     void set_details(const PhoneDetails& details);
     // The QR's `k`. Nothing is taken before. Another key forgets the headset.
-    void set_key(const std::string& key);
+    // False, and nothing changed, if the cipher made no keys from it.
+    bool set_key(const std::string& key);
     // False if no headset has said hello.
     bool send_bye(bool forget);
     // False if no headset has said hello yet.
@@ -241,7 +246,7 @@ public:
     int listener_fd_for_tests() const { return listener_.get(); }
 
 private:
-    PhoneLink(Fd control, Fd listener, int control_port, int video_port, double now);
+    PhoneLink(Fd control, Fd listener, int control_port, int video_port, const Cipher& cipher, double now);
     void run();
     // Each is false when its socket is dead: the system took it away (iOS
     // does, from an app that was in the background) and it must be made again.
@@ -258,6 +263,7 @@ private:
     // With the lock held: the info for `details_`. 0 if it does not fit.
     size_t encode_info(double now, char* out, size_t capacity);
 
+    const Cipher cipher_;
     Fd control_, listener_;
     const int control_port_, video_port_;
     std::atomic<bool> reopen_asked_{false};
@@ -276,6 +282,7 @@ private:
     bool has_peer_ = false;
     sockaddr_in peer_{};
     double last_ping_ = 0;   // steady clock
+    double last_old_ = 0;    // steady clock: the last datagram of an older version
     bool has_details_ = false;
     PhoneDetails details_;
     int info_due_ = 0;   // pings still to be followed by an info (PROTOCOL.md, `info`)
@@ -287,7 +294,7 @@ private:
     // The thread's own.
     Fd video_;
     std::string video_peer_;
-    Key video_key_{};
+    Keys video_keys_;   // the keys the open connection was taken with
     StreamOpener opener_;
     enum class Reading { Start, Length, Record } reading_ = Reading::Start;
     std::vector<uint8_t> incoming_;   // what is being read: the start, a length, or a record

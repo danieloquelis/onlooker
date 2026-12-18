@@ -1,8 +1,8 @@
 // The headset's side of the link. PROTOCOL.md: the headset says hello to the
 // address in the QR, pings, takes the phone's messages, and opens one TCP
-// connection to the phone for the video. Version 1: all of it sealed with
-// keys made from the QR's `k`; a phone gone quiet is called lost, and the
-// headset calls it with hellos until it answers.
+// connection to the phone for the video. All of it is sealed with keys made
+// from the QR's `k`; a phone gone quiet is called lost, and the headset
+// calls it with hellos until it answers.
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -17,15 +17,11 @@
 namespace onlooker::link {
 
 std::unique_ptr<HeadsetLink> HeadsetLink::open(const sockaddr_in& control, const sockaddr_in& video,
-                                               const std::string& key, bool resumed, double now, std::string& error) {
-    Keys keys = derive_keys(key);
-    if (!keys.valid) {
-        error = "no key: version 1 needs the QR's k";
-        return nullptr;
-    }
+                                               const Cipher& cipher, const Keys& keys, bool resumed, double now,
+                                               std::string& error) {
     Fd fd = udp_connected(control, error);
     if (!fd) return nullptr;
-    std::unique_ptr<HeadsetLink> link(new HeadsetLink(std::move(fd), video, keys, resumed, now));
+    std::unique_ptr<HeadsetLink> link(new HeadsetLink(std::move(fd), video, cipher, keys, resumed, now));
     if (!link->waker_.valid()) {
         error = "no pipe for the link's thread";
         return nullptr;
@@ -34,9 +30,11 @@ std::unique_ptr<HeadsetLink> HeadsetLink::open(const sockaddr_in& control, const
     return link;
 }
 
-HeadsetLink::HeadsetLink(Fd control, const sockaddr_in& video, const Keys& keys, bool resumed, double now)
+HeadsetLink::HeadsetLink(Fd control, const sockaddr_in& video, const Cipher& cipher, const Keys& keys, bool resumed,
+                         double now)
     : control_(std::move(control)),
       video_address_(video),
+      cipher_(cipher),
       keys_(keys),
       resumed_(resumed),
       sid_(random_u64()),
@@ -157,7 +155,7 @@ void HeadsetLink::send_bye(bool forget) {
 
 void HeadsetLink::send_control(const char* text, size_t size) {
     uint8_t sealed[tuning::kMaxDatagram];
-    size_t n = seal_datagram(keys_.headset_control, sid_, count_++, text, size, sealed, sizeof sealed);
+    size_t n = seal_datagram(cipher_, keys_.headset_control, sid_, count_++, text, size, sealed, sizeof sealed);
     // A refused or lost datagram is the protocol's to repeat, not ours.
     if (n > 0) send_bytes(control_.get(), sealed, n);
 }
@@ -257,13 +255,13 @@ void HeadsetLink::receive_control() {
         if (n < 0) return;   // nothing more, or the phone is not there yet (refused)
         double arrival = clock_.now();
         size_t size = static_cast<size_t>(n);
-        if (is_version0(data, size)) {
+        if (is_older_version(data, size)) {
             std::lock_guard<std::mutex> lock(mutex_);
-            state_.version0++;
+            state_.old_version++;
             continue;
         }
         uint64_t sid = 0, number = 0;
-        if (!open_datagram(keys_.phone_control, data, size, sid, number, text)) {
+        if (!open_datagram(cipher_, keys_.phone_control, data, size, sid, number, text)) {
             std::lock_guard<std::mutex> lock(mutex_);
             state_.unopened++;
             continue;
@@ -329,8 +327,11 @@ void HeadsetLink::video_step(short events, double steady) {
         }
         connecting_ = false;
         written_ = 0;
-        // The connection opens with the nonce prefix, in the clear.
-        sealer_.start(keys_.video, current_);
+        // The connection opens with what its key is made with, in the clear.
+        if (!sealer_.start(cipher_, keys_, current_)) {
+            close_video(steady);
+            return;
+        }
         current_kind_ = Current::Start;
         std::lock_guard<std::mutex> lock(mutex_);
         video_queue_.restart();
@@ -371,7 +372,10 @@ void HeadsetLink::video_step(short events, double steady) {
                     return;
                 }
             }
-            sealer_.seal(plain_.data(), plain_.size(), current_);
+            if (!sealer_.seal(plain_.data(), plain_.size(), current_)) {
+                close_video(steady);
+                return;
+            }
             written_ = 0;
         }
         long n = send_bytes(video_.get(), current_.data() + written_, current_.size() - written_);

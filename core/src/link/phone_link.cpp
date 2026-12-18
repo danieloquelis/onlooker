@@ -1,9 +1,9 @@
 // The phone's side of the link. PROTOCOL.md: the phone listens on both
 // ports, answers hellos and pings at once, sends its poses to whichever
 // address last said hello, and reads video packets from one TCP connection.
-// Version 1: everything sealed with keys made from the QR's `k`; nothing is
-// taken before the key is set, the video only from the address that said
-// hello, and a headset gone quiet is called lost.
+// Everything is sealed with keys made from the QR's `k`; nothing is taken
+// before the key is set, the video only from the address that said hello,
+// and a headset gone quiet is called lost.
 
 #include <arpa/inet.h>
 #include <poll.h>
@@ -17,12 +17,14 @@
 
 namespace onlooker::link {
 
-std::unique_ptr<PhoneLink> PhoneLink::open(int control_port, int video_port, double now, std::string& error) {
+std::unique_ptr<PhoneLink> PhoneLink::open(int control_port, int video_port, const Cipher& cipher, double now,
+                                           std::string& error) {
     Fd control = udp_bound(control_port, error);
     if (!control) return nullptr;
     Fd listener = tcp_listener(video_port, error);
     if (!listener) return nullptr;
-    std::unique_ptr<PhoneLink> link(new PhoneLink(std::move(control), std::move(listener), control_port, video_port, now));
+    std::unique_ptr<PhoneLink> link(
+        new PhoneLink(std::move(control), std::move(listener), control_port, video_port, cipher, now));
     if (!link->waker_.valid()) {
         error = "no pipe for the link's thread";
         return nullptr;
@@ -31,8 +33,9 @@ std::unique_ptr<PhoneLink> PhoneLink::open(int control_port, int video_port, dou
     return link;
 }
 
-PhoneLink::PhoneLink(Fd control, Fd listener, int control_port, int video_port, double now)
-    : control_(std::move(control)),
+PhoneLink::PhoneLink(Fd control, Fd listener, int control_port, int video_port, const Cipher& cipher, double now)
+    : cipher_(cipher),
+      control_(std::move(control)),
       listener_(std::move(listener)),
       control_port_(control_port),
       video_port_(video_port),
@@ -55,18 +58,19 @@ void PhoneLink::send_sealed(const char* text, size_t size, const sockaddr_in& to
         key = keys_.phone_control;
     }
     uint8_t sealed[tuning::kMaxDatagram];
-    size_t n = seal_datagram(key, sid_, count_++, text, size, sealed, sizeof sealed);
+    size_t n = seal_datagram(cipher_, key, sid_, count_++, text, size, sealed, sizeof sealed);
     if (n > 0) sendto(control_.get(), sealed, n, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
 }
 
-void PhoneLink::set_key(const std::string& key) {
-    Keys keys = derive_keys(key);
+bool PhoneLink::set_key(const std::string& key) {
+    Keys keys = derive_keys(cipher_, key);
+    if (!keys.valid) return false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        bool same = keys_.valid && keys.valid && keys_.phone_control == keys.phone_control;
+        bool same = keys_.valid && keys_.phone_control == keys.phone_control;
         keys_ = keys;
-        state_.has_key = keys.valid;
-        if (same) return;
+        state_.has_key = true;
+        if (same) return true;
         // Another key: whoever had the old one is a stranger now.
         replay_.forget();
         has_peer_ = false;
@@ -77,6 +81,7 @@ void PhoneLink::set_key(const std::string& key) {
     // The video connection is the thread's to close.
     reopen_asked_video_ = true;
     waker_.wake();
+    return true;
 }
 
 void PhoneLink::set_details(const PhoneDetails& details) {
@@ -206,6 +211,9 @@ void PhoneLink::run() {
                 state_.lost = true;
                 push_event(ONLOOKER_LINK_LOST, false, state_.headset);
             }
+            // A headset of an older version calls for as long as it runs.
+            // Quiet for the lost time, it is gone too.
+            if (state_.old_headset && steady_seconds() - last_old_ > tuning::kPhoneLostAfter) state_.old_headset = false;
         }
         pollfd fds[4] = {{control_dead ? -1 : control_.get(), POLLIN, 0},
                          {listener_dead ? -1 : listener_.get(), POLLIN, 0},
@@ -253,12 +261,15 @@ bool PhoneLink::receive_control() {
         size_t length = 0, again_length = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (is_version0(data, static_cast<size_t>(n))) {
-                state_.version0++;
+            if (is_older_version(data, static_cast<size_t>(n))) {
+                state_.old_version++;
+                state_.old_headset = true;
+                last_old_ = steady_seconds();
                 continue;
             }
             uint64_t sid = 0, number = 0;
-            if (!keys_.valid || !open_datagram(keys_.headset_control, data, static_cast<size_t>(n), sid, number, text)) {
+            if (!keys_.valid ||
+                !open_datagram(cipher_, keys_.headset_control, data, static_cast<size_t>(n), sid, number, text)) {
                 state_.unopened++;
                 continue;
             }
@@ -336,7 +347,7 @@ bool PhoneLink::accept_video() {
             Fd refused(fd);
             return true;
         }
-        video_key_ = keys_.video;
+        video_keys_ = keys_;
     }
     prepare_stream(fd);
     // A new connection replaces the old one: the headset restarted its side.
@@ -370,7 +381,7 @@ void PhoneLink::read_video() {
         if (have_ < incoming_.size()) continue;
 
         if (reading_ == Reading::Start) {
-            if (!opener_.start(video_key_, incoming_.data())) {
+            if (!opener_.start(cipher_, video_keys_, incoming_.data())) {
                 close_video(true);
                 return;
             }
@@ -393,7 +404,7 @@ void PhoneLink::read_video() {
             continue;
         }
 
-        // A whole record: open it, then read the packet inside as version 0's.
+        // A whole record: open it, then read the packet inside.
         if (!opener_.open(incoming_.data(), incoming_.size(), packet_)) {
             close_video(true);
             return;

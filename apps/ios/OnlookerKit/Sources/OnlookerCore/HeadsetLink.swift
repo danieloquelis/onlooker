@@ -21,7 +21,9 @@ public final class HeadsetLink: @unchecked Sendable {
 
     /// `resumed`: a headset coming back to a kept pairing, whose first
     /// hello asks for no clean map (`onlooker_headset_link_create_resumed`).
-    public init(pairing: PairingCode, videoPort: Int = 0, resumed: Bool = false, now: Double) throws {
+    /// `cipher`: what encrypts the link.
+    public init(pairing: PairingCode, videoPort: Int = 0, resumed: Bool = false, cipher: LinkCipher = .system,
+                now: Double) throws {
         var info = onlooker_pair_info()
         CText.write(pairing.host, into: &info.host)
         CText.write(pairing.key, into: &info.key)
@@ -29,8 +31,10 @@ public final class HeadsetLink: @unchecked Sendable {
         info.size_mm = pairing.sizeMillimetres
         var made: OpaquePointer?
         let (status, message) = CText.withMessage { buffer, capacity in
-            resumed ? onlooker_headset_link_create_resumed(&info, Int32(videoPort), now, &made, buffer, capacity)
-                    : onlooker_headset_link_create(&info, Int32(videoPort), now, &made, buffer, capacity)
+            cipher.withCipher { cipher in
+                resumed ? onlooker_headset_link_create_resumed(&info, Int32(videoPort), now, cipher, &made, buffer, capacity)
+                        : onlooker_headset_link_create(&info, Int32(videoPort), now, cipher, &made, buffer, capacity)
+            }
         }
         try status.check(message)
         guard let made else { throw OnlookerError(ONLOOKER_ERROR_INTERNAL) }

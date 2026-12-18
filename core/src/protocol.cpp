@@ -1,6 +1,5 @@
 // The wire format of docs/PROTOCOL.md: the pairing URL, the control
-// messages and the video packet header. Version 1 seals these (link/secure);
-// what is inside is version 0's, with `v`, `w` and `bye` added.
+// messages and the video packet header. The link seals these (link/secure).
 
 #include <charconv>
 #include <cmath>
@@ -152,7 +151,7 @@ onlooker_status onlooker_pair_url_format(const onlooker_pair_info* info, char* b
         }
         s += "&s=";
         append_float(s, info->size_mm);
-        s += "&v=1";
+        s += "&v=" + std::to_string(ONLOOKER_PROTOCOL_VERSION);
         return deliver(s, buffer, capacity, written);
     });
 }
@@ -269,8 +268,10 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
 
 onlooker_status onlooker_encode_hello(int reset, char* buffer, size_t capacity, size_t* written) {
     return guarded([&] {
-        return deliver(reset ? "{\"t\":\"hello\",\"v\":1,\"reset\":true}" : "{\"t\":\"hello\",\"v\":1}", buffer,
-                       capacity, written);
+        std::string s = "{\"t\":\"hello\",\"v\":" + std::to_string(ONLOOKER_PROTOCOL_VERSION);
+        if (reset) s += ",\"reset\":true";
+        s += "}";
+        return deliver(s, buffer, capacity, written);
     });
 }
 
@@ -305,7 +306,7 @@ onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float
     if (!model || !lever_mm || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
     if (world && std::strlen(world) > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
-        std::string s = "{\"t\":\"info\",\"v\":1,\"model\":";
+        std::string s = "{\"t\":\"info\",\"v\":" + std::to_string(ONLOOKER_PROTOCOL_VERSION) + ",\"model\":";
         onlooker::json::append_string(s, model);
         s += ",\"qrMM\":";
         append_float(s, qr_mm);

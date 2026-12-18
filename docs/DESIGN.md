@@ -400,15 +400,24 @@ Windows). One handle per side, each with one thread of its own:
   handles: the headset's frame loop takes messages while its encoder thread
   sends video.
 - The link is encrypted with keys made from the QR's `k` (PROTOCOL.md,
-  "Version 1"), using Monocypher, built into the core.
+  "Version 2"). The keys, the nonces, the framing and the check for
+  repeats are the core's, the same on every device. The cipher under them
+  is two standard pieces, ChaCha20-Poly1305 and HKDF with SHA-512, behind
+  three functions that a link is made with (`onlooker_cipher`). A wrapper
+  that passes none gets the core's own, from Monocypher: the Unity package
+  does. A wrapper whose platform wants its own encryption used hands those
+  three functions in and builds the core without Monocypher: the iPhone
+  app does, with CryptoKit, so it holds no encryption code of its own.
+  Any library that has the two standard pieces fits, and the two sides
+  need not use the same one.
 
 Tested in `core/tests/test_link.cpp` on the loopback address, also under
 the address, undefined-behaviour and thread sanitizers.
 
 ### Session
 
-Protocol version 1 has a lost link and `bye` on both sides (PROTOCOL.md,
-"Version 1"). What the phone shows is one stage, worked out by the core
+The protocol has a lost link and `bye` on both sides (PROTOCOL.md,
+"Version 2"). What the phone shows is one stage, worked out by the core
 from facts (`onlooker_phone_stage_of`; PROTOCOL.md, "What the phone
 shows"); the screen shows the stage and decides nothing.
 
@@ -529,8 +538,9 @@ All of it is in `core/include/onlooker/onlooker.h`:
 
 Ground rules for the build:
 
-- One piece of third-party code: Monocypher (one C file, BSD or CC0), for
-  the link's encryption, in `core/third_party/`. The JSON reader and the
+- One piece of third-party code: Monocypher (two C files, BSD or CC0), the
+  core's own cipher for the link, in `core/third_party/`. A build can
+  leave it out (`ONLOOKER_BUILTIN_CIPHER`). The JSON reader and the
   test runner are a few hundred lines in the tree; nothing is fetched.
 - Numbers are read with `strtod_l` in the C locale and written with
   `std::to_chars`, so a decimal comma never reaches the wire.

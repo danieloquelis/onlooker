@@ -1,5 +1,5 @@
 /// The key in the pairing code: the headset and phone make their cipher keys
-/// from it (PROTOCOL.md, "Version 1"). 16 letters and digits from the
+/// from it (PROTOCOL.md, "Version 2"). 16 letters and digits from the
 /// system's random source, about 83 bits.
 public enum SessionKey {
     public static func make(length: Int = 16) -> String {

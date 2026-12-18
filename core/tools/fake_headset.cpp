@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     double seconds = 20, hz = 72, lead = 0.040;
     bool sound = false;
     int control_port = ONLOOKER_CONTROL_PORT, video_port = 0;
-    std::string key = ONLOOKER_STAND_IN_KEY;   // the QR's `k` (PROTOCOL.md, "Version 1")
+    std::string key = ONLOOKER_STAND_IN_KEY;   // the QR's `k` (PROTOCOL.md, "Version 2")
     for (int i = 3; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     pair.size_mm = 50;
     char message[256];
     onlooker_headset_link* link = nullptr;
-    if (onlooker_headset_link_create(&pair, video_port, clock_now(), &link, message, sizeof message) != ONLOOKER_OK) {
+    if (onlooker_headset_link_create(&pair, video_port, clock_now(), nullptr, &link, message, sizeof message) != ONLOOKER_OK) {
         std::fprintf(stderr, "cannot reach the phone: %s\n", message);
         return 1;
     }

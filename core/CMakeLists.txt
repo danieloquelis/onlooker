@@ -18,6 +18,7 @@ endif()
 option(ONLOOKER_TESTS "Build the tests and the replay tool" ${PROJECT_IS_TOP_LEVEL})
 option(ONLOOKER_TOOLS "Build the device tools (the encoder check on Android)" OFF)
 option(ONLOOKER_SHARED "Also build libonlooker as a shared library (for Unity on Android)" OFF)
+option(ONLOOKER_BUILTIN_CIPHER "Build the core's own cipher (Monocypher). Off: every link is handed its platform's" ON)
 
 add_library(onlooker STATIC
     src/aligner.cpp
@@ -42,9 +43,19 @@ add_library(onlooker STATIC
     src/video_api.cpp
 )
 
-# The cipher (src/link/secure.cpp), as it comes: third_party/monocypher.
-target_sources(onlooker PRIVATE third_party/monocypher/monocypher.c)
-set_source_files_properties(third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
+# The link's cipher (onlooker_cipher). The core's own is Monocypher, as it
+# comes: third_party/monocypher. A build without it holds no encryption code
+# at all, and its wrapper hands each link the platform's.
+if(ONLOOKER_BUILTIN_CIPHER)
+    target_sources(onlooker PRIVATE
+        src/link/cipher_monocypher.cpp
+        third_party/monocypher/monocypher.c
+        third_party/monocypher/monocypher-ed25519.c)
+    set_source_files_properties(third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+        PROPERTIES COMPILE_OPTIONS "-w")
+else()
+    target_sources(onlooker PRIVATE src/link/cipher_none.cpp)
+endif()
 
 # The video backends: one per OS, each behind its interface in src/video.
 if(APPLE)

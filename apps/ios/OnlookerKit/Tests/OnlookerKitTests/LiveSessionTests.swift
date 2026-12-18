@@ -183,6 +183,23 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
     return nil
 }
 
+/// What a headset of protocol version 1 sends: its marker, then bytes this
+/// version cannot open.
+private func sendVersion1Datagram(to port: Int) {
+    let fd = socket(AF_INET, SOCK_DGRAM, 0)
+    defer { close(fd) }
+    var to = sockaddr_in()
+    to.sin_family = sa_family_t(AF_INET)
+    to.sin_port = in_port_t(port).bigEndian
+    to.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let bytes = Array("OLC1".utf8) + [UInt8](repeating: 0, count: 76)
+    _ = withUnsafePointer(to: &to) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            sendto(fd, bytes, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+}
+
 @Suite(.serialized) struct LiveSessionTests {
     @Test func picturesArriveAndRecord() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -202,7 +219,7 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
         #expect(sink.shown.load(ordering: .relaxed) > 5)
 
         let code = PairingCode(host: "127.0.0.1", port: 48_810, key: "k", sizeMillimetres: 50)
-        let headset = try HeadsetLink(pairing: code, videoPort: 48_811, now: PhoneClock.now)
+        let headset = try HeadsetLink(pairing: code, videoPort: 48_811, cipher: .builtin, now: PhoneClock.now)
         var opened = false
         for _ in 0..<200 where !opened {
             try headset.drainMessages(now: PhoneClock.now)
@@ -289,7 +306,7 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
         session.start()
         defer { session.stop() }
         let code = PairingCode(host: "127.0.0.1", port: 48_830, key: "k", sizeMillimetres: 50)
-        let headset = try HeadsetLink(pairing: code, videoPort: 48_831, now: PhoneClock.now)
+        let headset = try HeadsetLink(pairing: code, videoPort: 48_831, cipher: .builtin, now: PhoneClock.now)
         /// Waits up to three seconds for the headset's side to say so.
         func headsetSays(_ wanted: @escaping (HeadsetLink.State) -> Bool) async throws -> Bool {
             for _ in 0..<300 {
@@ -356,7 +373,7 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
         session.start()
         defer { session.stop() }
         let code = PairingCode(host: "127.0.0.1", port: port, key: "k", sizeMillimetres: 50)
-        let headset = try HeadsetLink(pairing: code, videoPort: port + 1, now: PhoneClock.now)
+        let headset = try HeadsetLink(pairing: code, videoPort: port + 1, cipher: .builtin, now: PhoneClock.now)
         var poses = 0, keys = 0
         let began = PhoneClock.now
         while PhoneClock.now - began < 2 {
@@ -393,7 +410,7 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
 
     private func comingBack(to port: Int) throws -> HeadsetLink {
         try HeadsetLink(pairing: PairingCode(host: "127.0.0.1", port: port, key: "k", sizeMillimetres: 50),
-                        videoPort: port + 1, resumed: true, now: PhoneClock.now)
+                        videoPort: port + 1, resumed: true, cipher: .builtin, now: PhoneClock.now)
     }
 
     /// The app starts again with a kept pairing: the same key, the kept
@@ -656,6 +673,21 @@ private func status(_ statuses: inout AsyncStream<LiveStatus>.Iterator, within s
         #expect(try await status(&statuses, within: 3) { $0.stage == .code } != nil)
         try await Task.sleep(for: .milliseconds(200))
         #expect(keeper.load()?.world == nil && keeper.load()?.key == "k")
+    }
+
+    /// A headset whose package speaks an older version: the status says so
+    /// for as long as it calls, whatever the stage, and no longer.
+    @Test func aHeadsetOfAnOlderVersionIsSaid() async throws {
+        let session = try keptSession(camera: FakeCamera(), keeper: PairingInMemory(), port: 48_870)
+        var statuses = session.statuses.makeAsyncIterator()
+        session.start()
+        defer { session.stop() }
+        #expect(try await status(&statuses, within: 2) { $0.stage == .code && !$0.headsetNeedsUpdate } != nil)
+        let calling = { sendVersion1Datagram(to: 48_870) }
+        let said = try await status(&statuses, within: 3, pump: calling) { $0.headsetNeedsUpdate }
+        #expect(said?.stage == .code)
+        // Quiet for the link's lost time, it is gone.
+        #expect(try await status(&statuses, within: 6) { !$0.headsetNeedsUpdate } != nil)
     }
 
     @Test func photoOfThePicture() async throws {

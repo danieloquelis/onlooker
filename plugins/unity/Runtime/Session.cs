@@ -213,8 +213,8 @@ namespace Onlooker
             IntPtr made;
             Status status;
             fixed (byte* m = message)
-                status = resumed ? Native.onlooker_headset_link_create_resumed(&info, 0, Now, &made, m, (UIntPtr)message.Length)
-                                 : Native.onlooker_headset_link_create(&info, 0, Now, &made, m, (UIntPtr)message.Length);
+                status = resumed ? Native.onlooker_headset_link_create_resumed(&info, 0, Now, IntPtr.Zero, &made, m, (UIntPtr)message.Length)
+                                 : Native.onlooker_headset_link_create(&info, 0, Now, IntPtr.Zero, &made, m, (UIntPtr)message.Length);
             if (status != Status.Ok)
             {
                 fixed (byte* m = message) Log.Error($"cannot reach the phone at {to}: {Native.Text(m, message.Length)}");
@@ -693,10 +693,10 @@ namespace Onlooker
         {
             HeadsetLinkState s;
             Native.onlooker_headset_link_get_state(link, &s);
-            if (s.version0 > 0 && !toldOld)
+            if (s.old_version > 0 && !toldOld)
             {
                 toldOld = true;
-                Log.Error("the phone's app speaks protocol version 0: update it");
+                Log.Error("the phone's app speaks an older protocol version: update it");
             }
             if (s.bye != 0 && s.bye_forget != 0)
             {

@@ -171,7 +171,7 @@ constexpr double kSoundMixWait = 0.5;          // seconds
 constexpr int kMaxDatagram = 4096;
 // The thread wakes at least this often, with nothing to do.
 constexpr double kLinkIdle = 0.1;              // seconds
-// Version 1 (PROTOCOL.md, "Losing the link"). The headset calls the phone
+// PROTOCOL.md, "Losing the link". The headset calls the phone
 // lost after this long without a message from it that opens: it sends 60
 // poses a second. Chosen, not measured.
 constexpr double kHeadsetLostAfter = 2.0;      // seconds

@@ -93,6 +93,13 @@ cmake -S core -B core/build-ios -G Xcode -DONLOOKER_TESTS=OFF \
 cmake --build core/build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
 ```
 
+The core's own cipher is a build option, `ONLOOKER_BUILTIN_CIPHER`, on
+unless turned off. Off, the library holds no encryption code, and every
+link must be handed a cipher (`onlooker_cipher` in the header; PROTOCOL.md,
+"Keys and the cipher"). The iPhone's library is built that way
+(`apps/ios/scripts/build_core.sh`, which stops if Monocypher is still in
+it): the app hands its links Apple's.
+
 A run under the address and undefined-behaviour sanitizers:
 
 ```sh
@@ -352,7 +359,7 @@ README's version badge reads the newest `v` tag by itself.
 
 The package's version and the iPhone app's are not tied: each moves on its
 own. What both sides must share is the protocol version (`v`, PROTOCOL.md,
-"Version 1"); a change to it needs a new package and a new app together.
+"Version 2"); a change to it needs a new package and a new app together.
 
 To try a release before tagging, pack it into a local bare repository
 shaped like the `upm` branch and add it with
@@ -393,7 +400,7 @@ rest is a Swift package (`OnlookerKit`) and the app.
 ```sh
 cd apps/ios
 scripts/build_core.sh            # the core for phone, simulator and Mac, about 15 s
-(cd OnlookerKit && swift test)   # on the Mac, no devices: 54 tests, about 40 s
+(cd OnlookerKit && swift test)   # on the Mac, no devices: 63 tests, about 45 s
 xcodegen generate
 xcodebuild -project Onlooker.xcodeproj -scheme Onlooker -configuration Debug \
     -destination "id=<phone identifier>" -derivedDataPath build \
@@ -520,7 +527,9 @@ which opens one screen with made-up state and the iPhone 15 Pro's figures:
 `welcome`, `permissions`, `refused`, `unsupported`, `pair`, `pairCantSee`,
 `camera`, `photo`, `recording`, `lostPlace`, `library`, `settings`, and one
 for each stage of coming back (PROTOCOL.md, "What the phone shows"):
-`findingRoom`, `headsetAway`, `notLinedUp`, `connecting`. A made-up
+`findingRoom`, `headsetAway`, `notLinedUp`, `connecting`; and two for a
+headset whose package is too old, over the code and over another banner:
+`pairNeedsUpdate`, `needsUpdate`. A made-up
 camera picture goes through the real display layer, so the blur and the
 layout are what the phone shows.
 
@@ -572,7 +581,7 @@ core/build/onlooker_fake_headset 127.0.0.1 core/tests/data/headset-stream.olv --
 
 Both print a summary at the end. `--control` and `--video` change the ports.
 
-Version 1 encrypts with the QR's key (PROTOCOL.md, "Version 1"). The
+The link is encrypted with the QR's key (PROTOCOL.md, "Version 2"). The
 stand-ins and the package's test run (`--es onlooker_debug`) share a fixed
 key, `ONLOOKER_STAND_IN_KEY` in the core's header; `--key` gives the
 stand-ins another. The iPhone app makes its own key and keeps it; started
@@ -672,7 +681,7 @@ What the lines say:
 | Phone | `microphoneFormat` | The first block after the microphone starts or changes: its `rate`, `channels`, the time of its `first` sample, how many `samples` it has, and `latency`, what the system says the microphone's input latency is, in seconds (not taken off the times). `first` against the `microphone` line before it is how long the microphone took to start |
 | Phone | `record` | `soundRate` and `soundChannels`: the file's sound format (0: no source's was known when the recording began); `sources`, the choice; `microphone`, whether it was listening |
 | Phone | `recordEnd` | `soundSamples` written for each channel, at `soundRate` (short of the file's by up to half a second: written before the file closes); `soundDropped`, packets not written. For the headset's sound, in its own samples: `soundBreaks`, with the silence put in (`soundSilence`) and the samples left out (`soundSkipped`); `soundLate`, samples that came after their stretch was written. The same for the microphone: `microphoneBreaks`, `microphoneSilence`, `microphoneSkipped`, `microphoneLate` |
-| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background); `lost`, the headset gone quiet; `sessions`, headset sessions seen; `pairingWorld`, the world the headset says its alignment was made in (`pw`; `none`: it has no alignment), and `drawing`, whether it says its app is drawing (`dr`: `yes`, `no`, or `unknown` when it has not said); `unopened`, datagrams that did not open (no key); `version0`, plain datagrams from an app of an older version; `videoRefused`, video connections from an address that said no good hello |
+| Phone | `link` | `sound` packets read; `soundDropped` of them not taken in time; `reopened`, listening sockets that died and were made again (iOS takes them from an app that was in the background); `lost`, the headset gone quiet; `sessions`, headset sessions seen; `pairingWorld`, the world the headset says its alignment was made in (`pw`; `none`: it has no alignment), and `drawing`, whether it says its app is drawing (`dr`: `yes`, `no`, or `unknown` when it has not said); `unopened`, datagrams that did not open (no key); `oldVersion`, datagrams from an app of an older protocol version; `videoRefused`, video connections from an address that said no good hello |
 | Phone | `depth` | Once a second, when the camera was asked for people or depth: the person mask's size (`maskWidth`, `maskHeight`), the share of it that is a person (`personShare`), the phone's estimate of the people's distance in metres (`personDepth`, median); the scene depth's size, its value at the middle (`sceneCentre`), the shares the sensor is sure and half sure of (`sceneSure`, `sceneHalfSure`), and the sensor's distance where the mask says person (`sceneAtPeople`). -1 where there is none |
 | Phone | `tracking` | Each change in what ARKit says of its tracking and its map, as `state`: `limited.relocalizing, map extending` and the like |
 | Phone | `screen` | The stage, at each change (`shows`): `code`, `findingRoom`, `headsetAway`, `notLinedUp`, `connecting` or `receiving` (PROTOCOL.md, "What the phone shows"). The core works it out from the facts in the lines below; nothing else decides what the screen shows |
@@ -682,6 +691,7 @@ What the lines say:
 | Phone | `lookingAgain` | ARKit lost its place and looks for it in the same map (back from the background, mostly): finding the room again |
 | Phone | `keptMapDropped` | The person tapped "Pair again" while the phone was finding the room |
 | Phone | `world` | A new world was made, with its `id`: tracking started afresh, the record of the pairing dropped. The line before says why: `keptMapUnusable`, `keptMapDropped`, or `hello` with `reset`. With none of them, the camera was away with no headset lined up, so there was no place to find |
+| Phone | `oldHeadset` | At each change (`calling`): a headset of an older protocol version started calling, or has gone quiet. The screen says the headset needs an update while it calls |
 | Phone | `paired` | A headset's ping said its alignment is for this `world`: the pairing is on record from here, and the map is kept |
 | Phone | `bye` | The headset said it is closing; `forget`: it dropped its pairing, and so does the phone |
 | Phone | `returned` | The app is in front again after the background; the link is told to make its sockets again |

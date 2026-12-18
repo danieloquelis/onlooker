@@ -137,6 +137,8 @@ public final class LiveSession: @unchecked Sendable {
         var trackingDetail: String?
         /// The stage the last status said. Logged at each change.
         var shownStage: PhoneStage?
+        /// Whether the last status said a headset needs an update. Logged at each change.
+        var saidNeedsUpdate = false
         /// The person's choice: the headset is asked for its app's sound.
         var takesHeadsetSound = true
         /// The person's choice: pictures without the hands the headset draws.
@@ -922,6 +924,12 @@ public final class LiveSession: @unchecked Sendable {
                 saveMap(world: s.world)
             }
             status.headsetPairing = linkState?.headsetPairing
+            status.headsetNeedsUpdate = linkState?.oldHeadset ?? false
+            if status.headsetNeedsUpdate != s.saidNeedsUpdate {
+                s.saidNeedsUpdate = status.headsetNeedsUpdate
+                log.info("a headset of an older protocol version \(status.headsetNeedsUpdate ? "is calling" : "has gone quiet", privacy: .public)")
+                take?.write("oldHeadset", at: now, ["calling": status.headsetNeedsUpdate])
+            }
             if status.headsetPairing != s.headsetPairing {
                 s.headsetPairing = status.headsetPairing
                 if let p = status.headsetPairing {
@@ -951,11 +959,11 @@ public final class LiveSession: @unchecked Sendable {
                     "packets": linkState.videoPackets, "dropped": linkState.videoDropped,
                     "sound": linkState.soundPackets, "soundDropped": linkState.soundDropped,
                     "reopened": linkState.socketsReopened,
-                    // Version 1: a headset gone quiet, the headset sessions
-                    // seen, and what was refused (no key, version 0, video
+                    // A headset gone quiet, the headset sessions seen, and
+                    // what was refused (no key, an older version, video
                     // from an address that said no good hello).
                     "lost": linkState.lost, "sessions": linkState.headsetSessions,
-                    "unopened": linkState.unopened, "version0": linkState.version0,
+                    "unopened": linkState.unopened, "oldVersion": linkState.oldVersion,
                     "videoRefused": linkState.videoRefused,
                 ])
             }
