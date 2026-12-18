@@ -12,6 +12,9 @@ struct PairView<Leading: View, Trailing: View>: View {
     /// The camera has not tracked normally for a while: covered, or seeing
     /// too little to keep track of the phone.
     var cameraCantSee = false
+    /// A headset whose package is too old is calling: the notice takes the
+    /// place of the words above the code.
+    var headsetNeedsUpdate = false
     /// Closes the code when pairing again. Nil on first pairing: there is
     /// nothing to go back to.
     var done: (() -> Void)?
@@ -40,14 +43,20 @@ struct PairView<Leading: View, Trailing: View>: View {
                 }
                 .frame(height: 44)
 
-                Text("Look at this code with the headset")
-                    .font(.sectionTitle)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
-                Text("Hold the phone still, screen facing the headset.")
-                    .font(.detail)
-                    .foregroundStyle(Palette.ink2)
-                    .padding(.top, 8)
+                if headsetNeedsUpdate {
+                    NoticeBanner.headsetNeedsUpdate
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                } else {
+                    Text("Look at this code with the headset")
+                        .font(.sectionTitle)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 4)
+                    Text("Hold the phone still, screen facing the headset.")
+                        .font(.detail)
+                        .foregroundStyle(Palette.ink2)
+                        .padding(.top, 8)
+                }
 
                 Spacer()
 
@@ -55,6 +64,7 @@ struct PairView<Leading: View, Trailing: View>: View {
                     .padding(.bottom, Metrics.barBottomInset + Metrics.shutterSize + Self.statusGap)
             }
             .padding([.top, .horizontal], Metrics.screenPadding)
+            .animation(.smooth(duration: 0.3), value: headsetNeedsUpdate)
 
             // The hint takes the shutter's place, between the corners.
             HStack(spacing: 0) {
@@ -148,9 +158,11 @@ struct PairView<Leading: View, Trailing: View>: View {
 extension PairView where Leading == EmptyView, Trailing == EmptyView {
     /// Without the corner buttons (previews).
     init(status: LiveStatus, profile: PhoneProfile, localNetwork: Permissions.State,
-         cameraCantSee: Bool = false, done: (() -> Void)? = nil, linedUp: Bool = false) {
+         cameraCantSee: Bool = false, headsetNeedsUpdate: Bool = false, done: (() -> Void)? = nil,
+         linedUp: Bool = false) {
         self.init(status: status, profile: profile, localNetwork: localNetwork, cameraCantSee: cameraCantSee,
-                  done: done, linedUp: linedUp, leading: { EmptyView() }, trailing: { EmptyView() })
+                  headsetNeedsUpdate: headsetNeedsUpdate, done: done, linedUp: linedUp,
+                  leading: { EmptyView() }, trailing: { EmptyView() })
     }
 }
 
@@ -184,6 +196,12 @@ struct PulsingDot: View {
 
 #Preview("Camera can't see") {
     PairView(status: .preview(.waiting), profile: PhoneProfile.known[0], localNetwork: .allowed, cameraCantSee: true)
+        .foregroundStyle(Palette.ink)
+        .background(DemoScene().blur(radius: 12))
+}
+
+#Preview("Headset needs an update") {
+    PairView(status: .preview(.waiting), profile: PhoneProfile.known[0], localNetwork: .allowed, headsetNeedsUpdate: true)
         .foregroundStyle(Palette.ink)
         .background(DemoScene().blur(radius: 12))
 }

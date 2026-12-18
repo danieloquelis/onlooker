@@ -74,7 +74,7 @@ struct CameraModelTests {
         let model = try model()
         func shown(_ stage: PhoneStage) -> [Bool] {
             model.update(.preview(.connected(headset: "Headset"), stage: stage))
-            return [model.showsPairing, model.showsMark, model.showsHeadsetAway, model.showsNotLinedUp]
+            return [model.showsPairing, model.showsMark, model.notice == .headsetAway, model.notice == .notLinedUp]
         }
         #expect(shown(.code) == [true, false, false, false])
         #expect(shown(.findingRoom) == [false, true, false, false] && model.offersFreshStart)
@@ -85,7 +85,24 @@ struct CameraModelTests {
         // Asked for, the code covers them all.
         model.update(.preview(.connected(headset: "Headset"), stage: .headsetAway))
         model.pairAgain()
-        #expect(model.showsPairing && !model.showsHeadsetAway && !model.showsMark)
+        #expect(model.showsPairing && model.notice == nil && !model.showsMark)
+    }
+
+    /// A headset whose package is too old comes before every other notice,
+    /// and shows over the code too.
+    @Test func aHeadsetThatNeedsAnUpdateComesFirst() throws {
+        let model = try model()
+        for stage in [PhoneStage.code, .findingRoom, .connecting, .headsetAway, .notLinedUp, .receiving] {
+            model.update(.preview(.connected(headset: "Headset"), lostPlace: true, stage: stage, headsetNeedsUpdate: true))
+            #expect(model.notice == .headsetNeedsUpdate, "\(stage)")
+        }
+        #expect(!model.showsPairing)
+        model.pairAgain()
+        #expect(model.showsPairing && model.notice == .headsetNeedsUpdate)
+        // It goes when that headset does, and what was under it is back.
+        model.donePairingAgain()
+        model.update(.preview(.connected(headset: "Headset"), stage: .headsetAway))
+        #expect(model.notice == .headsetAway)
     }
 
     /// "Pair again" while finding the room gives the kept map up (the
@@ -138,9 +155,9 @@ struct CameraModelTests {
         let session = SilentSession()
         let model = try model(session)
         model.update(.preview(lostPlace: true))
-        #expect(model.showsLostPlace)
+        #expect(model.notice == .lostPlace)
         model.pairAgain()
-        #expect(!model.showsLostPlace)
+        #expect(model.notice != .lostPlace)
         #expect(session.dismissed == 1)
     }
 

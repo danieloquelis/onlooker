@@ -78,18 +78,34 @@ final class CameraModel {
     /// back; only asking to pair again does.
     var showsPairing: Bool { status.stage == .code || isPairingAgain }
 
-    /// The lost-place notice: a banner on the camera screen, never a sheet,
-    /// so it cannot stack on the library or settings.
-    var showsLostPlace: Bool { status.lostPlace && !showsPairing }
+    /// What a banner says. Banners, never sheets, so one cannot stack on
+    /// the library or settings.
+    enum Notice: Equatable {
+        /// A headset whose package is too old for this app is calling.
+        case headsetNeedsUpdate
+        /// The phone's tracking jumped: what is drawn may be off.
+        case lostPlace
+        /// The headset has no alignment for this world. The code only when
+        /// the person asks for it.
+        case notLinedUp
+        /// No headset is heard, or it is not drawing (off the wearer's
+        /// head, its app closed). Not a loading mark: nothing here is
+        /// working towards it.
+        case headsetAway
+    }
 
-    /// The headset has no alignment for this world: the same kind of
-    /// banner, and the code only when the person asks for it.
-    var showsNotLinedUp: Bool { status.stage == .notLinedUp && !showsPairing }
-
-    /// No headset is heard, or it is not drawing (off the wearer's head,
-    /// its app closed): a banner says so. Not a loading mark: nothing here
-    /// is working towards it.
-    var showsHeadsetAway: Bool { status.stage == .headsetAway && !showsPairing }
+    /// The one notice in view, if any: the first that fits. A headset that
+    /// needs an update comes before the rest and shows over the code too,
+    /// since nothing else can work with that headset. The others give way
+    /// to the code.
+    var notice: Notice? {
+        if status.headsetNeedsUpdate { return .headsetNeedsUpdate }
+        if showsPairing { return nil }
+        if status.lostPlace { return .lostPlace }
+        if status.stage == .notLinedUp { return .notLinedUp }
+        if status.stage == .headsetAway { return .headsetAway }
+        return nil
+    }
 
     /// The loading mark: the phone is finding the room, or all is in place
     /// and the first picture is on its way.
@@ -209,7 +225,7 @@ extension LiveStatus {
     /// `stage` nil: the pictures if they are arriving, else the code.
     static func preview(_ link: Link = .receiving(headset: "Headset"), recording: Recording? = nil,
                         lostPlace: Bool = false, tracking: TrackingState = .normal,
-                        stage: PhoneStage? = nil) -> LiveStatus {
+                        stage: PhoneStage? = nil, headsetNeedsUpdate: Bool = false) -> LiveStatus {
         var status = LiveStatus()
         status.link = link
         status.pairingURL = "onlooker://pair?h=192.0.2.1&p=47800&k=preview&s=50"
@@ -219,6 +235,7 @@ extension LiveStatus {
         status.recording = recording
         status.stage = stage ?? (link.isReceiving ? .receiving : .code)
         status.lostPlace = lostPlace
+        status.headsetNeedsUpdate = headsetNeedsUpdate
         return status
     }
 }

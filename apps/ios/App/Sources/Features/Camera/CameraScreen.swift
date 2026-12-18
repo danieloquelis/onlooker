@@ -38,7 +38,7 @@ struct CameraScreen: View {
                 // The library and settings stay in reach while pairing, at
                 // their places on the camera bar.
                 PairView(status: model.status, profile: profile, localNetwork: permissions.localNetwork,
-                         cameraCantSee: model.cameraCantSee,
+                         cameraCantSee: model.cameraCantSee, headsetNeedsUpdate: model.notice == .headsetNeedsUpdate,
                          done: model.isPairingAgain && model.status.stage != .code ? { model.donePairingAgain() } : nil,
                          linedUp: model.linedUp) {
                     LastItemButton(item: model.lastItem, library: model.library) { showsLibrary = true }
@@ -100,21 +100,8 @@ struct CameraScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
             }
-            if model.showsLostPlace {
-                PairAgainBanner(title: "Lost its place", message: "Content may be off. Pair again to fix it.",
-                                pairAgain: { model.pairAgain() }, dismiss: { model.keepFilming() })
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            } else if model.showsNotLinedUp {
-                PairAgainBanner(title: "Not lined up", message: "The headset needs to see the code again.",
-                                pairAgain: { model.pairAgain() })
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            } else if model.showsHeadsetAway {
-                PairAgainBanner(title: "Headset away", message: "Put it on, or open its app.",
-                                pairAgain: { model.pairAgain() })
+            if let notice = model.notice {
+                banner(for: notice)
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -148,11 +135,25 @@ struct CameraScreen: View {
                       openSettings: { showsSettings = true },
                       shutter: { model.shutter(quality: quality) })
         }
-        .animation(.smooth(duration: 0.3), value: model.showsLostPlace)
-        .animation(.smooth(duration: 0.3), value: model.showsNotLinedUp)
-        .animation(.smooth(duration: 0.3), value: model.showsHeadsetAway)
+        .animation(.smooth(duration: 0.3), value: model.notice)
         .animation(.smooth(duration: 0.3), value: model.status.stage)
         .transition(.opacity)
+    }
+
+    private func banner(for notice: CameraModel.Notice) -> NoticeBanner {
+        switch notice {
+        case .headsetNeedsUpdate:
+            .headsetNeedsUpdate
+        case .lostPlace:
+            NoticeBanner(title: "Lost its place", message: "Content may be off. Pair again to fix it.",
+                         pairAgain: { model.pairAgain() }, dismiss: { model.keepFilming() })
+        case .notLinedUp:
+            NoticeBanner(title: "Not lined up", message: "The headset needs to see the code again.",
+                         pairAgain: { model.pairAgain() })
+        case .headsetAway:
+            NoticeBanner(title: "Headset away", message: "Put it on, or open its app.",
+                         pairAgain: { model.pairAgain() })
+        }
     }
 }
 
@@ -353,51 +354,6 @@ private struct LastItemButton: View {
     }
 }
 
-/// The phone jumped in its tracking: what is drawn may be off. A banner
-/// under the top bar, so filming, the library and settings go on.
-private struct PairAgainBanner: View {
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey
-    let pairAgain: () -> Void
-    /// Nil where keeping on without pairing again makes no sense.
-    var dismiss: (() -> Void)?
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Tile(glyph: .alert, tone: .warn, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.outfit(15, .semibold)).lineLimit(1)
-                Text(message)
-                    .font(.detail)
-                    .foregroundStyle(Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            Button("Pair again", action: pairAgain)
-                .font(.outfit(15, .semibold))
-                .foregroundStyle(Palette.ink)
-                .buttonStyle(.plain)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(.white.opacity(0.16), in: Capsule())
-            if let dismiss {
-                Button(action: dismiss) {
-                    Glyph.close.view(size: 14).foregroundStyle(Palette.ink2).frame(width: 28, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Keep filming")
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .padding(.vertical, 10)
-        .foregroundStyle(Palette.ink)
-        .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityElement(children: .contain)
-    }
-}
-
 // MARK: previews
 
 @MainActor private func previewScreen(_ status: LiveStatus) -> some View {
@@ -413,4 +369,5 @@ private struct PairAgainBanner: View {
 #Preview("Camera") { previewScreen(.preview()) }
 #Preview("Recording") { previewScreen(.preview(recording: .init(seconds: 42, dropped: 3))) }
 #Preview("Lost its place") { previewScreen(.preview(lostPlace: true)) }
+#Preview("Headset needs an update") { previewScreen(.preview(.waiting, stage: .headsetAway, headsetNeedsUpdate: true)) }
 #Preview("Pairing") { previewScreen(.preview(.waiting)) }

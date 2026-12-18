@@ -10,6 +10,8 @@ enum Demo: String, CaseIterable {
     case welcome, permissions, refused, unsupported, pair, pairCantSee, camera, photo, recording, lostPlace
     /// One for each stage that is not the code or the pictures (PROTOCOL.md, "What the phone shows").
     case findingRoom, headsetAway, notLinedUp, connecting
+    /// A headset whose package is too old is calling: over the code, and over another notice.
+    case pairNeedsUpdate, needsUpdate
     case library, settings
 
     static var current: Demo? {
@@ -38,6 +40,8 @@ enum Demo: String, CaseIterable {
         case .headsetAway: .preview(.waiting, stage: .headsetAway)
         case .notLinedUp: .preview(.connected(headset: "Headset"), stage: .notLinedUp)
         case .connecting: .preview(.connected(headset: "Headset"), stage: .connecting)
+        case .pairNeedsUpdate: .preview(.waiting, headsetNeedsUpdate: true)
+        case .needsUpdate: .preview(.waiting, stage: .headsetAway, headsetNeedsUpdate: true)
         default: .preview()
         }
     }
