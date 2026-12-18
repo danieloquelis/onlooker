@@ -52,7 +52,7 @@ namespace Onlooker
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!Debug.isDebugBuild)
             {
-                // Release builds leave it out (DESIGN.md, "Settings": off by default).
+                // Release builds leave it out (DESIGN.md, "In someone else's app").
                 return;
             }
             var go = new GameObject("Onlooker") { hideFlags = HideFlags.HideInHierarchy };
@@ -116,7 +116,7 @@ namespace Onlooker
                 return;
             }
             // The Spatial Data permission is the wearer's to give (DESIGN.md,
-            // "The permission"). Without it there are no QR readings.
+            // "In someone else's app"). Without it there are no QR readings.
             if (!Permission.HasUserAuthorizedPermission(ScenePermission))
                 Permission.RequestUserPermission(ScenePermission);
             qr.Start();
@@ -213,8 +213,8 @@ namespace Onlooker
             IntPtr made;
             Status status;
             fixed (byte* m = message)
-                status = resumed ? Native.onlooker_headset_link_create_resumed(&info, 0, Now, &made, m, (UIntPtr)message.Length)
-                                 : Native.onlooker_headset_link_create(&info, 0, Now, &made, m, (UIntPtr)message.Length);
+                status = resumed ? Native.onlooker_headset_link_create_resumed(&info, 0, Now, IntPtr.Zero, &made, m, (UIntPtr)message.Length)
+                                 : Native.onlooker_headset_link_create(&info, 0, Now, IntPtr.Zero, &made, m, (UIntPtr)message.Length);
             if (status != Status.Ok)
             {
                 fixed (byte* m = message) Log.Error($"cannot reach the phone at {to}: {Native.Text(m, message.Length)}");
@@ -304,9 +304,9 @@ namespace Onlooker
         // spatial anchor does not. It goes on the floor under the head, and
         // only once the head is tracked: before that the head's pose is a
         // default, and an anchor made then lands somewhere else once tracking
-        // starts. A stand-in run pairs on the app's first frame and showed
-        // this (2026-12-12: the phone's view from above and too far away);
-        // a real pairing waits for a QR reading, so tracking is running.
+        // starts. A stand-in run pairs on the app's first frame and shows
+        // this (the phone's view from above and too far away); a real
+        // pairing waits for a QR reading, so tracking is running.
         void MakeRoom()
         {
             if (room != null || roomLoading || !OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head)) return;
@@ -341,7 +341,7 @@ namespace Onlooker
             }
         }
 
-        // Saved, so that it outlives the app (spike 6: saved in 0.08 s).
+        // Saved, so that it outlives the app (measured: saved in 0.08 s).
         void SaveRoom()
         {
             int mine = generation;
@@ -359,7 +359,8 @@ namespace Onlooker
             });
         }
 
-        // Spike 6: back in 0.1 s, within 0.55 cm and 0.43 degrees.
+        // Measured on a Quest 3: back in 0.1 s, within 0.55 cm and 0.43
+        // degrees.
         void LoadRoom(Guid id)
         {
             int mine = generation;
@@ -692,10 +693,10 @@ namespace Onlooker
         {
             HeadsetLinkState s;
             Native.onlooker_headset_link_get_state(link, &s);
-            if (s.version0 > 0 && !toldOld)
+            if (s.old_version > 0 && !toldOld)
             {
                 toldOld = true;
-                Log.Error("the phone's app speaks protocol version 0: update it");
+                Log.Error("the phone's app speaks an older protocol version: update it");
             }
             if (s.bye != 0 && s.bye_forget != 0)
             {

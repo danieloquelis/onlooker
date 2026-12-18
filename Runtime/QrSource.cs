@@ -1,6 +1,6 @@
 // QR readings on the Quest, from MR Utility Kit. The Core SDK's own route is
 // obsolete since SDK 210 ("The QR Code Detection API has moved to MRUK"), so
-// MR Utility Kit it is (DESIGN.md, "Not proven", item 2).
+// MR Utility Kit it is (DESIGN.md, "In someone else's app").
 //
 // MR Utility Kit allows one instance; a second destroys itself. So:
 // - If the app has one, borrow it: switch QR tracking on in its settings and
@@ -84,7 +84,7 @@ namespace Onlooker
         public delegate void Reading(MRUKTrackable code, string payload);
 
         // Every QR code tracked now. MR Utility Kit updates their poses about
-        // twice a second (spike 2), so a caller that wants new readings only
+        // twice a second, so a caller that wants new readings only
         // compares with what it saw last.
         public void ForEach(Reading each)
         {

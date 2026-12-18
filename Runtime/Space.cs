@@ -20,8 +20,9 @@ namespace Onlooker
 
         // MR Utility Kit gives a code x to the left as its reader sees it, y to
         // its top, z out of its face. The core wants x to the code's right: half
-        // a turn about the code's top. Proven by the replay of the spike logs,
-        // which makes exactly these steps (DESIGN.md, "The Quest adapter").
+        // a turn about the code's top. Proven by the replay of the recorded
+        // sessions, which makes exactly these steps (DESIGN.md, "The Quest
+        // adapter").
         static readonly Quaternion MrukToCore = new Quaternion(0f, 1f, 0f, 0f);
 
         public static void ToCore(Transform room, Vector3 world, float* out3)
