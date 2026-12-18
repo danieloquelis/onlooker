@@ -132,6 +132,35 @@ class PhoneLink private constructor(private var handle: Long) : AutoCloseable {
         return Packet(header, times)
     }
 
+    /** What the phone shows (onlooker_phone_stage). */
+    enum class Stage { CODE, FINDING_ROOM, HEADSET_AWAY, NOT_LINED_UP, CONNECTING, RECEIVING }
+
+    /**
+     * The stage for the link as it stands (PROTOCOL.md, "What the phone
+     * shows"). `paired`: the phone's own record that a headset has lined
+     * up with `world`. `pictures`: the headset's pictures are arriving.
+     */
+    fun stage(paired: Boolean, findingRoom: Boolean, pictures: Boolean, world: String): Stage =
+        Stage.entries.getOrElse(Native.phoneLinkStage(handle, paired, findingRoom, pictures, world)) { Stage.CODE }
+
+    /** A headset is there and its alignment was made in `world`. */
+    fun linedUp(world: String): Boolean = Native.phoneLinkLinedUp(handle, world)
+
+    /** One sound packet as the link gave it: 16 bits a sample, the channels taking turns. */
+    class Sound(val channels: Int, val rate: Int, val frames: Int, val timestamp: Double)
+
+    /**
+     * Takes the oldest sound packet not yet taken, its samples into `out`
+     * (a direct buffer, little-endian). Null if there is none. From one
+     * thread only.
+     */
+    fun nextSound(out: java.nio.ByteBuffer): Sound? {
+        val format = IntArray(3)
+        val timestamp = DoubleArray(1)
+        if (Native.phoneLinkNextSound(handle, format, timestamp, out) != OnlookerCore.OK) return null
+        return Sound(format[0], format[1], format[2], timestamp[0])
+    }
+
     override fun close() {
         if (handle != 0L) Native.phoneLinkDestroy(handle)
         handle = 0

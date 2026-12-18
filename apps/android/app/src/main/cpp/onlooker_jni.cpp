@@ -289,4 +289,116 @@ JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_pictureCorrection(JNIEn
     return status;
 }
 
+// The stage the phone shows (onlooker_phone_stage_of) for the link as it
+// stands, or -1 if the link gives no state.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkStage(JNIEnv* env, jobject, jlong link,
+                                                                        jboolean paired, jboolean finding_room,
+                                                                        jboolean pictures, jstring world) {
+    onlooker_phone_link_state s{};
+    if (onlooker_phone_link_get_state(handle<onlooker_phone_link>(link), &s) != ONLOOKER_OK) return -1;
+    onlooker_phone_facts facts{paired ? 1 : 0, finding_room ? 1 : 0, pictures ? 1 : 0};
+    const char* w = world ? env->GetStringUTFChars(world, nullptr) : nullptr;
+    jint stage = onlooker_phone_stage_of(&facts, &s, w ? w : "");
+    if (w) env->ReleaseStringUTFChars(world, w);
+    return stage;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_onlooker_app_core_Native_phoneLinkLinedUp(JNIEnv* env, jobject, jlong link,
+                                                                              jstring world) {
+    onlooker_phone_link_state s{};
+    if (!world || onlooker_phone_link_get_state(handle<onlooker_phone_link>(link), &s) != ONLOOKER_OK) return JNI_FALSE;
+    const char* w = env->GetStringUTFChars(world, nullptr);
+    jboolean lined = w && onlooker_phone_lined_up(&s, w) ? JNI_TRUE : JNI_FALSE;
+    if (w) env->ReleaseStringUTFChars(world, w);
+    return lined;
+}
+
+// Takes the link's oldest sound packet. `format` gets channels, rate and the
+// samples for each channel; `timestamp` the moment its first sample is
+// played; `out`, a direct buffer, the samples. ONLOOKER_ERROR_BUFFER if
+// `out` is too small: the packet is gone then.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkNextSound(JNIEnv* env, jobject, jlong link,
+                                                                            jintArray format, jdoubleArray timestamp,
+                                                                            jobject out) {
+    if (!format || !timestamp || !out || env->GetArrayLength(format) < 3 || env->GetArrayLength(timestamp) < 1)
+        return ONLOOKER_ERROR_ARGUMENT;
+    onlooker_sound_header h{};
+    const uint8_t* payload = nullptr;
+    onlooker_status status = onlooker_phone_link_next_sound(handle<onlooker_phone_link>(link), &h, &payload);
+    if (status != ONLOOKER_OK) return status;
+    auto* to = static_cast<uint8_t*>(env->GetDirectBufferAddress(out));
+    if (!to || static_cast<uint64_t>(env->GetDirectBufferCapacity(out)) < h.payload_size) return ONLOOKER_ERROR_BUFFER;
+    std::memcpy(to, payload, h.payload_size);
+    const jint values[3] = {h.channels, h.rate, static_cast<jint>(h.payload_size / (2u * static_cast<unsigned>(h.channels)))};
+    env->SetIntArrayRegion(format, 0, 3, values);
+    env->SetDoubleArrayRegion(timestamp, 0, 1, &h.timestamp);
+    return ONLOOKER_OK;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_onlooker_app_core_Native_soundTrackCreate(JNIEnv*, jobject, jdouble zero, jint rate) {
+    onlooker_sound_track* track = nullptr;
+    if (onlooker_sound_track_create(zero, rate, &track) != ONLOOKER_OK) return 0;
+    return reinterpret_cast<jlong>(track);
+}
+
+JNIEXPORT void JNICALL Java_dev_onlooker_app_core_Native_soundTrackDestroy(JNIEnv*, jobject, jlong track) {
+    if (track) onlooker_sound_track_destroy(handle<onlooker_sound_track>(track));
+}
+
+// `out` gets the position, the silence to write first and the samples to skip.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_soundTrackPlace(JNIEnv* env, jobject, jlong track,
+                                                                         jdouble timestamp, jint samples,
+                                                                         jlongArray out) {
+    if (!out || env->GetArrayLength(out) < 3) return ONLOOKER_ERROR_ARGUMENT;
+    int64_t position = 0;
+    int silence = 0, skip = 0;
+    onlooker_status status =
+        onlooker_sound_track_place(handle<onlooker_sound_track>(track), timestamp, samples, &position, &silence, &skip);
+    if (status != ONLOOKER_OK) return status;
+    const jlong values[3] = {static_cast<jlong>(position), silence, skip};
+    env->SetLongArrayRegion(out, 0, 3, values);
+    return ONLOOKER_OK;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_onlooker_app_core_Native_soundMixCreate(JNIEnv*, jobject, jint rate, jint channels,
+                                                                         jint sources) {
+    onlooker_sound_mix* mix = nullptr;
+    if (onlooker_sound_mix_create(rate, channels, sources, &mix) != ONLOOKER_OK) return 0;
+    return reinterpret_cast<jlong>(mix);
+}
+
+JNIEXPORT void JNICALL Java_dev_onlooker_app_core_Native_soundMixDestroy(JNIEnv*, jobject, jlong mix) {
+    if (mix) onlooker_sound_mix_destroy(handle<onlooker_sound_mix>(mix));
+}
+
+// Returns how many of the samples were left out as late, or -1 on an error.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_soundMixAdd(JNIEnv* env, jobject, jlong mix, jint source,
+                                                                     jshortArray samples, jint frames, jint channels) {
+    if (!samples || frames < 0 || env->GetArrayLength(samples) < frames * channels) return -1;
+    jshort* from = env->GetShortArrayElements(samples, nullptr);
+    int late = 0;
+    onlooker_status status = onlooker_sound_mix_add(handle<onlooker_sound_mix>(mix), source, from, frames, channels, &late);
+    env->ReleaseShortArrayElements(samples, from, JNI_ABORT);
+    return status == ONLOOKER_OK ? late : -1;
+}
+
+// Returns the samples moved to `out` for each channel, 0 if none is
+// finished, -1 on an error. `position` gets where the first goes.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_soundMixTake(JNIEnv* env, jobject, jlong mix, jboolean all,
+                                                                      jshortArray out, jint capacity,
+                                                                      jlongArray position) {
+    if (!out || !position || env->GetArrayLength(position) < 1) return -1;
+    jshort* to = env->GetShortArrayElements(out, nullptr);
+    int64_t at = 0;
+    int frames = 0;
+    onlooker_status status =
+        onlooker_sound_mix_take(handle<onlooker_sound_mix>(mix), all ? 1 : 0, to, capacity, &at, &frames);
+    env->ReleaseShortArrayElements(out, to, 0);
+    if (status == ONLOOKER_NO_RESULT) return 0;
+    if (status != ONLOOKER_OK) return -1;
+    const jlong where = static_cast<jlong>(at);
+    env->SetLongArrayRegion(position, 0, 1, &where);
+    return frames;
+}
+
 }  // extern "C"

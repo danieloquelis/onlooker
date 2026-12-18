@@ -5,6 +5,8 @@ composeBom = "2025.06.00"
 activityCompose = "1.10.1"
 arcore = "1.58.0"
 zxing = "3.5.3"
+media3 = "1.11.1"
+junit = "4.13.2"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -14,6 +16,8 @@ androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 arcore = { module = "com.google.ar:core", version.ref = "arcore" }
+media3-muxer = { module = "androidx.media3:media3-muxer", version.ref = "media3" }
+junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

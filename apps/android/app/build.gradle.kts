@@ -66,4 +66,6 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.arcore)
     implementation(libs.zxing.core)
+    implementation(libs.media3.muxer)
+    testImplementation(libs.junit)
 }

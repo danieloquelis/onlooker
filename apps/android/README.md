@@ -18,10 +18,16 @@ app/
     core/OnlookerCore.kt                the core's version, and the JNI functions
     core/PhoneLink.kt                   the phone's side of the link
     core/VideoDecoder.kt                the decoder and its frames
-    MainActivity.kt                     the one screen: the pairing code
-    pairing/                            the code, the key, the phone's address, the phone models, the poses
+    MainActivity.kt                     the screens, wired to the session
+    session/                            one run of the app: what it keeps, its state for the screen, the take log
+    pairing/                            the key, the phone's address, the phone models, the poses
     tracking/                           the tracker (ARCore) and the phone's clock
     picture/                            the headset's pictures: decoding them, and putting them over the camera's images
+    recording/                          the video file, and photos
+    sound/                              the headset's sound and the microphone, placed and mixed for a file
+    media/                              the photos and videos kept in the app
+    ui/                                 the look (colours, typeface, glass, the tile) and each screen
+  src/test/                             tests of the app's own rules, run on the computer
     check/                              the link check
     experiment/                         the ARCore experiment
 ```
@@ -56,15 +62,14 @@ onlooker.cxxDir=<a short folder>
 
 ## The pairing screen
 
-`MainActivity` shows the pairing code (docs/PROTOCOL.md, "The pairing QR")
-upright at the centre of the display, and listens on the protocol's ports
-while it is in front.
+The pairing code (docs/PROTOCOL.md, "The pairing QR") is drawn upright at
+the centre of the display, over the camera's image, dimmed.
 
 - The text is the core's (`onlooker_pair_url_format`): the phone's IPv4
   address on its Wi-Fi network, the control port, a key and the size. The
   code is drawn again when the address changes. Off Wi-Fi there is no code.
-- The key is 16 letters and digits from the system's random source. A new
-  one is made each time the screen comes to the front. It is not kept.
+- The key is 16 letters and digits from the system's random source. It is
+  made once and kept while the app is installed ("Keeping a pairing").
 - The code is 50 mm wide. The pixels for that come from the display's
   width in millimetres, which the phone model's profile has. Each module's
   edges fall on whole pixels.
@@ -72,11 +77,187 @@ while it is in front.
 - `pairing/PhoneProfile.kt` has, for each phone model, the display's width
   and where the back lens is from the centre of the display: the lever the
   headset needs. Both are measured by hand. A model that is not listed
-  shows no code and answers no headset, and the screen says so. The Galaxy
-  S24 is the one model listed.
+  answers no headset, and the app says the phone isn't supported yet. The
+  Galaxy S24 is the one model listed.
+- The line under the code follows the headset (`ui/UiState.kt`,
+  `PairingState.status`): "Looking for the headset", "Headset found · hold
+  still", "Lining up · hold still" while the headset's pings say so, and
+  "Lined up". "The camera can't see enough" shows when the tracker has not
+  tracked for 2 seconds without a break, and "Join a Wi-Fi network" off
+  Wi-Fi.
+- The code goes by itself: the first time when the headset's alignment is
+  in the phone's world, and after "Pair again" when the headset's count of
+  locks has gone up, one second after "Lined up" shows. Done closes it for
+  a headset that does not count its locks.
 
-A debug build writes the code's text and where the code was drawn to the
-log under `OnlookerPair`. The text has the key in it.
+A debug build writes the code's text to the log under `OnlookerPair`. The
+text has the key in it.
+
+## The screens
+
+They follow the iPhone app's (apps/ios/DESIGN.md), with its words.
+
+- **Welcome**, then **Permissions**: a card for the camera and one for the
+  microphone, each saying what it is for. Continue waits for the camera
+  only. Android asks nothing for the local network, and saving to the
+  gallery needs no permission.
+- **No camera access**, when the camera was refused: what to do, and a
+  button to the app's page in the system's settings.
+- **The camera**: the picture fills the screen. On top, the headset pill
+  (green dot while pictures come, amber otherwise; a tap pairs again) and
+  pictures a second with their delay. One banner at most: "Lost its
+  place" when the tracker has corrected its map since the headset lined
+  up, "Not lined up", or "Headset away" when no headset is heard, or it
+  said goodbye, or it says it is not drawing. Which one comes from the
+  core's rule (`onlooker_phone_stage_of`). At the bottom, PHOTO / VIDEO,
+  the last item, the shutter and settings. While recording: the time, and
+  "Recording · N dropped" when pictures were dropped.
+- **Settings**: the headset's state and Pair again, quality, sound, what is
+  allowed, and versions with the licences' names.
+- **Library** and its viewer: "The library".
+
+The look is in `ui/theme/`: one background and one brand colour, the
+Outfit typeface (SIL Open Font License, `res/raw/outfit_ofl.txt`), the
+tile icon, and glass. Glass here is a see-through fill with a light edge,
+not a blur: Android does not blur a camera view behind a panel.
+
+## Keeping a pairing
+
+- The key is kept in the app's private storage, so a headset that has it
+  finds the phone again.
+- The session (`session/LiveSession.kt`) lives as long as the app's
+  process. When the app goes to the back it says `bye` (the headset shows
+  the link lost at once and keeps its pairing), the tracker pauses, and the
+  link keeps listening. When it comes back the sockets are made again and
+  the tracker resumes in the same world, so no scan is needed. While the
+  tracker finds its place again the screen shows a waiting mark and Pair
+  again.
+- The tracker's map is not kept between runs: ARCore has no way to save
+  one on the phone. A new run of the app is a new world, and the headset
+  must see the code once.
+- A recording that is running when the app goes to the back is ended and
+  kept.
+
+### What it found on a Galaxy S24
+
+With the stand-in headset on the phone itself, the phone propped.
+
+| | Found |
+|---|---|
+| The app killed and started again, the stand-in still running with the old key | the stand-in is heard again, no new code read |
+| The app at the back for 5 and for 20 seconds, then in front | `bye` sent; the same world on return; pictures again 1.4 s after |
+| The tracker after the pause | tracks again in 0.5 s, in the same frame: the lens 20 mm from where it was |
+
+The lens's place wandered by 15 to 40 mm in that run without any pause,
+so 20 mm says the frame is the same one, not how exactly. Not checked:
+a headset's own answer to `bye` and to the phone's return, a longer
+time at the back, and the phone carried elsewhere meanwhile.
+
+## Recording and photos
+
+- The tracker's drawing thread hands each finished picture to
+  `recording/PictureSinks`: the headset's picture over its camera image,
+  or the camera image alone while no headset picture comes. One for each
+  key image, so 30 a second.
+- `TakeRecorder` draws it upright into a video encoder's surface, on the
+  drawing thread, since the picture is a texture there. Everything after
+  that is on the recorder's own thread: taking the encoder's output and
+  writing the file. The video is HEVC, the size the first picture's.
+- The file is a fragmented MP4 (Media3's `FragmentedMp4Muxer`), a
+  fragment a second, so what was written plays even if the app is killed.
+- A picture's time in the file is its camera image's time since the first
+  picture's. A picture that is not later than the last one written, or
+  that the encoder cannot take, is dropped and counted.
+- Quality: High is 20 Mbit/s, the iPhone app's number. Standard is
+  10 Mbit/s, chosen.
+- A photo is the next finished picture, read back and written as a JPEG
+  on a thread of its own. If none comes within a second there is no photo.
+- The drawing thread's OpenGL configuration is one a video encoder's
+  surface takes (`EGL_RECORDABLE_ANDROID`), and the recorder uses that
+  same one. With another the context cannot draw into the encoder.
+
+### What it found on a Galaxy S24
+
+With the stand-in headset on the phone itself, sending its recording's
+pictures and sound. Files were read with ffprobe and decoded whole with
+ffmpeg.
+
+| | Found | Mark | |
+|---|---|---|---|
+| Pictures in a 10 s recording | 301 in 10.2 s, none dropped | 95 in 100 of 30 a second | pass |
+| The file | HEVC, 810 by 1440, decodes with no error | decodes | pass |
+| Its sound, choice Both | AAC, 24000 Hz, 2 channels, 10.4 s, mean -25 dB | as long as the video within 0.5 s, not silent | pass |
+| Sound placed | no breaks, no late samples; 46 ms of silence at the start | | |
+| The app killed 6 s into a recording | the file plays: 5.1 s, 150 pictures, sound to 5.1 s | all but the last 2 s | pass |
+| Choice Phone | the headset stops sending sound; the file's sound is the microphone's, 48000 Hz | | |
+| A photo | a JPEG, 810 by 1440 | | |
+| Library | lists the files, filters, shows one, copies it to the gallery, deletes after asking | | |
+
+Not checked: a recording longer than 10 seconds, High quality, the
+microphone's timing against the picture, the two sources heard together,
+sharing to another app, and a recording across a headset's pause.
+
+## Sound
+
+- The phone tells the headset it takes sound (`snd` in `info`) when the
+  choice is Both or Headset. The headset's packets are taken on the
+  pictures' thread.
+- The microphone (`sound/PhoneMicrophone.kt`) listens while the app is in
+  front, the choice is Both or Phone, and it is allowed. Each block is
+  stamped with the system's time for its first sample, on the phone's clock.
+- A recording's sound (`sound/TakeSound.kt`) goes by the core: each source
+  is placed by its timestamps (`onlooker_sound_track`), with silence for a
+  hole, and the sources are added together (`onlooker_sound_mix`). Sound
+  from up to a second before the first picture is kept. The file's rate
+  and channels are the headset's if known when the recording starts, else
+  the microphone's; a source at another rate is converted by straight
+  lines between samples. The track is AAC.
+- A change of the choice is for the headset and the microphone at once, and
+  for a file from the next recording.
+
+## The library
+
+Photos and videos are files in the app's own `Media` folder, named
+`Onlooker-<date>-<time>`; there is no database. The library lists them
+newest first, all, photos or videos. The viewer shows one, and can share
+it (the other app gets that one file to read), copy it to the gallery
+(`Pictures/Onlooker` or `Movies/Onlooker`), or delete it after asking.
+
+## The take log
+
+Each run writes `take-<date>-<time>.jsonl` in the app's `Logs` folder
+(`Android/data/dev.onlooker.app/files/Logs`), one JSON object a line with
+`t` (the type) and `pt` (the phone's clock), as the headset's log has
+them. Each line goes to the file at once.
+
+| `t` | When | Fields |
+|---|---|---|
+| `start` | the run begins | `core`, `model`, `profile` |
+| `world` | a new tracking map | `id` |
+| `tracking` | the tracker starts or stops tracking | `state` |
+| `hello`, `lost`, `bye`, `videoOpen`, `videoClose` | the link's events | `reset`, `forget` |
+| `paired` | a headset has lined up with the phone's world | `world` |
+| `screen` | what the phone shows changes | `shows` |
+| `code` | the code comes or goes | `shown` |
+| `pairAgain` | the person asks to pair again | |
+| `link` | the link's state changes | the headset's pairing, locks, world and drawing, and the link's counts |
+| `counts` | every 5 seconds | frames, tracking, key frames, poses sent, epoch, jumps, shift, pictures |
+| `goodbye`, `returned` | the app goes to the back, comes to the front | |
+| `sound`, `microphone`, `microphoneFormat` | the sound choice, the microphone on or off, its format | |
+| `record`, `recordEnd` | a recording starts, ends | the file, the sound's format; dropped pictures and each source's breaks, silence, skipped and late samples |
+| `photo` | a photo was taken | `file` |
+
+There is no line for each picture.
+
+## Tests
+
+`./gradlew :app:testDebugUnitTest` runs the tests of the app's own rules
+on the computer, without a phone: the tracker's jumps and summed
+corrections, the camera hint, closing the code after pairing again, the
+top bar's numbers, the take log's lines, the pairing screen's status
+line, the sound held before a recording and the rate conversion. What
+needs the camera, the encoder, the screen or the core is checked on a
+phone.
 
 ### What it found on a Galaxy S24
 

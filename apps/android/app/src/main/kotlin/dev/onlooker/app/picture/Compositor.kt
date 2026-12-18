@@ -35,7 +35,10 @@ class Compositor {
 
     /** What `match` found for a picture's moment. */
     sealed class Match {
-        class Found(internal val image: Kept) : Match()
+        class Found(internal val image: Kept) : Match() {
+            /** The camera image's time, phone clock, seconds. */
+            val time: Double get() = image.time
+        }
         /** The moment is later than the newest image kept. */
         object Wait : Match()
         /** Too old to be kept still, or its key frame was never kept. */
@@ -71,6 +74,20 @@ class Compositor {
     private val matrix = FloatArray(9)
     private var placed = false
 
+    /** The result's texture and size; 0 until the first key image is kept. */
+    val resultTexture: Int get() = result?.texture ?: 0
+    val resultWidth: Int get() = width
+    val resultHeight: Int get() = height
+
+    /**
+     * Texture coordinates that show the result upright, for the corners
+     * bottom left, bottom right, top left, top right; and whether upright
+     * swaps width and height. The screen's own, without its cropping.
+     */
+    val upright = FloatArray(8)
+    var turned = false
+        private set
+
     /** The turn undone in the last picture composed, degrees. */
     var lastTurn = 0.0
         private set
@@ -100,6 +117,12 @@ class Compositor {
             frame.transformCoordinates2d(
                 Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, whole, Coordinates2d.TEXTURE_NORMALIZED, screenAt,
             )
+            // The screen shows a part of the image; each corner pushed out
+            // to the image's own corner shows all of it.
+            for (i in 0 until 8) upright[i] = if (screenAt.get(i) < 0.5f) 0f else 1f
+            // Along the bottom edge the image's second coordinate changes
+            // when the image lies on its side.
+            turned = upright[0] == upright[2]
         }
     }
 
@@ -176,6 +199,22 @@ class Compositor {
         quad(composeProgram, wholeAt)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
+
+    /** Copies a kept camera image into the result as it is: no headset picture comes. */
+    fun plain(match: Match.Found) {
+        val into = result ?: return
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, into.buffer)
+        GLES20.glViewport(0, 0, width, height)
+        GLES20.glUseProgram(showProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, match.image.texture)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(showProgram, "camera"), 0)
+        quad(showProgram, wholeAt)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+    }
+
+    /** The key image kept last, and its time; null if none. */
+    fun newestImage(): Match.Found? = kept.getOrNull(newest)?.takeIf { !it.time.isNaN() }?.let { Match.Found(it) }
 
     /** Draws the last composed picture to the screen. */
     fun showResult(viewWidth: Int, viewHeight: Int) {

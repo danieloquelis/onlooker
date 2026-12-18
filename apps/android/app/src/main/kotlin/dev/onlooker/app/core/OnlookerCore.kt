@@ -68,4 +68,15 @@ internal object Native {
     external fun frameCopy(frame: Long, luma: java.nio.ByteBuffer, chroma: java.nio.ByteBuffer): Int
     external fun frameRelease(frame: Long)
     external fun pictureCorrection(intr: FloatArray, drawn: FloatArray, image: FloatArray, out: FloatArray): Int
+    external fun phoneLinkStage(link: Long, paired: Boolean, findingRoom: Boolean, pictures: Boolean, world: String): Int
+    external fun phoneLinkLinedUp(link: Long, world: String): Boolean
+    external fun phoneLinkNextSound(link: Long, format: IntArray, timestamp: DoubleArray, out: java.nio.ByteBuffer): Int
+
+    external fun soundTrackCreate(zero: Double, rate: Int): Long
+    external fun soundTrackDestroy(track: Long)
+    external fun soundTrackPlace(track: Long, timestamp: Double, samples: Int, out: LongArray): Int
+    external fun soundMixCreate(rate: Int, channels: Int, sources: Int): Long
+    external fun soundMixDestroy(mix: Long)
+    external fun soundMixAdd(mix: Long, source: Int, samples: ShortArray, frames: Int, channels: Int): Int
+    external fun soundMixTake(mix: Long, all: Boolean, out: ShortArray, capacity: Int, position: LongArray): Int
 }

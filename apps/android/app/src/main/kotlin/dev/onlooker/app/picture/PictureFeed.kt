@@ -31,6 +31,14 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
     /** Pictures passed over because more than PICTURES_HELD were waiting. */
     val passedOver = AtomicLong()
 
+    /**
+     * Takes each sound packet of the headset's, on the feed's thread: its
+     * format and time, and its samples in a buffer that is used again for
+     * the next packet. Null: the packets are taken and dropped.
+     */
+    @Volatile var onSound: ((PhoneLink.Sound, ByteBuffer) -> Unit)? = null
+    private val sound: ByteBuffer = ByteBuffer.allocateDirect(SOUND_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
     private val lock = Any()
     private val waiting = ArrayDeque<Picture>()
     private val spare = ArrayList<Picture>()
@@ -65,9 +73,17 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
     private fun work() {
         val decoder = VideoDecoder()
         while (running) {
+            var heard = false
+            while (true) {
+                sound.clear()
+                val block = link.nextSound(sound) ?: break
+                heard = true
+                sound.limit(block.frames * block.channels * 2)
+                onSound?.invoke(block, sound)
+            }
             val packet = link.decodeNextVideo(decoder)
             if (packet == null) {
-                Thread.sleep(IDLE_MS)
+                if (!heard) Thread.sleep(IDLE_MS)
                 continue
             }
             while (true) {
@@ -106,6 +122,13 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
          * a time. The iPhone app's number.
          */
         const val PICTURES_HELD = 4
+
+        /**
+         * Room for one sound packet's samples, bytes. A packet has 512
+         * samples for each of two channels (PROTOCOL.md, "Sound"): 2048
+         * bytes. A larger one is lost.
+         */
+        private const val SOUND_BYTES = 1 shl 16
 
         /** How long the thread rests when the link has no packet, milliseconds. */
         private const val IDLE_MS = 2L

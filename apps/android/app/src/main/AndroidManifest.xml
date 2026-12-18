@@ -6,6 +6,8 @@
     <!-- The pairing code carries the phone's address on the local network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The phone's own sound in a video, if the person filming wants it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- ARCore reads the motion sensors itself. Without this it gets them 6 times
          a second on a Galaxy S24 (Android 17), and tracks one frame in three. -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
@@ -34,6 +36,17 @@
             android:name=".experiment.ArCoreExperimentActivity"
             android:exported="true"
             android:screenOrientation="portrait" />
+
+        <!-- Sharing a photo or video hands the other app this one file to read. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <meta-data android:name="com.google.ar.core" android:value="required" />
     </application>

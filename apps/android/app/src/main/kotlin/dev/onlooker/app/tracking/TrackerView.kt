@@ -1,7 +1,10 @@
 package dev.onlooker.app.tracking
 
 import android.app.Activity
+import android.opengl.EGL14
+import android.opengl.EGLExt
 import android.opengl.GLES20
+import javax.microedition.khronos.egl.EGL10
 import android.opengl.GLSurfaceView
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfig
@@ -13,6 +16,7 @@ import com.google.ar.core.TrackingState
 import dev.onlooker.app.picture.Compositor
 import dev.onlooker.app.picture.Picture
 import dev.onlooker.app.picture.PictureFeed
+import dev.onlooker.app.recording.PictureSink
 import java.util.EnumSet
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -73,6 +77,16 @@ class TrackerView(
 
     val counts = Counts()
 
+    /** Takes each finished picture, on the drawing thread; null: nobody. Set from any thread. */
+    @Volatile var sink: PictureSink? = null
+
+    /** From a shown picture's camera image to the frame it was drawn in, seconds, and when it was shown. */
+    @Volatile var delay = 0.0
+    @Volatile var shownAt = Double.NEGATIVE_INFINITY
+
+    /** Told of each headset picture shown, on the drawing thread: when, and its delay. */
+    @Volatile var onShown: ((Double, Double) -> Unit)? = null
+
     /** Why the tracker is not running, or null. Read from any thread. */
     @Volatile var problem: String? = null
         private set
@@ -91,6 +105,20 @@ class TrackerView(
 
     init {
         setEGLContextClientVersion(2)
+        // A configuration a video encoder's surface can share, so that a
+        // recording is drawn by this thread's own context.
+        setEGLConfigChooser { egl, display ->
+            val wanted = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGLExt.EGL_RECORDABLE_ANDROID, 1,
+                EGL10.EGL_NONE,
+            )
+            val found = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            check(egl.eglChooseConfig(display, wanted, found, 1, count) && count[0] > 0) { "no drawing configuration" }
+            found[0]!!
+        }
         setRenderer(this)
         renderMode = RENDERMODE_CONTINUOUSLY
     }
@@ -145,6 +173,7 @@ class TrackerView(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        sink?.contextLost()
         compositor = Compositor()
     }
 
@@ -197,7 +226,14 @@ class TrackerView(
                 compositor.keep(f.time, f.rotation, f.intr, pictureWidth)
                 counts.keyImages++
             }
-            compose(compositor, f)
+            val composed = compose(compositor, f)
+            // No headset picture: the camera's own key image is the picture.
+            if (!composed && key && PhoneClock.now() - pictureAt > PICTURE_TIMEOUT) {
+                compositor.newestImage()?.let {
+                    compositor.plain(it)
+                    hand(compositor, it.time)
+                }
+            }
             // The headset's pictures while they come, the plain camera otherwise.
             if (PhoneClock.now() - pictureAt <= PICTURE_TIMEOUT) compositor.showResult(viewWidth, viewHeight)
             else compositor.showCamera(viewWidth, viewHeight)
@@ -218,8 +254,18 @@ class TrackerView(
      * Draws the newest of the waiting pictures whose camera image is kept.
      * A picture whose image has not come yet waits on.
      */
-    private fun compose(compositor: Compositor, f: CameraFrame) {
-        val feed = pictures() ?: return
+    private fun hand(compositor: Compositor, time: Double) {
+        sink?.picture(
+            compositor.resultTexture, compositor.resultWidth, compositor.resultHeight,
+            compositor.upright, compositor.turned, time,
+        )
+        // An encoder's surface may have been current: back to the screen's sizes.
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glViewport(0, 0, viewWidth, viewHeight)
+    }
+
+    private fun compose(compositor: Compositor, f: CameraFrame): Boolean {
+        val feed = pictures() ?: return false
         var chosen: Picture? = null
         var image: Compositor.Match.Found? = null
         val waiting = ArrayList<Picture>()
@@ -241,8 +287,8 @@ class TrackerView(
             }
         }
         if (waiting.isNotEmpty()) feed.hold(waiting)
-        val picture = chosen ?: return
-        val found = image ?: return
+        val picture = chosen ?: return false
+        val found = image ?: return false
         // The picture is the frame's upper half, and says how wide the
         // key images are to be kept.
         pictureWidth = picture.width
@@ -253,7 +299,12 @@ class TrackerView(
         if (age > counts.oldest) counts.oldest = age
         counts.composed++
         if (compositor.lastTurn > 0) counts.turned++
+        delay = pictureAt - found.time
+        shownAt = pictureAt
+        onShown?.invoke(pictureAt, delay)
         feed.done(picture)
+        hand(compositor, found.time)
+        return true
     }
 
     private companion object {
