@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- ARCore reads the motion sensors itself. Without this it gets them 6 times
+         a second on a Galaxy S24 (Android 17), and tracks one frame in three. -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -15,6 +21,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".experiment.ArCoreExperimentActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+
+        <meta-data android:name="com.google.ar.core" android:value="required" />
     </application>
 
 </manifest>
