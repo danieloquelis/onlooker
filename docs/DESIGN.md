@@ -523,8 +523,14 @@ NDK's `AMediaCodec`, into memory.
 The core's tests and `onlooker_video_check` build for Android and run on
 the device from the shell (DEVELOPING.md, "Core"). On a Galaxy S24 (Android
 17, `c2.exynos.hevc.decoder`) the four decoder tests pass on the recorded
-headset stream, to the same marks as on the Mac. A packet takes 24 ms to
-decode (median of 91; three runs gave 23.8 to 24.7), the slowest 54 to 61 ms.
+headset stream, to the same marks as on the Mac. From the shell a packet
+takes 18 to 19 ms to decode (median of 91, three runs), the slowest 60 to
+79 ms. In the app, with frames coming at 30 a second, the median over a
+second was 8 to 21 ms.
+
+The memory of frames given back is used again. Fresh memory for each frame
+(4.6 MB at this size) took 36 ms a frame, more than the decoding, and held
+the app to 14 frames a second.
 
 Because VideoToolbox also runs on a Mac, the decoder is tested on the host
 against `core/tests/data/headset-stream.olv`, three seconds of a real

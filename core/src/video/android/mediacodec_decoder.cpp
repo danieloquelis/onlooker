@@ -9,7 +9,8 @@
 // The decoder says where its planes are in the output format: the colour
 // format, the row stride, the slice height and the crop. Nothing about the
 // layout is assumed. The frame handed out is a copy with no padding, blue
-// and red taking turns.
+// and red taking turns. The memory of frames given back is used again:
+// fresh memory for every frame cost more than the decoding did.
 
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -18,6 +19,8 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "../annexb.hpp"
@@ -44,11 +47,34 @@ const char* mime(int codec) { return codec == ONLOOKER_CODEC_HEVC ? "video/hevc"
 
 // A decoded frame as it is handed out: `native`.
 struct Image {
-    std::vector<uint8_t> luma;     // width by height
-    std::vector<uint8_t> chroma;   // blue and red taking turns: width by height / 2
-    int width = 0;
-    int height = 0;
+    Image(int w, int h)
+        : width(w), height(h), bytes(new uint8_t[static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2]) {}
+    uint8_t* luma() { return bytes.get(); }   // width by height
+    // Blue and red taking turns: width by height / 2.
+    uint8_t* chroma() { return bytes.get() + static_cast<size_t>(width) * static_cast<size_t>(height); }
+    int width;
+    int height;
+    std::unique_ptr<uint8_t[]> bytes;   // not cleared: every byte is written
 };
+
+// Images given back, to be used again. A frame can be given back from any
+// thread, and after its decoder is gone, so they are kept here and not in a
+// decoder. As many as a decoder keeps waiting, and two in a caller's hands.
+constexpr size_t kSpareKept = static_cast<size_t>(tuning::kDecodedKept) + 2;
+std::mutex spare_lock;
+std::vector<std::unique_ptr<Image>> spare;
+
+Image* new_image(int width, int height) {
+    {
+        std::lock_guard<std::mutex> lock(spare_lock);
+        while (!spare.empty()) {
+            std::unique_ptr<Image> image = std::move(spare.back());
+            spare.pop_back();
+            if (image->width == width && image->height == height) return image.release();
+        }
+    }
+    return new Image(width, height);
+}
 
 void append_unit(std::vector<uint8_t>& out, const uint8_t* data, size_t size) {
     out.insert(out.end(), kStartCode, kStartCode + sizeof kStartCode);
@@ -267,21 +293,25 @@ private:
                               (planar ? chroma_stride * chroma_rows : 0) + (semi ? x + w : x / 2 + w / 2);
         if (size < needed) return false;
 
-        auto image = new Image;
-        image->width = l.width;
-        image->height = l.height;
-        image->luma.resize(w * h);
-        image->chroma.resize(w * (h / 2));
-        for (size_t row = 0; row < h; row++)
-            std::memcpy(&image->luma[row * w], data + (y + row) * l.stride + x, w);
+        Image* image = new_image(l.width, l.height);
+        uint8_t* const luma = image->luma();
+        uint8_t* const chroma = image->chroma();
+        // Rows without padding go in one piece.
+        auto copy_rows = [w](uint8_t* to, const uint8_t* from, size_t stride, size_t rows) {
+            if (stride == w) {
+                std::memcpy(to, from, w * rows);
+                return;
+            }
+            for (size_t row = 0; row < rows; row++) std::memcpy(to + row * w, from + row * stride, w);
+        };
+        copy_rows(luma, data + y * l.stride + x, l.stride, h);
         if (semi) {
-            const uint8_t* from = data + luma_bytes + (y / 2) * chroma_stride + x;
-            for (size_t row = 0; row < h / 2; row++) std::memcpy(&image->chroma[row * w], from + row * chroma_stride, w);
+            copy_rows(chroma, data + luma_bytes + (y / 2) * chroma_stride + x, chroma_stride, h / 2);
         } else {
             const uint8_t* blue = data + luma_bytes + (y / 2) * chroma_stride + x / 2;
             const uint8_t* red = blue + chroma_stride * chroma_rows;
             for (size_t row = 0; row < h / 2; row++) {
-                uint8_t* to = &image->chroma[row * w];
+                uint8_t* to = chroma + row * w;
                 for (size_t i = 0; i < w / 2; i++) {
                     to[2 * i] = blue[row * chroma_stride + i];
                     to[2 * i + 1] = red[row * chroma_stride + i];
@@ -342,14 +372,19 @@ private:
 
 std::unique_ptr<Decoder> make_decoder() { return std::make_unique<MediaCodecDecoder>(); }
 
-void release_native(void* native) { delete static_cast<Image*>(native); }
+void release_native(void* native) {
+    if (!native) return;
+    std::unique_ptr<Image> image(static_cast<Image*>(native));
+    std::lock_guard<std::mutex> lock(spare_lock);
+    if (spare.size() < kSpareKept) spare.push_back(std::move(image));
+}
 
 bool map_native(void* native, FramePlanes& planes) {
     if (!native) return false;
     auto* image = static_cast<Image*>(native);
-    planes.luma = image->luma.data();
+    planes.luma = image->luma();
     planes.luma_stride = static_cast<size_t>(image->width);
-    planes.chroma = image->chroma.data();
+    planes.chroma = image->chroma();
     planes.chroma_stride = static_cast<size_t>(image->width);
     planes.width = image->width;
     planes.height = image->height;
