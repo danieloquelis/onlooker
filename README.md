@@ -16,6 +16,8 @@ Onlooker lets you film someone wearing an XR headset with a phone, and puts what
 the headset is showing into the video in realtime. The virtual content appears in the
 room next to the person, seen from where the phone is.
 
+<img src="docs/assets/onlooker.gif" alt="The headset's view next to the iPhone's: the phone films the wearer, with the virtual bottle in their hand and the plant on the desk" width="100%">
+
 I built this because XR demos always have the same first-person point of view.
 It hides the other side of the experience: the person living it.
 
