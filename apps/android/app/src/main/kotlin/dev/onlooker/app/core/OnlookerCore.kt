@@ -15,6 +15,12 @@ object OnlookerCore {
     /** The key the stand-ins use when none is given. For tests only. */
     external fun standInKey(): String
 
+    /** The control port of the protocol. */
+    external fun controlPort(): Int
+
+    /** The text the pairing code holds (PROTOCOL.md, "The pairing QR"), or null if the values do not make one. */
+    external fun pairUrl(host: String, port: Int, key: String, sizeMm: Float): String?
+
     /** onlooker_status: what a call that gives a status returns. */
     const val OK = 0
     const val NO_RESULT = 1

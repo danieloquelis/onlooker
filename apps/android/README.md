@@ -1,9 +1,10 @@
 # apps/android
 
-The Onlooker Android app. Kotlin and Compose. So far it is a shell: one
-screen that loads the core through JNI and shows the core's version and the
-protocol version it speaks. Beside it are the phone's side of the link and
-the video decoder in Kotlin, the link check and the ARCore experiment below.
+The Onlooker Android app. Kotlin and Compose. So far it has one screen, the
+pairing code, with the phone's side of the link listening behind it. Beside
+it are the video decoder in Kotlin, the link check and the ARCore experiment
+below. It has no camera and no tracking yet, so no headset can finish
+pairing with it.
 
 ## Layout
 
@@ -17,7 +18,8 @@ app/
     core/OnlookerCore.kt                the core's version, and the JNI functions
     core/PhoneLink.kt                   the phone's side of the link
     core/VideoDecoder.kt                the decoder and its frames
-    MainActivity.kt                     the one screen
+    MainActivity.kt                     the one screen: the pairing code
+    pairing/                            the code, the key, the phone's address, the phone models
     check/                              the link check
     experiment/                         the ARCore experiment
 ```
@@ -49,6 +51,47 @@ folder in `local.properties`:
 ```
 onlooker.cxxDir=<a short folder>
 ```
+
+## The pairing screen
+
+`MainActivity` shows the pairing code (docs/PROTOCOL.md, "The pairing QR")
+upright at the centre of the display, and listens on the protocol's ports
+while it is in front.
+
+- The text is the core's (`onlooker_pair_url_format`): the phone's IPv4
+  address on its Wi-Fi network, the control port, a key and the size. The
+  code is drawn again when the address changes. Off Wi-Fi there is no code.
+- The key is 16 letters and digits from the system's random source. A new
+  one is made each time the screen comes to the front. It is not kept.
+- The code is 50 mm wide. The pixels for that come from the display's
+  width in millimetres, which the phone model's profile has. Each module's
+  edges fall on whole pixels.
+- The grid of modules comes from ZXing's encoder, error correction level M.
+- `pairing/PhoneProfile.kt` has, for each phone model, the display's width
+  and where the back lens is from the centre of the display: the lever the
+  headset needs. Both are measured by hand. A model that is not listed
+  shows no code and answers no headset, and the screen says so. The Galaxy
+  S24 is the one model listed.
+
+A debug build writes the code's text and where the code was drawn to the
+log under `OnlookerPair`. The text has the key in it.
+
+### What it found on a Galaxy S24
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| The code's centre against the display's | half a pixel off, of 1080 by 2340 | within 1 pixel | pass |
+| A code drawn from the pixels per inch Android reports (415.636), by ruler | 49.1 mm, both ways | 50 mm within 0.5 | fail |
+| The code drawn from the profile, by ruler | 50 mm, both ways | 50 mm within 0.5 | pass |
+| A stand-in headset given the code's address and key, 4 s | 20 pings, 20 pongs | every ping answered | pass |
+| The same with another key | 20 pings, no pong | none answered | pass |
+
+So the code is drawn from the profile: the display is 64.8 mm across, and
+the code 833 pixels. The S24's lever, from a ruler on its back and the
+maker's body size, is [44.4, -23.5, 7.6] mm.
+
+Not checked: the lever against a headset's readings, and a headset reading
+the code.
 
 ## The link check
 

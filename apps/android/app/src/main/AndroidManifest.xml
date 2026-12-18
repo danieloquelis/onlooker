@@ -3,6 +3,8 @@
 
     <!-- The link: control over UDP and video over TCP, on the local network. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The pairing code carries the phone's address on the local network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- ARCore reads the motion sensors itself. Without this it gets them 6 times
          a second on a Galaxy S24 (Android 17), and tracks one frame in three. -->

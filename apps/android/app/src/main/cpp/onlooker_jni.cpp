@@ -51,6 +51,28 @@ JNIEXPORT jstring JNICALL Java_dev_onlooker_app_core_OnlookerCore_standInKey(JNI
     return env->NewStringUTF(ONLOOKER_STAND_IN_KEY);
 }
 
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_OnlookerCore_controlPort(JNIEnv*, jobject) {
+    return ONLOOKER_CONTROL_PORT;
+}
+
+// The text of the pairing code, or null if the values do not make one.
+JNIEXPORT jstring JNICALL Java_dev_onlooker_app_core_OnlookerCore_pairUrl(JNIEnv* env, jobject, jstring host, jint port,
+                                                                          jstring key, jfloat size_mm) {
+    onlooker_pair_info info{};
+    copy_text(env, host, info.host, sizeof info.host);
+    copy_text(env, key, info.key, sizeof info.key);
+    info.port = port;
+    info.size_mm = size_mm;
+    char text[256];
+    if (onlooker_pair_url_format(&info, text, sizeof text, nullptr) != ONLOOKER_OK) return nullptr;
+    // What was written must read back as it went in.
+    onlooker_pair_info back{};
+    if (onlooker_pair_url_parse(text, &back) != ONLOOKER_OK || std::strcmp(back.host, info.host) != 0 ||
+        std::strcmp(back.key, info.key) != 0 || back.port != info.port)
+        return nullptr;
+    return env->NewStringUTF(text);
+}
+
 // ---------------------------------------------------------------- the link
 
 // `message` (one element) gets why it failed.
