@@ -6,7 +6,27 @@ if(NOT CMAKE_SYSTEM_NAME AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(onlooker VERSION 0.1.0 LANGUAGES C CXX)
+project(onlooker LANGUAGES C CXX)
+
+# The version is written in one place, the release's tag: it is the newest
+# v tag, from git. A build after the tag says how far past it it is
+# (0.2.0-3-gabc1234), and -dirty with uncommitted changes. ONLOOKER_VERSION
+# sets it instead, for a build outside the repository.
+set(ONLOOKER_VERSION "" CACHE STRING "The core's version. Empty: from the newest v tag")
+set(onlooker_version "${ONLOOKER_VERSION}")
+if(NOT onlooker_version)
+    execute_process(
+        COMMAND git describe --tags --match "v[0-9]*" --dirty
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE onlooker_version
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    string(REGEX REPLACE "^v" "" onlooker_version "${onlooker_version}")
+endif()
+if(NOT onlooker_version)
+    set(onlooker_version "0.0.0-unknown")
+endif()
+message(STATUS "Onlooker core ${onlooker_version}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +101,7 @@ target_compile_options(onlooker PRIVATE
     $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion>
 )
 set_target_properties(onlooker PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(onlooker PRIVATE ONLOOKER_VERSION_STRING="${onlooker_version}")
 
 # The shared library an engine loads (Unity's DllImport on Android). It
 # exports the C API and nothing else, and carries its own C++ runtime

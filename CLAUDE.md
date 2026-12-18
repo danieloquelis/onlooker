@@ -15,7 +15,7 @@ Version 0.1, alpha. Its limits and what comes next are in
 | `plugins/unity/` | The Unity package. `TestApp~/` is its test app and bench |
 | `apps/ios/` | The iPhone app (Swift, SwiftUI) and its `OnlookerKit` package |
 | `docs/` | How it works, the protocol, how to develop, the roadmap |
-| `ai/onlooker/` | The skill for AI coding agents that add the package to an app, and its Claude Code plugin (`.claude-plugin/marketplace.json` at the root). Keep it true when the package's install, requirements or log lines change; bump `version` in its `plugin.json` |
+| `ai/onlooker/` | The skill for AI coding agents that add the package to an app, and its Claude Code plugin (`.claude-plugin/marketplace.json` at the root). Keep it true when the package's install, requirements or log lines change. Its `plugin.json` has no version: each commit on main is an update |
 
 ## Read before working
 

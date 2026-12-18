@@ -89,7 +89,7 @@ onlooker_status guarded(F&& f) {
 
 extern "C" {
 
-const char* onlooker_version(void) { return "0.1.0"; }
+const char* onlooker_version(void) { return ONLOOKER_VERSION_STRING; }
 
 /* --------------------------------------------------------- the pairing QR */
 

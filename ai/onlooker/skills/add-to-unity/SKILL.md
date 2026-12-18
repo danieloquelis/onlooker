@@ -29,24 +29,26 @@ fails; do not work round it.
 
 ## 2. Install
 
-Find the newest release. Releases are tags named `upm/v<version>`:
-
-```sh
-git ls-remote --tags https://github.com/danieloquelis/onlooker.git 'upm/*'
-```
-
-Add one line to `dependencies` in `Packages/manifest.json`, with the newest
-tag:
+Add one line to `dependencies` in `Packages/manifest.json`:
 
 ```json
-"dev.onlooker.unity": "https://github.com/danieloquelis/onlooker.git#upm/v0.1.0"
+"dev.onlooker.unity": "https://github.com/danieloquelis/onlooker.git#upm"
 ```
 
 Or, in the editor: Window > Package Manager > + > Add package from git URL,
 with the same URL.
 
-Always use a `upm/v...` tag. Never `#main` or a plain `#v...` tag: those
-are the source tree, without the native library the package needs.
+`#upm` is the branch that holds the newest release. Unity writes the commit
+it fetched into `Packages/packages-lock.json`, so the project stays on that
+release until it is updated. To stay on one release by name, use its tag,
+`#upm/v<version>`; the tags are listed by:
+
+```sh
+git ls-remote --tags https://github.com/danieloquelis/onlooker.git 'upm/*'
+```
+
+Never `#main` or a plain `#v...` tag: those are the source tree, without
+the native library the package needs.
 
 Nothing else in the project changes. Do not add a component, prefab or
 script for Onlooker; the package starts itself.
@@ -112,8 +114,9 @@ is seen, `pairing with the phone at <address>`, `phone <model>: lens ...`,
 
 ## Update or remove
 
-- Update: change the tag in `Packages/manifest.json` to the newer
-  `upm/v...`. The phone app and the package must speak the same protocol
+- Update: in the Package Manager, "Add package from git URL" with the same
+  URL again; Unity fetches the newest release. With a `upm/v...` tag, change
+  it to the newer one in `Packages/manifest.json`. The phone app and the package must speak the same protocol
   version; their own version numbers are independent.
 - Remove: delete the line. The package leaves nothing in the scenes. The
   Anchor and Scene support it turned on in Meta's settings stay on; turn

@@ -1,22 +1,67 @@
-# A version tag on main (v0.1.0) builds the core for the Quest and commits
-# the Unity package, with the library, to the `upm` branch, tagged
-# upm/v0.1.0. Developers install from that tag:
-#   https://github.com/danieloquelis/onlooker.git#upm/v0.1.0
+# A release of the Unity package. The version is written in one place, the
+# tag (v<major>.<minor>.<patch>): the core is built at it and reports it, and
+# the packed package.json is given it.
+#
+# Two ways to start it:
+# - "Run workflow" on main, choosing patch, minor or major. It tags the next
+#   version after the newest v tag.
+# - Pushing a v tag by hand.
+#
+# It builds the core for the Quest, commits the package with the library to
+# the `upm` branch, tags that upm/v<version>, and makes the GitHub Release.
 # main keeps no binaries. docs/DEVELOPING.md, "Releasing the Unity package".
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version goes up
+        type: choice
+        options: [patch, minor, major]
+        default: minor
 
 permissions:
   contents: write
+
+concurrency: release
 
 jobs:
   unity-package:
     runs-on: ubuntu-latest
     steps:
+      # The whole history and its tags: the version comes from them.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Choose the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "$GITHUB_REF_NAME" = main ] || { echo "release from main only" >&2; exit 1; }
+            last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+            last=${last#v}
+            IFS=. read -r major minor patch <<< "${last:-0.0.0}"
+            case "$BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              *) patch=$((patch + 1)) ;;
+            esac
+            tag="v$major.$minor.$patch"
+            git tag "$tag"
+            git push origin "$tag"
+          else
+            tag=$GITHUB_REF_NAME
+          fi
+          echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+            { echo "tag $tag is not v<major>.<minor>.<patch>" >&2; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag"
 
       # The NDK Unity 6000.0 and 6000.5 ship with, so the library is the one
       # the package is tested with.
@@ -30,16 +75,18 @@ jobs:
         run: plugins/unity/build_native.sh "${{ steps.ndk.outputs.ndk-path }}"
 
       - name: Pack the package
-        run: plugins/unity/pack_release.sh "$RUNNER_TEMP/package" "${GITHUB_REF_NAME#v}"
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: plugins/unity/pack_release.sh "$RUNNER_TEMP/package" "${TAG#v}"
 
       - name: Commit it to the upm branch and tag it
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin upm >/dev/null; then
-            git fetch --depth 1 origin upm
+            git fetch origin upm
             git worktree add "$RUNNER_TEMP/upm" FETCH_HEAD
             git -C "$RUNNER_TEMP/upm" checkout -B upm
           else
@@ -55,7 +102,7 @@ jobs:
 
       - name: Make the GitHub Release
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --notes "In Unity's Package Manager, \"Add package from git URL\":

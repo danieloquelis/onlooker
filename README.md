@@ -39,8 +39,8 @@ Version 0.1 is an alpha. Its limits and what comes next are in
 
 1. In your Unity project (Unity 6000.0 or newer, a Meta Quest app with Meta's
    camera rig), open the Package Manager, choose "Add package from git URL" and
-   give it `https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`. No scene
-   changes, no code. Build a development build for the Quest 3 and start it.
+   give it `https://github.com/danieloquelis/onlooker.git#upm`, the newest
+   release. No scene changes, no code. Build a development build for the Quest 3 and start it.
 2. Open the Onlooker app on an iPhone. It is not in the App Store yet: build it
    from [`apps/ios`](apps/ios/README.md). It shows a code.
 3. Hold the phone still about a metre in front of the headset, screen to the

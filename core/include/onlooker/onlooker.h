@@ -56,6 +56,8 @@ typedef enum onlooker_status {
 #define ONLOOKER_CONTROL_PORT 47800
 #define ONLOOKER_VIDEO_PORT 47801
 
+/* The library's version: its release tag without the v ("0.2.0"). A build
+ * after the tag adds how far past it it is ("0.2.0-3-gabc1234"). */
 const char* onlooker_version(void);
 
 /* --------------------------------------------------------- the pairing QR */

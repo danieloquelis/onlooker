@@ -2,7 +2,8 @@
 
 The Onlooker Unity package. Developers install a release, which carries
 the core library: in the Package Manager, "Add package from git URL",
-`https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`. This folder is
+`https://github.com/danieloquelis/onlooker.git#upm` (the newest release;
+each release is also at `#upm/v<version>`). This folder is
 the package's source; the release workflow builds the library and puts the
 package on the `upm` branch (docs/DEVELOPING.md, "Releasing the Unity
 package").

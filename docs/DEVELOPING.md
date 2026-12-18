@@ -333,29 +333,39 @@ counted passes of each.
 ### Releasing the Unity package
 
 Developers add the package by a Git URL, so the repository must hold the
-core library it loads, and main keeps no binaries (`*.so` is ignored). A
-version tag does it: `.github/workflows/release.yml` builds the core with
+core library it loads, and main keeps no binaries (`*.so` is ignored).
+`.github/workflows/release.yml` makes a release: it builds the core with
 the NDK Unity ships (r27c), packs the package without what only its own
 development needs (`plugins/unity/pack_release.sh`: no `TestApp~`, no build
 scripts), and commits that to the `upm` branch, tagged `upm/v<version>`.
 Then it makes a GitHub Release for the tag, with the install address and
 the changes since the last tag.
 
-Before tagging, in one commit:
+The version is written in one place: the `v<major>.<minor>.<patch>` tag.
+Nothing in the repository is changed by hand for a release.
 
-1. Set `"version"` in `plugins/unity/package.json`.
-2. Change the install address `#upm/v<version>` where it is written:
-   `README.md`, `plugins/unity/README.md`, this page and
-   `ai/onlooker/skills/add-to-unity/SKILL.md` (and bump the plugin's
-   `version` in its `plugin.json`).
+- The core takes it from git when it is configured (`git describe`), and
+  `onlooker_version()` returns it. A build after the tag says how far past
+  it it is (`0.2.0-3-gabc1234`), with `-dirty` for uncommitted changes.
+  `-DONLOOKER_VERSION=<version>` sets it for a build outside the repository.
+- `plugins/unity/package.json` says `0.0.0-dev` on main. The packing step
+  writes the tag's version into the released copy, and stops if the library
+  was not built at that version.
+- The docs give `https://github.com/danieloquelis/onlooker.git#upm`, the
+  branch that always holds the newest release. Unity locks the commit it
+  fetched in the project's `packages-lock.json`.
+- The README's version badge reads the newest `v` tag.
+- The AI plugin (`ai/onlooker`) has no version: each commit on main is an
+  update.
+
+To release, on GitHub: Actions > release > Run workflow, on `main`, and
+choose which part of the version goes up (patch, minor or major). It tags
+the next version after the newest `v` tag. Pushing a tag by hand does the
+same:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v<version> && git push origin v<version>
 ```
-
-The tag must match `package.json`, or the release stops. Developers then
-add `https://github.com/danieloquelis/onlooker.git#upm/v0.1.0`. The
-README's version badge reads the newest `v` tag by itself.
 
 The package's version and the iPhone app's are not tied: each moves on its
 own. What both sides must share is the protocol version (`v`, PROTOCOL.md,
@@ -363,8 +373,8 @@ own. What both sides must share is the protocol version (`v`, PROTOCOL.md,
 
 To try a release before tagging, pack it into a local bare repository
 shaped like the `upm` branch and add it with
-`git+file:///<path>/upm.git#upm/v0.1.0`; the first install from a release was tried that way
-(DESIGN.md, "In someone else's app").
+`git+file:///<path>/upm.git#upm/v<version>` (DESIGN.md, "In someone else's
+app").
 
 ## Phone
 

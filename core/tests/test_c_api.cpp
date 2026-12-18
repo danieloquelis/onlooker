@@ -26,6 +26,11 @@ TEST(c_api, null_arguments_are_refused) {
     onlooker_head_motion_destroy(nullptr);  // allowed
 }
 
+TEST(c_api, the_version_is_a_release_number) {
+    const char* v = onlooker_version();
+    CHECK(v != nullptr && v[0] >= '0' && v[0] <= '9' && std::strchr(v, '.') != nullptr);
+}
+
 TEST(c_api, a_profile_out_of_range_is_refused) {
     onlooker_tracker_profile good;
     onlooker_tracker_profile_quest3(&good);

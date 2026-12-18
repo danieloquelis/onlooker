@@ -1,6 +1,6 @@
 {
   "name": "dev.onlooker.unity",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "displayName": "Onlooker",
   "description": "Film the wearer with a phone and see the app's content in the shot, live. Installing the package is the whole integration.",
   "unity": "6000.0",
