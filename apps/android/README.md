@@ -4,8 +4,6 @@ The Onlooker Android app. Kotlin and Compose. So far it is a shell: one
 screen that loads the core through JNI and shows the core's version and the
 protocol version it speaks, and the ARCore experiment below.
 
-The core has no video decoder for Android yet (`core/src/video/no_decoder.cpp`).
-
 ## Layout
 
 ```

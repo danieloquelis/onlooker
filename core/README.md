@@ -47,6 +47,7 @@ How it works is in [the design](../docs/DESIGN.md), what is open in
 | Packed frame layout, stream units | `src/video/packed.*`, `src/video/annexb.*` | Built, unit tested |
 | Video decoder, Apple (VideoToolbox) | `src/video/apple/` | Built; on the Mac and the iPhone |
 | Video encoder, Android (AMediaCodec) | `src/video/android/` | Built; on the Quest 3 |
+| Video decoder, Android (AMediaCodec) | `src/video/android/` | Built; the decoder's tests pass on a Galaxy S24 |
 | The link (UDP control, TCP video), both sides, encrypted; lost, `bye`, coming back after a restart; what the phone shows | `src/link/`, `src/link_api.cpp` | Built, unit tested, on the devices |
 | The depth rule and the distances' levels | `src/video/packed.*`, `src/tuning.hpp` | Built, unit tested, in takes |
 

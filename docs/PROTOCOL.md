@@ -19,7 +19,7 @@ made-up frames at 72 a second, and never pairs again.
 | Side | File |
 |---|---|
 | Both, the messages and the link | `core/src/protocol.cpp`, `core/src/link/` |
-| Phone, video in | `core/src/video/apple/videotoolbox_decoder.cpp` |
+| Phone, video in | `core/src/video/apple/videotoolbox_decoder.cpp`, `core/src/video/android/mediacodec_decoder.cpp` |
 | Headset, video out | `core/src/video/android/mediacodec_encoder.cpp`, `plugins/unity/Runtime/Resources/OnlookerPack.shader` |
 | Stand-in phone | `core/tools/fake_phone.cpp` |
 | Stand-in headset | `core/tools/fake_headset.cpp` |

@@ -417,16 +417,17 @@ onlooker_status onlooker_encoder_get_info(const onlooker_encoder* encoder, onloo
 
 /* ------------------------------------------------------------ the decoder */
 
-/* Hardware video decoder, fed the video channel's packets. Apple only
- * (VideoToolbox, iOS and macOS); elsewhere create gives
- * ONLOOKER_ERROR_UNSUPPORTED. One thread at a time. */
+/* Hardware video decoder, fed the video channel's packets. On Apple
+ * (VideoToolbox, iOS and macOS) and Android (AMediaCodec); elsewhere create
+ * gives ONLOOKER_ERROR_UNSUPPORTED. One thread at a time. */
 typedef struct onlooker_decoder onlooker_decoder;
 
 /* A decoded frame. `width` by `height` is the whole frame: twice the
  * picture's height, colour on top, alpha below. `native` is the platform's
  * image, with one reference that belongs to whoever has the frame; give it
  * up once, with onlooker_video_frame_release or by taking it over (Apple: a
- * CVPixelBufferRef, 420YpCbCr8BiPlanarVideoRange, released with CFRelease). */
+ * CVPixelBufferRef, 420YpCbCr8BiPlanarVideoRange, released with CFRelease;
+ * Android: the core's own copy, read with onlooker_video_frame_map). */
 typedef struct onlooker_video_frame {
     double timestamp;       /* as the packet header gave it */
     int width;

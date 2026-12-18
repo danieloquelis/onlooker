@@ -53,6 +53,26 @@ how many frames decoded and how fast:
 core/build/onlooker_video_check core/tests/data/headset-stream.olv
 ```
 
+The decoder also runs on Android. To test it on a phone, build the tests for
+the device with the recordings' place on it, push both, and run them from
+the shell:
+
+```sh
+cmake -S core -B core/build-android-tests -DONLOOKER_TESTS=ON \
+    -DONLOOKER_TEST_DATA=/data/local/tmp/onlooker/data \
+    -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+cmake --build core/build-android-tests
+adb shell mkdir -p /data/local/tmp/onlooker/data
+adb push core/build-android-tests/onlooker_tests core/build-android-tests/onlooker_video_check /data/local/tmp/onlooker/
+adb push core/tests/data/. /data/local/tmp/onlooker/data/
+adb shell "cd /data/local/tmp/onlooker && chmod 755 onlooker_tests onlooker_video_check && ./onlooker_tests decoder && ./onlooker_video_check data/headset-stream.olv"
+adb shell rm -rf /data/local/tmp/onlooker     # leave the phone as found
+```
+
+In Git Bash on Windows, set `MSYS_NO_PATHCONV=1` first: without it the
+shell rewrites `/data/...` into a Windows path, in the build and in adb.
+
 The encoder runs only on Android. To check it on the headset (nobody needs
 to wear it), build the device tool, run it from the shell, and decode its
 output on the Mac. `a` is the adb helper from `CLAUDE.local.md`:
@@ -555,7 +575,7 @@ Most work can be checked with one device, or none.
 | To test | Use | Needs |
 |---|---|---|
 | Clock, pose history, alignment, protocol | `ctest` and `onlooker_replay` on the Mac ("Core" above) | Nothing |
-| The decoder | `core/tests/data/headset-stream.olv` on the Mac | Nothing |
+| The decoder | `core/tests/data/headset-stream.olv` on the Mac, or on an Android phone from the shell | Nothing, or the phone |
 | The headset side | A stand-in phone on the Mac | Headset on the desk |
 | The phone side | A stand-in headset on the Mac | Phone |
 | Cost on the headset | The bench | Headset on the desk |
