@@ -31,7 +31,8 @@ private const val QUIET_SHARE = 0.12f
 
 /**
  * The pairing screen: the code at its stated size at the centre of the
- * display, and one line that says where things stand.
+ * display, and one line that says where things stand. What is behind it
+ * shows through, darkened.
  *
  * `text` is what the code holds, or null when there is none to show.
  * `displayWidthMm` is the display's width across, from the phone's profile.
@@ -52,7 +53,8 @@ fun PairingScreen(
     val width = with(density) { widthPixels.toDp() }
     val matrix = remember(text) { text?.let(QrMatrix::of) }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    // The camera's image is behind; dark enough for the words to read.
+    Box(modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))) {
         Box(
             Modifier.align(Alignment.Center)
                 .size(width * (1 + 2 * QUIET_SHARE))

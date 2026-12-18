@@ -1,10 +1,10 @@
 # apps/android
 
-The Onlooker Android app. Kotlin and Compose. So far it has one screen, the
-pairing code, with the phone's side of the link listening behind it. Beside
-it are the video decoder in Kotlin, the link check and the ARCore experiment
-below. It has no camera and no tracking yet, so no headset can finish
-pairing with it.
+The Onlooker Android app. Kotlin and Compose. So far it has one screen: the
+pairing code over the camera's image, with the phone's side of the link
+listening and the tracker sending a pose for each camera frame. It does
+nothing yet with the pictures a headset sends back. Beside it are the video
+decoder in Kotlin, the link check and the ARCore experiment below.
 
 ## Layout
 
@@ -19,7 +19,8 @@ app/
     core/PhoneLink.kt                   the phone's side of the link
     core/VideoDecoder.kt                the decoder and its frames
     MainActivity.kt                     the one screen: the pairing code
-    pairing/                            the code, the key, the phone's address, the phone models
+    pairing/                            the code, the key, the phone's address, the phone models, the poses
+    tracking/                           the tracker (ARCore) and the phone's clock
     check/                              the link check
     experiment/                         the ARCore experiment
 ```
@@ -92,6 +93,50 @@ maker's body size, is [44.4, -23.5, 7.6] mm.
 
 Not checked: the lever against a headset's readings, and a headset reading
 the code.
+
+## The tracker
+
+`tracking/TrackerView` runs ARCore with the camera that gives the most
+frames a second, waits for each camera frame, draws its image behind the
+pairing screen and hands on its pose. `pairing/PairingSession` sends each
+pose to the headset (docs/PROTOCOL.md, `pose`).
+
+- ARCore's camera pose is the wire's as it is: its axes are the sensor
+  image's right and up, the lens looks along -z, and its world is
+  right-handed with y up.
+- The lens's numbers (`intr`) are ARCore's for the camera image it draws.
+  They go out in `info` with the first camera frame.
+- A frame's time is ARCore's, which counts from the phone's start, put on
+  the phone's clock. `tracking/PhoneClock` sets that clock from the date
+  once, when the app starts.
+- Every frame is a key frame while the camera gives 30 a second.
+- The epoch goes up when the step between two tracking frames differs from
+  the step before by more than 2 cm, and when the map is made anew.
+- A headset that has just read the code says hello with `reset`. The
+  tracker then starts again with a clean map, as a new ARCore session, and
+  the phone's world gets a new id.
+
+A debug build writes a line a second to the log under `OnlookerPair`: the
+frames, how many tracked, the epoch, the lens, and how far up in the
+tracker's pose is from up by the phone's gravity sensor.
+
+### What it found on a Galaxy S24
+
+The phone lying still, the stand-in headset run on the phone itself with
+the code's address and key, 15 to 20 s a run.
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| Poses the stand-in headset got a second, once tracking | 30.0 in 12 seconds of 17, 29.0 to 31.0 in the rest | 29 | pass |
+| Key poses | every pose | every pose at 30 a second | pass |
+| Up by the pose against up by the gravity sensor | 0.63 to 0.65 degrees | 2 degrees | pass |
+| The lens the stand-in headset was told | 1278.5, 1273.0, 944.3, 557.1 of 1920 by 1080 | | |
+| The lever it was told | [44, -24, 8] mm | the profile's | pass |
+| The epoch over a new pairing, two runs | up by one each | up by one | pass |
+| Frames not tracking after a clean map | 26 to 31, about a second | | |
+
+Not checked: the phone moving, a headset reading the code, and the lens's
+numbers against anything but ARCore's word.
 
 ## The link check
 

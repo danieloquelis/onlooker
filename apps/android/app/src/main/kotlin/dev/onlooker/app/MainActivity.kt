@@ -1,6 +1,12 @@
 package dev.onlooker.app
 
 import android.content.pm.ApplicationInfo
+import android.Manifest
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -8,26 +14,51 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import dev.onlooker.app.core.OnlookerCore
 import dev.onlooker.app.pairing.LocalAddress
 import dev.onlooker.app.pairing.PairingScreen
 import dev.onlooker.app.pairing.PairingSession
 import dev.onlooker.app.pairing.PhoneProfile
+import dev.onlooker.app.tracking.CameraFrame
+import dev.onlooker.app.tracking.TrackerView
 import kotlinx.coroutines.delay
+import kotlin.math.acos
+import kotlin.math.sqrt
 
-/** The app's one screen so far: the pairing code, and whether a headset has read it. */
-class MainActivity : ComponentActivity() {
+/**
+ * The app's one screen so far: the pairing code over the camera's image,
+ * with the tracker sending a pose for each camera frame.
+ */
+class MainActivity : ComponentActivity(), SensorEventListener {
     private var session by mutableStateOf<PairingSession?>(null)
     private var address by mutableStateOf<String?>(null)
     private var problem by mutableStateOf<String?>(null)
     private var headsetHeard by mutableStateOf(false)
     private var localAddress: LocalAddress? = null
+    private lateinit var tracker: TrackerView
+    private var debuggable = false
+    private var cameraAsked = false
+
+    // Granted: onResume follows and starts the tracker.
+    private val askForCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) problem = "Onlooker needs the camera to track the phone"
+    }
+
+    // For the debug build's check of the tracker's axes. Written by the
+    // sensor's thread and the tracker's.
+    @Volatile private var gravity: FloatArray? = null
+    @Volatile private var upInCamera: FloatArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,7 +68,8 @@ class MainActivity : ComponentActivity() {
         window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val footer = "Onlooker core ${OnlookerCore.version()}, protocol ${OnlookerCore.protocolVersion()}"
-        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        tracker = TrackerView(this, ::frame)
         setContent {
             val current = session
             val host = address
@@ -45,8 +77,12 @@ class MainActivity : ComponentActivity() {
                 OnlookerCore.pairUrl(host, OnlookerCore.controlPort(), current.key, PairingSession.QR_MM)
             else null
             LaunchedEffect(current) {
+                var ticks = 0
                 while (current != null) {
+                    if (current.cleanMapAsked()) tracker.cleanMap()
                     headsetHeard = current.headsetHeard()
+                    problem = tracker.problem
+                    if (debuggable && ++ticks % (1000 / STATE_INTERVAL_MS).toInt() == 0) logCounts(current)
                     delay(STATE_INTERVAL_MS)
                 }
             }
@@ -55,30 +91,27 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(text) { if (debuggable && text != null) Log.d(TAG, "code $text") }
             val profile = current?.profile
             MaterialTheme(colorScheme = darkColorScheme()) {
-                PairingScreen(
-                    // No code for a model that is not known: its size could not be trusted.
-                    text = if (profile != null) text else null,
-                    displayWidthMm = profile?.displayWidthMm ?: 1.0,
-                    status = problem ?: when {
-                        profile == null -> "This phone model (${Build.MODEL}) is not known yet, so it cannot pair"
-                        host == null -> "Join the Wi-Fi network the headset is on"
-                        headsetHeard -> "The headset has read the code"
-                        else -> "Look at this code through the headset"
-                    },
-                    footer = footer,
-                    placed = { left, top, width ->
-                        if (debuggable) {
-                            val bounds = windowManager.currentWindowMetrics.bounds
-                            Log.d(TAG, "placed left $left top $top width $width in ${bounds.width()} by ${bounds.height()}")
-                        }
-                    },
-                )
+                Box(Modifier.fillMaxSize()) {
+                    AndroidView({ tracker }, Modifier.fillMaxSize())
+                    PairingScreen(
+                        // No code for a model that is not known: its size could not be trusted.
+                        text = if (profile != null) text else null,
+                        displayWidthMm = profile?.displayWidthMm ?: 1.0,
+                        status = problem ?: when {
+                            profile == null -> "This phone model (${Build.MODEL}) is not known yet, so it cannot pair"
+                            host == null -> "Join the Wi-Fi network the headset is on"
+                            headsetHeard -> "The headset has read the code"
+                            else -> "Look at this code through the headset"
+                        },
+                        footer = footer,
+                    )
+                }
             }
         }
     }
 
-    // The link has the protocol's ports while the screen is in front, and
-    // gives them up when it is not.
+    // The link has the protocol's ports, and the tracker the camera, while
+    // the screen is in front. Both are given up when it is not.
     override fun onStart() {
         super.onStart()
         localAddress = LocalAddress(this) { runOnUiThread { address = it } }
@@ -90,6 +123,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!cameraAsked) {
+                cameraAsked = true
+                askForCamera.launch(Manifest.permission.CAMERA)
+            }
+            return
+        }
+        tracker.start()
+        if (debuggable) getSystemService(SensorManager::class.java).let {
+            it.registerListener(this, it.getDefaultSensor(Sensor.TYPE_GRAVITY), SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onPause() {
+        getSystemService(SensorManager::class.java).unregisterListener(this)
+        tracker.stop()
+        super.onPause()
+    }
+
     override fun onStop() {
         localAddress?.close()
         localAddress = null
@@ -98,6 +152,50 @@ class MainActivity : ComponentActivity() {
         address = null
         headsetHeard = false
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        tracker.close()
+        super.onDestroy()
+    }
+
+    /** The tracker's thread. */
+    private fun frame(f: CameraFrame) {
+        session?.frame(f)
+        if (debuggable && f.state == PairingSession.TRACKING) {
+            // The world's up, turned into the camera's frame: the rotation
+            // undone on (0, 1, 0).
+            val (x, y, z, w) = f.rotation
+            upInCamera = floatArrayOf(2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x))
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        gravity = event.values.clone()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    /**
+     * A debug build's line a second for the check of the tracker (README.md,
+     * "The tracker"). The last number is the angle between up as the
+     * tracker's pose has it and up as the phone's gravity sensor has it.
+     * Android's sensor frame is x to the screen's right, y to its top, z
+     * out of it; the camera's is x to the phone's bottom, y to the
+     * screen's right, z out of it.
+     */
+    private fun logCounts(s: PairingSession) {
+        val c = s.counts
+        val g = gravity
+        val up = upInCamera
+        var angle = Double.NaN
+        if (g != null && up != null) {
+            val length = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2])
+            val dot = (-g[1] * up[0] + g[0] * up[1] + g[2] * up[2]) / length
+            angle = Math.toDegrees(acos(dot.coerceIn(-1f, 1f).toDouble()))
+        }
+        Log.d(TAG, "frames ${c.frames} tracking ${c.tracking} key ${c.keys} sent ${c.sent} epoch ${c.epoch} " +
+            "lens ${c.intr?.joinToString(" ") { "%.1f".format(it) }} up off by %.2f degrees".format(angle))
     }
 
     private companion object {
