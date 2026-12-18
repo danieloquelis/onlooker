@@ -18,9 +18,9 @@
 
 namespace onlooker::replay {
 
-// When the fit runs. The live headset ran it about once a second; the log
-// shows the moments of the runs that did something (a `fit` or `repair`
-// line), not the others.
+// When the fit runs. The headset of the recorded sessions ran it once a
+// second; the log shows the moments of the runs that did something (a `fit`
+// or `repair` line), not the others.
 enum class Rhythm {
     // Only at the logged moments: asked for a fit at the logged lock times,
     // does it give the logged values?

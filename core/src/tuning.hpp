@@ -90,7 +90,7 @@ constexpr double kMaxScale = 1.03;
 
 // ---- When pairing ends (DESIGN.md "When pairing ends")
 
-constexpr double kSolveInterval = 1.0;         // seconds between fits
+constexpr double kSolveInterval = 1.0;         // seconds to the next fit when no reading brings one
 constexpr int kQuickPoints = 6;                // fewest readings
 constexpr double kQuickSeconds = 2.0;          // spread over at least this long
 constexpr double kLockDoubt = 0.4;             // degrees: this sure locks at once

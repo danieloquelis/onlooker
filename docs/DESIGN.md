@@ -316,10 +316,11 @@ rotation, or when there are no usable orientations.
 
 #### When pairing ends
 
-The fit runs once a second, not on every reading. Pairing ends at the first
-run where there are at least 6 readings, spread over at least 2 s, and
-either the doubt is 0.4 degrees or less, or the phone has been still (under
-0.02 m/s) for 1.5 s. Then the alignment is frozen.
+While pairing, the fit runs when a reading has been matched, and a second
+after the last run when none came. Pairing ends at the first run where
+there are at least 6 readings, spread over at least 2 s, and either the
+doubt is 0.4 degrees or less, or the phone has been still (under 0.02 m/s)
+for 1.5 s. Then the alignment is frozen.
 
 A heading error pivots around the pairing spot: each degree puts content
 1.7 cm off for each metre between it and the pairing spot. So pair near the
@@ -352,8 +353,8 @@ a log through the aligner must give the logged values.
 `fit`, `lock`, `check` and `repair` with the logged one, in two ways: the
 fit at the logged lock moments, and the fit once a second on its own, in
 the phase of the logged runs. `core/tests/test_replay.cpp` runs it on two
-recorded sessions and requires 0.01 degrees and 0.1 mm against the live
-values:
+recorded sessions, both from a headset that ran the fit once a second, and
+requires 0.01 degrees and 0.1 mm against the live values:
 
 | Log | What it holds |
 |---|---|

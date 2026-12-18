@@ -111,12 +111,14 @@ public:
     void add_pong(double ping_time, double phone_time, double arrival) { clock_.add_pong(ping_time, phone_time, arrival); }
     QrOutcome add_qr(const QrReading& reading);
 
-    // Matches readings that have waited kMatchWait, and runs the fit once
-    // every kSolveInterval. Call once a frame.
+    // Matches readings that have waited kMatchWait, and runs the fit when one
+    // joined those of this pairing, or kSolveInterval after the last fit.
+    // Call once a frame.
     void update(double now);
     // The two halves of update, for a caller that sets the fit's rhythm itself
-    // (the log replay).
-    void match(double now);
+    // (the log replay). match says whether a reading joined those of this
+    // pairing.
+    bool match(double now);
     void solve(double now);
 
     // A made-up alignment, locked at once. For tests without a QR.

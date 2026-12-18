@@ -39,14 +39,15 @@ QrOutcome Aligner::add_qr(const QrReading& r) {
 }
 
 void Aligner::update(double now) {
-    match(now);
-    if (now - last_solve_ >= kSolveInterval) {
+    bool fresh = match(now);
+    if (fresh || now - last_solve_ >= kSolveInterval) {
         last_solve_ = now;
         solve(now);
     }
 }
 
-void Aligner::match(double now) {
+bool Aligner::match(double now) {
+    bool fresh = false;
     while (!pending_.empty() && now - pending_.front().time >= kMatchWait) {
         QrReading q = pending_.front();
         pending_.pop_front();
@@ -80,8 +81,10 @@ void Aligner::match(double now) {
         }
         if (static_cast<int>(readings_.size()) >= kReadingsKept) readings_.erase(readings_.begin());
         readings_.push_back(reading);
+        fresh = true;
         if (usable) check_point({reading.phone[d], reading.headset}, reading.time, now);
     }
+    return fresh;
 }
 
 // A reading after pairing: how far is it from where the alignment says the

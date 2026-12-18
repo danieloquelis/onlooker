@@ -109,11 +109,27 @@ TEST(aligner, pairs_with_the_phone_held_still) {
     CHECK_NEAR(lock->alignment.heading * kDegrees, -35.8, 1e-6);
     CHECK_NEAR(length(lock->alignment.offset - s.truth.offset), 0, 1e-6);
     CHECK(lock->used >= tuning::kQuickPoints);
-    // DESIGN.md: 5 to 7.5 s from the first sight to locked, on the real
-    // devices. Here: 6 readings over 2 s, waited 0.15 s, on the next fit.
+    // 6 readings over 2.5 s, and the sixth waited 0.15 s.
     CHECK(lock->time - first >= 2.5 && lock->time - first <= 4.5);
     CHECK(s.aligner.state().locked);
     CHECK(s.aligner.state().pairings == 1);
+}
+
+TEST(aligner, a_reading_brings_its_fit_at_once) {
+    // The sixth reading comes 2.5 s after the first, is matched 0.15 s later
+    // and fitted in the same frame, wherever the fit's own second stands.
+    // The frames of this session add up to 0.1 s at most.
+    for (double lead : {1.0, 1.5}) {
+        Session s;
+        s.run(lead);
+        double first = s.now;
+        CHECK(s.pair());
+        const AlignerEvent* lock = s.last(AlignerEvent::Kind::Lock);
+        CHECK(lock != nullptr);
+        if (!lock) return;
+        double waited = lock->time - first - 2.5 - tuning::kMatchWait;
+        CHECK(waited >= 0 && waited <= 0.1);
+    }
 }
 
 TEST(aligner, sliding_sideways_pairs_from_positions) {

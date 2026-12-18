@@ -882,7 +882,8 @@ onlooker_status onlooker_aligner_add_qr(onlooker_aligner* aligner, const onlooke
                                         int* outcome);
 
 /* Call once a frame with the headset's time: matches readings that have
- * waited 0.15 s and runs the fit once a second. */
+ * waited 0.15 s, and runs the fit at each reading matched while pairing, or
+ * a second after the last fit. */
 onlooker_status onlooker_aligner_update(onlooker_aligner* aligner, double now);
 
 /* The two halves of update, for a caller that sets the fit's rhythm itself,
