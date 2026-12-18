@@ -21,6 +21,19 @@ object OnlookerCore {
     /** The text the pairing code holds (PROTOCOL.md, "The pairing QR"), or null if the values do not make one. */
     external fun pairUrl(host: String, port: Int, key: String, sizeMm: Float): String?
 
+    /**
+     * The matrix, row by row, that takes a pixel of a picture as the headset
+     * drew it to where it belongs in the camera image
+     * (onlooker_picture_correction). `drawn` and `image` are the camera's
+     * rotations (x, y, z, w) at the pose the picture was drawn from and at
+     * the camera image; `intr` is fx, fy, cx, cy, width, height. Null if the
+     * core cannot give one.
+     */
+    fun pictureCorrection(intr: FloatArray, drawn: FloatArray, image: FloatArray): FloatArray? {
+        val out = FloatArray(9)
+        return if (Native.pictureCorrection(intr, drawn, image, out) == OK) out else null
+    }
+
     /** onlooker_status: what a call that gives a status returns. */
     const val OK = 0
     const val NO_RESULT = 1
@@ -54,4 +67,5 @@ internal object Native {
     external fun decoderNextFrame(decoder: Long, size: IntArray, timestamp: DoubleArray): Long
     external fun frameCopy(frame: Long, luma: java.nio.ByteBuffer, chroma: java.nio.ByteBuffer): Int
     external fun frameRelease(frame: Long)
+    external fun pictureCorrection(intr: FloatArray, drawn: FloatArray, image: FloatArray, out: FloatArray): Int
 }

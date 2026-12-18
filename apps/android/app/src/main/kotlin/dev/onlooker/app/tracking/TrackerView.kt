@@ -7,9 +7,12 @@ import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
+import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
-import dev.onlooker.app.experiment.CameraBackground
+import dev.onlooker.app.picture.Compositor
+import dev.onlooker.app.picture.Picture
+import dev.onlooker.app.picture.PictureFeed
 import java.util.EnumSet
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -34,16 +37,41 @@ class CameraFrame(
 )
 
 /**
- * The phone's tracker: ARCore, with its camera image drawn behind
- * everything. It waits for each camera frame and hands it to `onFrame` on
- * the drawing thread.
+ * The phone's tracker and its picture: ARCore, with the camera's image
+ * drawn behind everything, and the headset's pictures over it while they
+ * come. It waits for each camera frame and hands it to `onFrame` on the
+ * drawing thread, which says whether the frame is a key frame: its image
+ * is then kept for the picture drawn for it. `pictures` gives the feed of
+ * the headset's pictures, or null while there is none.
  *
  * ARCore's camera pose is already the wire's: its axes are the image's,
  * right and up, with the lens looking along -z, and the image is the
  * sensor's, landscape.
  */
-class TrackerView(private val activity: Activity, private val onFrame: (CameraFrame) -> Unit) :
-    GLSurfaceView(activity), GLSurfaceView.Renderer {
+class TrackerView(
+    private val activity: Activity,
+    private val pictures: () -> PictureFeed?,
+    private val onFrame: (CameraFrame) -> Boolean,
+) : GLSurfaceView(activity), GLSurfaceView.Renderer {
+
+    /** What a debug build may show of the pictures. Written on the drawing thread. */
+    class Counts {
+        @Volatile var keyImages = 0L
+        @Volatile var composed = 0L
+        /** Pictures whose camera image was no longer kept, or never was. */
+        @Volatile var unmatched = 0L
+        /** Pictures replaced by a newer one in the same frame. */
+        @Volatile var skipped = 0L
+        /** Pictures moved because the phone had turned. */
+        @Volatile var turned = 0L
+        /** From a picture's moment to the frame it was drawn in, seconds: the last, and the most. */
+        @Volatile var age = 0.0
+        @Volatile var oldest = 0.0
+        /** The camera texture's place for the camera image's top left corner. */
+        @Volatile var topLeft: FloatArray? = null
+    }
+
+    val counts = Counts()
 
     /** Why the tracker is not running, or null. Read from any thread. */
     @Volatile var problem: String? = null
@@ -52,7 +80,9 @@ class TrackerView(private val activity: Activity, private val onFrame: (CameraFr
     // The session is made and used on the drawing thread, but for resume
     // and pause, which the main thread calls while that thread is stopped.
     private var session: Session? = null
-    private var background: CameraBackground? = null
+    private var compositor: Compositor? = null
+    private var pictureAt = Double.NEGATIVE_INFINITY
+    private var pictureWidth = DEFAULT_PICTURE_WIDTH
     private var installAsked = false
     private var viewWidth = 1
     private var viewHeight = 1
@@ -115,7 +145,7 @@ class TrackerView(private val activity: Activity, private val onFrame: (CameraFr
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        background = CameraBackground()
+        compositor = Compositor()
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -126,7 +156,7 @@ class TrackerView(private val activity: Activity, private val onFrame: (CameraFr
 
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val background = background ?: return
+        val compositor = compositor ?: return
         try {
             if (cleanMapAsked) {
                 cleanMapAsked = false
@@ -134,36 +164,107 @@ class TrackerView(private val activity: Activity, private val onFrame: (CameraFr
                 session?.close()
                 session = open().also { it.resume() }
                 map++
+                compositor.forget()
             }
             val session = session ?: return
-            session.setCameraTextureName(background.texture)
+            session.setCameraTextureName(compositor.cameraTexture)
             session.setDisplayGeometry(display.rotation, viewWidth, viewHeight)
             val frame = session.update()
-            background.draw(frame)
+            compositor.frame(frame)
             if (frame.timestamp == 0L) return
             val camera = frame.camera
             val pose = camera.pose
             val lens = camera.textureIntrinsics
-            onFrame(
-                CameraFrame(
-                    time = PhoneClock.of(frame.timestamp),
-                    position = pose.translation,
-                    rotation = pose.rotationQuaternion,
-                    state = when (camera.trackingState) {
-                        TrackingState.TRACKING -> 2
-                        TrackingState.PAUSED -> 1
-                        else -> 0
-                    },
-                    intr = floatArrayOf(
-                        lens.focalLength[0], lens.focalLength[1], lens.principalPoint[0], lens.principalPoint[1],
-                        lens.imageDimensions[0].toFloat(), lens.imageDimensions[1].toFloat(),
-                    ),
-                    map = map,
+            val f = CameraFrame(
+                time = PhoneClock.of(frame.timestamp),
+                position = pose.translation,
+                rotation = pose.rotationQuaternion,
+                state = when (camera.trackingState) {
+                    TrackingState.TRACKING -> 2
+                    TrackingState.PAUSED -> 1
+                    else -> 0
+                },
+                intr = floatArrayOf(
+                    lens.focalLength[0], lens.focalLength[1], lens.principalPoint[0], lens.principalPoint[1],
+                    lens.imageDimensions[0].toFloat(), lens.imageDimensions[1].toFloat(),
                 ),
+                map = map,
             )
+            // The pose goes out first: it never waits for an image.
+            val key = onFrame(f)
+            compositor.remember(f.time, f.rotation)
+            if (key) {
+                compositor.keep(f.time, f.rotation, f.intr, pictureWidth)
+                counts.keyImages++
+            }
+            compose(compositor, f)
+            // The headset's pictures while they come, the plain camera otherwise.
+            if (PhoneClock.now() - pictureAt <= PICTURE_TIMEOUT) compositor.showResult(viewWidth, viewHeight)
+            else compositor.showCamera(viewWidth, viewHeight)
+            if (counts.topLeft == null) {
+                val corner = FloatArray(2)
+                frame.transformCoordinates2d(
+                    Coordinates2d.IMAGE_PIXELS, floatArrayOf(0f, 0f), Coordinates2d.TEXTURE_NORMALIZED, corner,
+                )
+                counts.topLeft = corner
+            }
             problem = null
         } catch (e: Exception) {
             problem = "The tracker stopped: ${e.message ?: e.javaClass.simpleName}"
         }
+    }
+
+    /**
+     * Draws the newest of the waiting pictures whose camera image is kept.
+     * A picture whose image has not come yet waits on.
+     */
+    private fun compose(compositor: Compositor, f: CameraFrame) {
+        val feed = pictures() ?: return
+        var chosen: Picture? = null
+        var image: Compositor.Match.Found? = null
+        val waiting = ArrayList<Picture>()
+        for (picture in feed.take()) {
+            when (val match = compositor.match(picture.time)) {
+                is Compositor.Match.Found -> {
+                    chosen?.let {
+                        feed.done(it)
+                        counts.skipped++
+                    }
+                    chosen = picture
+                    image = match
+                }
+                Compositor.Match.Wait -> waiting.add(picture)
+                Compositor.Match.None -> {
+                    feed.done(picture)
+                    counts.unmatched++
+                }
+            }
+        }
+        if (waiting.isNotEmpty()) feed.hold(waiting)
+        val picture = chosen ?: return
+        val found = image ?: return
+        // The picture is the frame's upper half, and says how wide the
+        // key images are to be kept.
+        pictureWidth = picture.width
+        compositor.compose(picture, found, f.intr)
+        pictureAt = PhoneClock.now()
+        val age = pictureAt - picture.time
+        counts.age = age
+        if (age > counts.oldest) counts.oldest = age
+        counts.composed++
+        if (compositor.lastTurn > 0) counts.turned++
+        feed.done(picture)
+    }
+
+    private companion object {
+        /** The picture's width until the headset's first one says it: the package's. */
+        const val DEFAULT_PICTURE_WIDTH = 1440
+
+        /**
+         * The headset's pictures count as coming if one was drawn this
+         * recently, seconds. After a longer pause the plain camera is shown
+         * again. The iPhone app's number.
+         */
+        const val PICTURE_TIMEOUT = 0.5
     }
 }

@@ -17,6 +17,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
@@ -37,14 +48,28 @@ import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
- * The app's one screen so far: the pairing code over the camera's image,
- * with the tracker sending a pose for each camera frame.
+ * The app's one screen so far: the camera's image with the headset's
+ * pictures over it, and the pairing code in front until the headset is
+ * lined up. The tracker sends a pose for each camera frame.
  */
 class MainActivity : ComponentActivity(), SensorEventListener {
     private var session by mutableStateOf<PairingSession?>(null)
     private var address by mutableStateOf<String?>(null)
     private var problem by mutableStateOf<String?>(null)
     private var headsetHeard by mutableStateOf(false)
+    // The code is in front until the headset has an alignment for the
+    // tracker's map, and again when the person filming asks for it. Then
+    // it goes when the headset's count of locks has gone up
+    // (PROTOCOL.md, `ping`): a code left in view makes the headset pair
+    // again and again.
+    private var codeShown by mutableStateOf(true)
+    private var locks = 0
+    private var locksWhenAsked: Int? = null
+    // The tracker's jumps counted when the code last went away. More since
+    // then, or its small corrections adding up: the alignment no longer
+    // fits, and the person filming is told.
+    private var jumpsWhenLined = 0
+    private var jumped by mutableStateOf(false)
     private var localAddress: LocalAddress? = null
     private lateinit var tracker: TrackerView
     private var debuggable = false
@@ -69,7 +94,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val footer = "Onlooker core ${OnlookerCore.version()}, protocol ${OnlookerCore.protocolVersion()}"
         debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        tracker = TrackerView(this, ::frame)
+        tracker = TrackerView(this, { session?.pictures }, ::frame)
         setContent {
             val current = session
             val host = address
@@ -81,6 +106,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 while (current != null) {
                     if (current.cleanMapAsked()) tracker.cleanMap()
                     headsetHeard = current.headsetHeard()
+                    val pairing = current.pairing()
+                    locks = pairing.locks
+                    val asked = locksWhenAsked
+                    if (!pairing.lined) {
+                        codeShown = true
+                        locksWhenAsked = null
+                    } else if (codeShown && (asked == null || pairing.locks > asked)) {
+                        codeShown = false
+                        jumpsWhenLined = current.jumps
+                        current.clearShift()
+                    }
+                    jumped = !codeShown &&
+                        (current.jumps > jumpsWhenLined || current.shift > PairingSession.SHIFT_TOLD_METRES)
                     problem = tracker.problem
                     if (debuggable && ++ticks % (1000 / STATE_INTERVAL_MS).toInt() == 0) logCounts(current)
                     delay(STATE_INTERVAL_MS)
@@ -93,18 +131,36 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Box(Modifier.fillMaxSize()) {
                     AndroidView({ tracker }, Modifier.fillMaxSize())
-                    PairingScreen(
-                        // No code for a model that is not known: its size could not be trusted.
-                        text = if (profile != null) text else null,
-                        displayWidthMm = profile?.displayWidthMm ?: 1.0,
-                        status = problem ?: when {
-                            profile == null -> "This phone model (${Build.MODEL}) is not known yet, so it cannot pair"
-                            host == null -> "Join the Wi-Fi network the headset is on"
-                            headsetHeard -> "The headset has read the code"
-                            else -> "Look at this code through the headset"
-                        },
-                        footer = footer,
-                    )
+                    if (codeShown) {
+                        PairingScreen(
+                            // No code for a model that is not known: its size could not be trusted.
+                            text = if (profile != null) text else null,
+                            displayWidthMm = profile?.displayWidthMm ?: 1.0,
+                            status = problem ?: when {
+                                profile == null -> "This phone model (${Build.MODEL}) is not known yet, so it cannot pair"
+                                host == null -> "Join the Wi-Fi network the headset is on"
+                                headsetHeard -> "The headset has read the code"
+                                else -> "Look at this code through the headset"
+                            },
+                            footer = footer,
+                        )
+                    } else {
+                        if (jumped) Text(
+                            "The phone's tracking has shifted. Pair again so things line up.",
+                            Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                                .padding(top = 48.dp, start = 24.dp, end = 24.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                locksWhenAsked = locks
+                                codeShown = true
+                            },
+                            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
+                        ) { Text("Pair again") }
+                    }
                 }
             }
         }
@@ -151,6 +207,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         session = null
         address = null
         headsetHeard = false
+        codeShown = true
+        locksWhenAsked = null
+        jumped = false
         super.onStop()
     }
 
@@ -160,14 +219,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     /** The tracker's thread. */
-    private fun frame(f: CameraFrame) {
-        session?.frame(f)
+    private fun frame(f: CameraFrame): Boolean {
+        val key = session?.frame(f) ?: false
         if (debuggable && f.state == PairingSession.TRACKING) {
             // The world's up, turned into the camera's frame: the rotation
             // undone on (0, 1, 0).
             val (x, y, z, w) = f.rotation
             upInCamera = floatArrayOf(2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x))
         }
+        return key
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -196,6 +256,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         Log.d(TAG, "frames ${c.frames} tracking ${c.tracking} key ${c.keys} sent ${c.sent} epoch ${c.epoch} " +
             "lens ${c.intr?.joinToString(" ") { "%.1f".format(it) }} up off by %.2f degrees".format(angle))
+        // The check of the picture (README.md, "The picture").
+        val p = tracker.counts
+        Log.d(TAG, "pictures decoded ${s.pictures.decoded.get()} passed over ${s.pictures.passedOver.get()} " +
+            "key images ${p.keyImages} composed ${p.composed} unmatched ${p.unmatched} skipped ${p.skipped} " +
+            "turned ${p.turned} age %.0f ms, most %.0f ms; image corner at ${p.topLeft?.joinToString(" ")}; ".format(
+                p.age * 1000, p.oldest * 1000,
+            ) + "code ${if (codeShown) "shown" else "away"} locks $locks " +
+            "jumps ${s.jumps} shift %.0f mm".format(s.shift * 1000))
     }
 
     private companion object {

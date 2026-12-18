@@ -21,6 +21,7 @@ app/
     MainActivity.kt                     the one screen: the pairing code
     pairing/                            the code, the key, the phone's address, the phone models, the poses
     tracking/                           the tracker (ARCore) and the phone's clock
+    picture/                            the headset's pictures: decoding them, and putting them over the camera's images
     check/                              the link check
     experiment/                         the ARCore experiment
 ```
@@ -137,6 +138,153 @@ the code's address and key, 15 to 20 s a run.
 
 Not checked: the phone moving, a headset reading the code, and the lens's
 numbers against anything but ARCore's word.
+
+## The picture
+
+`picture/PictureFeed` decodes the headset's video on a thread of its own.
+`picture/Compositor` puts each picture over the camera's image, on the
+tracker's drawing thread (docs/DESIGN.md, "How one frame travels"):
+
+- The camera's image of each key frame is kept, scaled to the picture's
+  width: the last 12, each with its time and the camera's rotation.
+- A picture goes over the image taken nearest its moment, within half the
+  time between two key images. One whose image has not come yet waits, four
+  at most. When several can be drawn in one camera frame, the newest is.
+- The picture is moved by the turn between the pose it was drawn from and
+  its key image (`onlooker_picture_correction`). A turn under 0.005 degrees
+  is left alone.
+- `colour + camera * (1 - alpha)` in linear light, in one shader.
+- The result is drawn to the screen while pictures come; after half a
+  second without one the plain camera is shown.
+
+The code is in front until the headset's pings say it has an alignment made
+in the tracker's map. "Pair again" shows the code again; it goes when the
+headset's count of locks has gone up (PROTOCOL.md, `ping`).
+
+Not built: recording, photos, sound, people in front of content, depth.
+
+### What it found on a Galaxy S24
+
+With `onlooker_fake_headset` on the phone itself, given the key the code
+shows, for 30 seconds of `core/tests/data/headset-stream.olv`. The phone
+stood propped up, its camera seeing the room.
+
+| What | Found | Mark |
+|---|---|---|
+| The code goes when the stand-in says it is locked | yes | yes |
+| Pictures drawn, of those decoded | 834 of 843 | 95% |
+| Pictures drawn a second | 30 | 30 |
+| Pictures with no camera image to go over | 0 | 0 after the first second |
+| The camera texture's top left is the image's top left | yes | yes |
+| The recording's orange block, where the picture puts it on the screen | 88 to 90% of that area orange in 4 screenshots of 6, 8% in 2; none one block lower | there |
+| From a picture's moment to the frame it is drawn in | 48 to 64 ms; 343 ms at the start | |
+
+The 9 pictures not drawn came in the first second, several at once, and
+gave way to a newer one. The block is in the recording for part of its 3
+seconds only.
+
+Not checked with the stand-in: the turn being undone the right way (the
+phone stood still).
+
+### With a Quest 3
+
+Two pairings in one run of the package's test app, the phone propped up
+for each pairing and then carried about.
+
+| What | First pairing | Second pairing |
+|---|---|---|
+| The lock | 7.8 s after the scan, 8 readings, fit 1.5 mm | 6 readings, fit 1.2 mm |
+| The code seen again, from where the alignment puts it | 2.1 mm | 1.2 mm |
+| Pictures drawn, of those decoded | 6301 of 6621, 30 a second | 3015 of 3223, 30 a second |
+| From a picture's moment to the frame it is drawn in (median) | 50 ms | 42 ms |
+| Pictures the headset sent that were lost or left out | 0 | 0 |
+| The content | in the picture, "a bit off" from where the headset shows it, by eye | not said |
+| The tracker's first one-frame step after the lock | 89 s | 55 s |
+| One-frame steps of 4 mm or more after the lock | 43 in 428 s | 17 in 111 s |
+| Of them over 20 mm, which raise the epoch | 9, the largest 350 mm | 2 |
+| Where they left the phone's world, added up | 46 mm off after 120 s, 400 mm after 225 s | 62 mm off after 110 s |
+
+ARCore corrects its map in steps that take one frame: the pose moves 4 to
+24 mm, now and then far more, between two frames with steps of 1 to 3 mm
+on both sides. After each the headset's alignment is off by that much.
+
+`pairing/PairingSession` adds these steps up as arrows from the moment the
+code goes away. The app tells the person filming to pair again when the sum
+passes 20 mm, or at once after a single step over 20 mm, which also raises
+the epoch (PROTOCOL.md, `pose`). Run over the poses of these two pairings,
+the rule tells 94 s and 56 s after the lock, at 25 and 24 mm; the single
+steps alone would tell at 108 s and 56 s. Not seen on the phone itself.
+
+Not known: whether the content was off before the first step, and whether
+the tracker steps less once it has seen the area.
+
+## With a Quest 3
+
+One run of nearly four minutes with the package's test app, the phone
+propped up for the pairing and then carried about, up to 1.25 m from where
+it was paired.
+
+| What | Found |
+|---|---|
+| The lock | 7.8 s after the scan, from 8 readings, fit 1.5 mm; the code seen again 2.1 mm from where the alignment puts it |
+| Pictures the headset sent | 6608, none lost or left out |
+| Pictures drawn | 6301 of 6621 decoded, 30 a second |
+| From a picture's moment to the frame it is drawn in | 50 ms (median) |
+| The content | in the picture, "a bit off" from where the headset shows it, by eye |
+| Jumps of the tracker after the lock | 6: four of 21 to 23 mm, one of 41 mm, one of 350 mm, each within one frame |
+
+After a jump the headset's alignment no longer fits, by as much as the
+jump. The app then tells the person filming to pair again. Whether the
+content was off before the first jump, 116 s in, is not known.
+
+## With a Quest 3
+
+The headset runs the Unity package's test app (docs/DEVELOPING.md, "The
+Unity package and its test app"), built here with Unity 6000.2.12f1 on
+Horizon OS v210. The mark: the headset says the pairing is locked within
+10 s of the phone being held still.
+
+Four runs. The fourth locked.
+
+| What | In the hand, 0.35 to 0.5 m | Propped up, 0.64 m | Propped up, 0.5 m |
+|---|---|---|---|
+| The headset read the code and reached the phone | yes | yes | yes |
+| Poses the headset got | 30 a second | 30 a second | 30 a second |
+| Readings | 21 | 36 | 105 |
+| Readings with a measured width, 50.3 to 50.8 mm | 19 | 4 | 62 |
+| Readings with a width of exactly 100 mm, twice as far away | 2 | 28 | 37 |
+| Readings with a width of exactly 50 mm, 0.49 m from the code | 0 | 3 | 6 |
+| How far the code leans, by the headset and by the phone's own pose | within 1.4 degrees | within 1.1 degrees | not worked out |
+| The epoch after the clean map | went up six times in 2 s, the phone moving at 0.35 m/s | went up once | went up once |
+| First lock | none | none | 7.8 s after the scan, 4.5 s after the phone tracked again (mark: 10 s) |
+
+The third run is left out: the phone was on another network and the headset
+never reached it.
+
+In the fourth run the headset paired five times, each time the code stayed
+in view.
+
+| Locks | Heading from | Fit | The code seen again |
+|---|---|---|---|
+| 3 | the code's rotation, -92.29 to -92.38 degrees | 0.4 to 1.0 mm | 0.2 to 1.1 mm from where the alignment puts it |
+| 2 | positions, 91.75 and -64.34 degrees | 184 and 187 mm | 82 to 84 mm off |
+
+The two poor locks each had a reading of exactly 50 mm among their six.
+Such a reading passes the width limit but lies 0.49 m from the code. The
+phone stood still, so the core took the fit after 1.5 s although its doubt
+was 21 degrees.
+
+What kept the first two runs from locking:
+
+- In the hand, the first four good readings came in the second the tracker
+  takes to start again with a clean map, so no pose matched them. After
+  that the phone and the head were moving.
+- At 0.64 m most readings had a width of exactly 100 mm. The core drops
+  those.
+
+Not checked: the lever and the heading against anything but the headset's
+own readings, the phone moving after a lock, and the phone's own log in any
+of these runs.
 
 ## The link check
 

@@ -274,4 +274,19 @@ JNIEXPORT void JNICALL Java_dev_onlooker_app_core_Native_frameRelease(JNIEnv*, j
     delete f;
 }
 
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_pictureCorrection(JNIEnv* env, jobject, jfloatArray intr,
+                                                                            jfloatArray drawn, jfloatArray image,
+                                                                            jfloatArray out) {
+    if (!intr || !drawn || !image || !out || env->GetArrayLength(intr) != 6 || env->GetArrayLength(drawn) != 4 ||
+        env->GetArrayLength(image) != 4 || env->GetArrayLength(out) != 9)
+        return ONLOOKER_ERROR_ARGUMENT;
+    float lens[6], from[4], to[4], matrix[9];
+    env->GetFloatArrayRegion(intr, 0, 6, lens);
+    env->GetFloatArrayRegion(drawn, 0, 4, from);
+    env->GetFloatArrayRegion(image, 0, 4, to);
+    onlooker_status status = onlooker_picture_correction(lens, from, to, matrix);
+    if (status == ONLOOKER_OK) env->SetFloatArrayRegion(out, 0, 9, matrix);
+    return status;
+}
+
 }  // extern "C"
