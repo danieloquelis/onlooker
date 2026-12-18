@@ -46,9 +46,19 @@ Fd make_socket(int type, std::string& error) {
     return fd;
 }
 
-bool bind_any(int fd, int port, std::string& error) {
+// `stream`: the socket is a listener. A listener's port stays taken for a
+// while after it closes unless the next one asks to use it again. A
+// datagram socket's does not; and on Linux, asking would let two datagram
+// sockets have the same port at once, each getting some of the packets.
+bool bind_any(int fd, int port, bool stream, std::string& error) {
+#ifdef __linux__
+    const bool again = stream;
+#else
+    const bool again = true;
+    (void)stream;
+#endif
     int on = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    if (again) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -87,7 +97,7 @@ std::string address_text(const sockaddr_in& address) {
 
 Fd udp_bound(int port, std::string& error) {
     Fd fd = make_socket(SOCK_DGRAM, error);
-    if (fd && !bind_any(fd.get(), port, error)) fd.reset();
+    if (fd && !bind_any(fd.get(), port, false, error)) fd.reset();
     return fd;
 }
 
@@ -105,7 +115,7 @@ Fd udp_connected(const sockaddr_in& to, std::string& error) {
 Fd tcp_listener(int port, std::string& error) {
     Fd fd = make_socket(SOCK_STREAM, error);
     if (!fd) return fd;
-    if (!bind_any(fd.get(), port, error)) {
+    if (!bind_any(fd.get(), port, true, error)) {
         fd.reset();
         return fd;
     }
