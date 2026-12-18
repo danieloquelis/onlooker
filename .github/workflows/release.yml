@@ -52,3 +52,14 @@ jobs:
           git commit -q -m "release: unity package $TAG ($(git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD))"
           git tag "upm/$TAG"
           git push origin upm "upm/$TAG"
+
+      - name: Make the GitHub Release
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --notes "In Unity's Package Manager, \"Add package from git URL\":
+
+          \`\`\`
+          https://github.com/${{ github.repository }}.git#upm/$TAG
+          \`\`\`"

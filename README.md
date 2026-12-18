@@ -5,7 +5,7 @@
 <br>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-5B45F0?style=flat-square&labelColor=15141B)](LICENSE)
-[![Version 0.1.0, alpha](https://img.shields.io/badge/version-0.1.0%20alpha-5B45F0?style=flat-square&labelColor=15141B)](docs/ROADMAP.md)
+[![Latest version](https://img.shields.io/github/v/tag/danieloquelis/onlooker?filter=v*&sort=semver&label=version&style=flat-square&color=5B45F0&labelColor=15141B)](https://github.com/danieloquelis/onlooker/releases)
 [![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-5B45F0?style=flat-square&labelColor=15141B&logo=unity&logoColor=white)](plugins/unity/README.md)
 
 </div>
