@@ -13,11 +13,21 @@ private func hex(_ text: String) -> [UInt8] {
     return out
 }
 
-/// A cipher's three functions, called as the core calls them.
-private extension LinkCipher {
-    /// The core's own is asked for by name here: a link gets it as nil.
+/// The ciphers there are, each called as the core calls it.
+enum TestedCipher: CaseIterable, Sendable {
+    /// Apple's, as the app picks it for the system it runs on.
+    case system
+    /// Apple's with the calls of the oldest system the app supports.
+    case systemCopying
+    /// The core's own. A link gets it as nil; here it is asked for by name.
+    case builtin
+
     func functions() -> onlooker_cipher {
-        withCipher { $0?.pointee ?? onlooker_cipher_builtin().pointee }
+        switch self {
+        case .system: LinkCipher.system.withCipher { $0!.pointee }
+        case .systemCopying: SystemCipher.copying
+        case .builtin: onlooker_cipher_builtin().pointee
+        }
     }
 
     func seal(key: [UInt8], nonce: [UInt8], aad: [UInt8], plain: [UInt8]) -> (sealed: [UInt8], tag: [UInt8])? {
@@ -44,13 +54,12 @@ private extension LinkCipher {
 
 private func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.random(in: 0...255) } }
 
-/// Apple's cipher and the core's own are the same cipher: each against the
-/// standards' examples, and each opening what the other sealed.
+/// Apple's cipher, by either of its calls, and the core's own are the same
+/// cipher: each against the standards' examples, and each opening what the
+/// other sealed.
 @Suite struct LinkCipherTests {
-    static let both: [LinkCipher] = [.system, .builtin]
-
     /// RFC 8439, 2.8.2.
-    @Test(arguments: both) func sealsAsTheStandardSays(cipher: LinkCipher) throws {
+    @Test(arguments: TestedCipher.allCases) func sealsAsTheStandardSays(cipher: TestedCipher) throws {
         let key = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
         let nonce = hex("070000004041424344454647"), aad = hex("50515253c0c1c2c3c4c5c6c7")
         let plain = Array("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.".utf8)
@@ -65,7 +74,7 @@ private func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.rand
 
     /// RFC 5869's first case, worked with SHA-512, and the keys PROTOCOL.md
     /// makes from the stand-ins' `k`.
-    @Test(arguments: both) func makesKeysAsTheStandardSays(cipher: LinkCipher) {
+    @Test(arguments: TestedCipher.allCases) func makesKeysAsTheStandardSays(cipher: TestedCipher) {
         #expect(cipher.derive(key: [UInt8](repeating: 0x0b, count: 22), salt: hex("000102030405060708090a0b0c"),
                               info: hex("f0f1f2f3f4f5f6f7f8f9"), count: 42)
             == hex("832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"))
@@ -82,15 +91,17 @@ private func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.rand
     @Test func eachOpensWhatTheOtherSealed() throws {
         for size in [0, 1, 63, 64, 65, 300, 1200, 50_000, 1_048_600] {
             let key = random(32), nonce = random(12), aad = random(4), plain = random(size)
-            let system = try #require(LinkCipher.system.seal(key: key, nonce: nonce, aad: aad, plain: plain))
-            let builtin = try #require(LinkCipher.builtin.seal(key: key, nonce: nonce, aad: aad, plain: plain))
-            #expect(system.sealed == builtin.sealed && system.tag == builtin.tag, "size \(size)")
-            #expect(LinkCipher.builtin.open(key: key, nonce: nonce, aad: aad, sealed: system.sealed, tag: system.tag) == plain)
-            #expect(LinkCipher.system.open(key: key, nonce: nonce, aad: aad, sealed: builtin.sealed, tag: builtin.tag) == plain)
+            let builtin = try #require(TestedCipher.builtin.seal(key: key, nonce: nonce, aad: aad, plain: plain))
+            for cipher in [TestedCipher.system, .systemCopying] {
+                let made = try #require(cipher.seal(key: key, nonce: nonce, aad: aad, plain: plain))
+                #expect(made.sealed == builtin.sealed && made.tag == builtin.tag, "size \(size)")
+                #expect(TestedCipher.builtin.open(key: key, nonce: nonce, aad: aad, sealed: made.sealed, tag: made.tag) == plain)
+                #expect(cipher.open(key: key, nonce: nonce, aad: aad, sealed: builtin.sealed, tag: builtin.tag) == plain)
+            }
         }
     }
 
-    @Test(arguments: both) func refusesWhatWasChanged(cipher: LinkCipher) throws {
+    @Test(arguments: TestedCipher.allCases) func refusesWhatWasChanged(cipher: TestedCipher) throws {
         let key = random(32), nonce = random(12), aad = random(4), plain = random(200)
         let made = try #require(cipher.seal(key: key, nonce: nonce, aad: aad, plain: plain))
         var sealed = made.sealed, tag = made.tag, otherKey = key, otherAad = aad, otherNonce = nonce
@@ -102,24 +113,28 @@ private func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.rand
         #expect(cipher.open(key: key, nonce: otherNonce, aad: aad, sealed: made.sealed, tag: made.tag) == nil)
     }
 
-    /// The same buffer in and out, as the core seals a datagram.
-    @Test(arguments: both) func sealsInPlace(cipher: LinkCipher) throws {
+    /// The same buffer in and out, as the core seals and opens a datagram.
+    @Test(arguments: TestedCipher.allCases) func worksInPlace(cipher: TestedCipher) throws {
         let key = random(32), nonce = random(12), aad = random(4), plain = random(500)
         let wanted = try #require(cipher.seal(key: key, nonce: nonce, aad: aad, plain: plain))
         var buffer = plain, tag = [UInt8](repeating: 0, count: 16)
         let functions = cipher.functions()
-        let status = buffer.withUnsafeMutableBufferPointer { b in
+        let sealed = buffer.withUnsafeMutableBufferPointer { b in
             functions.seal(functions.context, key, nonce, aad, aad.count, b.baseAddress, b.count, b.baseAddress, &tag)
         }
-        #expect(status == 0 && buffer == wanted.sealed && tag == wanted.tag)
+        #expect(sealed == 0 && buffer == wanted.sealed && tag == wanted.tag)
+        let opened = buffer.withUnsafeMutableBufferPointer { b in
+            functions.open(functions.context, key, nonce, aad, aad.count, b.baseAddress, b.count, tag, b.baseAddress)
+        }
+        #expect(opened == 0 && buffer == plain)
     }
 
     /// The core hands in no null pointer. Apple's cipher refuses one: it
     /// would stop the app.
-    @Test func theSystemsRefusesANullPointer() {
+    @Test(arguments: [TestedCipher.system, .systemCopying]) func applesRefusesANullPointer(cipher: TestedCipher) {
         let key = random(32), nonce = random(12), plain = random(8)
         var sealed = [UInt8](repeating: 0, count: 8), tag = [UInt8](repeating: 0, count: 16)
-        let functions = LinkCipher.system.functions()
+        let functions = cipher.functions()
         #expect(functions.seal(nil, key, nonce, nil, 0, plain, plain.count, &sealed, &tag) != 0)
         #expect(functions.open(nil, key, nonce, nil, 0, sealed, sealed.count, tag, &sealed) != 0)
         #expect(functions.derive(nil, key, key.count, nil, 0, nil, 0, &sealed, sealed.count) != 0)
