@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The link: control over UDP and video over TCP, on the local network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- ARCore reads the motion sensors itself. Without this it gets them 6 times
          a second on a Galaxy S24 (Android 17), and tracks one frame in three. -->
@@ -21,6 +23,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The link check. Started by hand: see README.md, "The link check". -->
+        <activity
+            android:name=".check.LinkCheckActivity"
+            android:exported="true"
+            android:screenOrientation="landscape" />
         <activity
             android:name=".experiment.ArCoreExperimentActivity"
             android:exported="true"

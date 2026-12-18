@@ -2,7 +2,8 @@
 
 The Onlooker Android app. Kotlin and Compose. So far it is a shell: one
 screen that loads the core through JNI and shows the core's version and the
-protocol version it speaks, and the ARCore experiment below.
+protocol version it speaks. Beside it are the phone's side of the link and
+the video decoder in Kotlin, the link check and the ARCore experiment below.
 
 ## Layout
 
@@ -13,8 +14,11 @@ app/
   build.gradle.kts                      the app: SDK levels, the NDK, the core's CMake build
   src/main/cpp/                         the core built from source, and its JNI wrapper
   src/main/kotlin/dev/onlooker/app/
-    core/OnlookerCore.kt                the core's C API in Kotlin
+    core/OnlookerCore.kt                the core's version, and the JNI functions
+    core/PhoneLink.kt                   the phone's side of the link
+    core/VideoDecoder.kt                the decoder and its frames
     MainActivity.kt                     the one screen
+    check/                              the link check
     experiment/                         the ARCore experiment
 ```
 
@@ -45,6 +49,54 @@ folder in `local.properties`:
 ```
 onlooker.cxxDir=<a short folder>
 ```
+
+## The link check
+
+`check/LinkCheckActivity` is the phone's side of the link with no camera and
+no tracking. It listens with the stand-ins' key, sends a made-up pose 30
+times a second, and takes the video a stand-in headset sends: each packet
+goes to the decoder, and each decoded frame is drawn, its colour half over a
+chequered ground through its alpha half. Once a second it writes its counts
+to the log under `OnlookerLinkCheck` and on the screen.
+
+The stand-in headset is the core's `onlooker_fake_headset`, built for
+Android with the core's tests (docs/DEVELOPING.md, "Core") and run on the
+phone itself from the shell, so it needs no headset and no network:
+
+```sh
+adb shell am start -n dev.onlooker.app/.check.LinkCheckActivity
+adb shell "cd /data/local/tmp/onlooker && ./onlooker_fake_headset 127.0.0.1 data/headset-stream.olv --seconds 30"
+adb logcat -d -s OnlookerLinkCheck
+```
+
+The phone must be unlocked: the screen starts the link when it is in front.
+
+Pass marks:
+
+- every frame the stand-in headset writes is received, none left out;
+- every frame received decodes: none failed, one decoder session;
+- of the frames decoded, 99 in 100 reach the screen.
+
+### What it found on a Galaxy S24
+
+Android 17, 30 seconds of `core/tests/data/headset-stream.olv`, the
+stand-in headset on the phone itself.
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| Frames the stand-in headset wrote, and frames received | 899 and 899, none left out | all | pass |
+| Frames decoded | 899, none failed, one session | all | pass |
+| Frames that reached the screen | 898 of 899 | 99 in 100 | pass |
+| Pictures a second | 30 | | |
+| Poses the stand-in headset got | 30.0 a second | | |
+| Decoding one frame, median over a second | 8 to 21 ms | | |
+| Copying a decoded frame for drawing | 0.6 to 1.5 ms | | |
+
+The picture on the screen is the recording's: an orange cube with white
+edges, the chequered ground showing wherever the frame is see-through.
+
+Not covered: a real headset, the network between two devices, the camera
+and the tracker. The poses, the lens and the lever are made up.
 
 ## The ARCore experiment
 

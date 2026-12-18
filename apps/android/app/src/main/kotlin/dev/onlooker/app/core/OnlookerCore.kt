@@ -11,4 +11,41 @@ object OnlookerCore {
 
     /** The protocol version the core speaks (docs/PROTOCOL.md). */
     external fun protocolVersion(): Int
+
+    /** The key the stand-ins use when none is given. For tests only. */
+    external fun standInKey(): String
+
+    /** onlooker_status: what a call that gives a status returns. */
+    const val OK = 0
+    const val NO_RESULT = 1
+}
+
+/** The functions behind PhoneLink, VideoDecoder and VideoFrame (cpp/onlooker_jni.cpp). */
+internal object Native {
+    init {
+        System.loadLibrary("onlooker_jni")
+    }
+
+    external fun phoneLinkCreate(controlPort: Int, videoPort: Int, now: Double, message: Array<String?>): Long
+    external fun phoneLinkDestroy(link: Long)
+    external fun phoneLinkSetKey(link: Long, key: String): Int
+    external fun phoneLinkSetDetails(
+        link: Long, model: String, qrMm: Float, lever: FloatArray, intr: FloatArray?,
+        takesSound: Boolean, takesDepth: Boolean, noHands: Boolean, world: String,
+    ): Int
+    external fun phoneLinkSendPose(
+        link: Long, pt: Double, position: FloatArray, rotation: FloatArray, state: Int, epoch: Int, key: Boolean,
+    ): Int
+    external fun phoneLinkSendBye(link: Long, forget: Boolean): Int
+    external fun phoneLinkReopen(link: Long): Int
+    external fun phoneLinkNextEvent(link: Long, now: Double, fields: IntArray, address: Array<String?>): Int
+    external fun phoneLinkState(link: Long, numbers: LongArray, texts: Array<String?>): Int
+    external fun decodeNextVideo(link: Long, decoder: Long, header: IntArray, times: DoubleArray): Int
+
+    external fun decoderCreate(): Long
+    external fun decoderDestroy(decoder: Long)
+    external fun decoderStats(decoder: Long, out: LongArray): Int
+    external fun decoderNextFrame(decoder: Long, size: IntArray, timestamp: DoubleArray): Long
+    external fun frameCopy(frame: Long, luma: java.nio.ByteBuffer, chroma: java.nio.ByteBuffer): Int
+    external fun frameRelease(frame: Long)
 }
