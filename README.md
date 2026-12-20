@@ -4,6 +4,7 @@
 
 <br>
 
+[![Download on the App Store](https://img.shields.io/badge/App_Store-download-5B45F0?style=flat-square&labelColor=15141B&logo=apple&logoColor=white)](https://apps.apple.com/app/id6848907657)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5B45F0?style=flat-square&labelColor=15141B)](LICENSE)
 [![Latest version](https://img.shields.io/github/v/tag/danieloquelis/onlooker?filter=v*&sort=semver&label=version&style=flat-square&color=5B45F0&labelColor=15141B)](https://github.com/danieloquelis/onlooker/releases)
 [![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-5B45F0?style=flat-square&labelColor=15141B&logo=unity&logoColor=white)](plugins/unity/README.md)
@@ -41,8 +42,9 @@ Version 0.1 is an alpha. Its limits and what comes next are in
    camera rig), open the Package Manager, choose "Add package from git URL" and
    give it `https://github.com/danieloquelis/onlooker.git#upm`, the newest
    release. No scene changes, no code. Build a development build for the Quest 3 and start it.
-2. Open the Onlooker app on an iPhone. It is not in the App Store yet: build it
-   from [`apps/ios`](apps/ios/README.md). It shows a code.
+2. Install Onlooker on an iPhone
+   [from the App Store](https://apps.apple.com/app/id6848907657) and open it. It
+   shows a code.
 3. Hold the phone still about a metre in front of the headset, screen to the
    wearer, until it says paired. The phone then shows and records the live shot
    with your app's content in it.

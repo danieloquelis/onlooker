@@ -61,23 +61,22 @@ filmed by an iPhone 15 Pro, both on the same Wi-Fi.
 
 In this order:
 
-1. **The iPhone app in TestFlight, then the App Store.**
-2. **The Android phone app.** Kotlin and Compose. First an experiment on
+1. **The Android phone app.** Kotlin and Compose. First an experiment on
    the chosen phone: how well ARCore tracks, how exactly the camera stamps
    its frames, and what depth it gives. The alignment's numbers were
    measured with ARKit.
-3. **The moving mode:** correcting the phone's pose while it is carried,
+2. **The moving mode:** correcting the phone's pose while it is carried,
    from its depth sensor, its camera and the headset's data. How is not
    settled.
-4. **Encoding on the headset without the copy through memory:** hand the
+3. **Encoding on the headset without the copy through memory:** hand the
    GPU image to the encoder directly.
-5. **Saved layers** for post-production, and **output to a screen**
+4. **Saved layers** for post-production, and **output to a screen**
    (AirPlay or HDMI).
-6. **Several phones at once**, each filming from its own angle. Each phone
+5. **Several phones at once**, each filming from its own angle. Each phone
    shows its own code and gets its own key and alignment; all of them align
    to the one room anchor. The headset renders, copies and encodes one view
    per phone. Two encodes at once on the Quest 3 are not measured yet.
-7. **Each iPhone model checked on the phone**, as the iPhone 15 Pro is,
+6. **Each iPhone model checked on the phone**, as the iPhone 15 Pro is,
    and the iPhone Duo.
 
 ### Later

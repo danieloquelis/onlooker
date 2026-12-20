@@ -72,9 +72,7 @@ Tell the user, as one short list:
    prompt (it is needed to read the pairing code). Never grant it through
    adb: it is the wearer's choice.
 2. On an iPhone 15 Pro or newer, on the same Wi-Fi: open the Onlooker
-   app. It is not in the App Store yet; it is built from `apps/ios` in the
-   repository (that part does need a clone and Xcode; see
-   `apps/ios/README.md`).
+   app, from the App Store: https://apps.apple.com/app/id6848907657
 3. The phone shows a code. Hold the phone still, about a metre in front of
    the headset, screen to the wearer, until it says paired (a few seconds).
 4. Film. The phone records video with sound, and takes photos. To re-sync
