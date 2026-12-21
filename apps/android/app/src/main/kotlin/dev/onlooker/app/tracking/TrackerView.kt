@@ -1,5 +1,9 @@
 package dev.onlooker.app.tracking
 
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.app.Activity
 import android.opengl.EGL14
 import android.opengl.EGLExt
@@ -38,6 +42,8 @@ class CameraFrame(
     val intr: FloatArray,
     /** Goes up by one each time the tracker starts again with a clean map. */
     val map: Int,
+    /** The phone has just moved after standing still (StillHold): the step to this pose is the phone's own, however long. */
+    val released: Boolean = false,
 )
 
 /**
@@ -51,12 +57,15 @@ class CameraFrame(
  * ARCore's camera pose is already the wire's: its axes are the image's,
  * right and up, with the lens looking along -z, and the image is the
  * sensor's, landscape.
+ *
+ * While the phone stands still its pose is held (StillHold), unless
+ * `holdOn` is false.
  */
 class TrackerView(
     private val activity: Activity,
     private val pictures: () -> PictureFeed?,
     private val onFrame: (CameraFrame) -> Boolean,
-) : GLSurfaceView(activity), GLSurfaceView.Renderer {
+) : GLSurfaceView(activity), GLSurfaceView.Renderer, SensorEventListener {
 
     /** What a debug build may show of the pictures. Written on the drawing thread. */
     class Counts {
@@ -73,9 +82,20 @@ class TrackerView(
         @Volatile var oldest = 0.0
         /** The camera texture's place for the camera image's top left corner. */
         @Volatile var topLeft: FloatArray? = null
+        /** Standing still (StillHold): whether the pose is held, how many holds have ended, and how far the tracker has wandered from the held pose, metres. */
+        @Volatile var holding = false
+        @Volatile var releases = 0
+        @Volatile var wander = 0f
+        /** The farthest the tracker wandered from a held pose, metres. */
+        @Volatile var wanderMost = 0f
     }
 
     val counts = Counts()
+
+    /** Whether the pose is held while the phone stands still. Set before `start`. */
+    @Volatile var holdOn = true
+    private val stillRule = StillRule()
+    private val hold = StillHold(stillRule)
 
     /** Takes each finished picture, on the drawing thread; null: nobody. Set from any thread. */
     @Volatile var sink: PictureSink? = null
@@ -136,6 +156,11 @@ class TrackerView(
             }
             session?.resume()
             problem = null
+            if (holdOn) activity.getSystemService(SensorManager::class.java).let { sensors ->
+                sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+                    sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                }
+            }
         } catch (e: Exception) {
             problem = "The tracker did not start: ${e.message ?: e.javaClass.simpleName}"
         }
@@ -144,8 +169,16 @@ class TrackerView(
 
     fun stop() {
         onPause()
+        activity.getSystemService(SensorManager::class.java).unregisterListener(this)
+        // Not watched while stopped: the phone may have moved.
+        stillRule.forget()
         session?.pause()
     }
+
+    override fun onSensorChanged(event: SensorEvent) =
+        stillRule.turned(event.values[0], event.values[1], event.values[2], event.timestamp)
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     fun close() {
         session?.close()
@@ -194,6 +227,7 @@ class TrackerView(
                 session = open().also { it.resume() }
                 map++
                 compositor.forget()
+                hold.forget()
             }
             val session = session ?: return
             session.setCameraTextureName(compositor.cameraTexture)
@@ -204,10 +238,20 @@ class TrackerView(
             val camera = frame.camera
             val pose = camera.pose
             val lens = camera.textureIntrinsics
+            // Only a frame that tracks has a pose to hold.
+            val releases = hold.releases
+            val (position, rotation) =
+                if (holdOn && camera.trackingState == TrackingState.TRACKING)
+                    hold.pose(frame.timestamp, pose.translation, pose.rotationQuaternion)
+                else pose.translation to pose.rotationQuaternion
+            counts.holding = hold.holding
+            counts.releases = hold.releases
+            counts.wander = hold.wander
+            if (hold.wander > counts.wanderMost) counts.wanderMost = hold.wander
             val f = CameraFrame(
                 time = PhoneClock.of(frame.timestamp),
-                position = pose.translation,
-                rotation = pose.rotationQuaternion,
+                position = position,
+                rotation = rotation,
                 state = when (camera.trackingState) {
                     TrackingState.TRACKING -> 2
                     TrackingState.PAUSED -> 1
@@ -218,6 +262,7 @@ class TrackerView(
                     lens.imageDimensions[0].toFloat(), lens.imageDimensions[1].toFloat(),
                 ),
                 map = map,
+                released = hold.releases != releases,
             )
             // The pose goes out first: it never waits for an image.
             val key = onFrame(f)

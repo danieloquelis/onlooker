@@ -21,7 +21,7 @@ app/
     MainActivity.kt                     the screens, wired to the session
     session/                            one run of the app: what it keeps, its state for the screen, the take log
     pairing/                            the key, the phone's address, the phone models, the poses
-    tracking/                           the tracker (ARCore) and the phone's clock
+    tracking/                           the tracker (ARCore), the phone's clock, the hold while it stands still
     picture/                            the headset's pictures: decoding them, and putting them over the camera's images
     recording/                          the video file, and photos
     sound/                              the headset's sound and the microphone, placed and mixed for a file
@@ -241,7 +241,7 @@ them. Each line goes to the file at once.
 | `code` | the code comes or goes | `shown` |
 | `pairAgain` | the person asks to pair again | |
 | `link` | the link's state changes | the headset's pairing, locks, world and drawing, and the link's counts |
-| `counts` | every 5 seconds | frames, tracking, key frames, poses sent, epoch, jumps, shift, pictures |
+| `counts` | every 5 seconds | frames, tracking, key frames, poses sent, epoch, jumps, shift, pictures; whether the pose is held, how many holds have ended, and how far the tracker has wandered from the held pose, now and at most |
 | `goodbye`, `returned` | the app goes to the back, comes to the front | |
 | `sound`, `microphone`, `microphoneFormat` | the sound choice, the microphone on or off, its format | |
 | `record`, `recordEnd` | a recording starts, ends | the file, the sound's format; dropped pictures and each source's breaks, silence, skipped and late samples |
@@ -301,6 +301,63 @@ pose to the headset (docs/PROTOCOL.md, `pose`).
 A debug build writes a line a second to the log under `OnlookerPair`: the
 frames, how many tracked, the epoch, the lens, and how far up in the
 tracker's pose is from up by the phone's gravity sensor.
+
+### Standing still
+
+On a tripod, with a person moving in the picture, ARCore's place for the
+phone wanders by tens of centimetres while the phone does not move. The
+headset draws from that place, so the content drifts.
+
+The gyroscope knows better. `tracking/StillHold` has two parts:
+
+- `StillRule` says whether the phone stands. It takes the gyroscope's
+  readings a second at a time. The phone has moved once the
+  root-mean-square turn rate was over 0.012 rad/s in each of the last
+  3 seconds, and stands once it was under it in each of them. In between
+  it is what it was. Footsteps shake a tripod for a second or two; a hand
+  is never quiet for three.
+- `StillHold` gives every frame the pose the phone had when it came to
+  rest, for as long as it stands. When the phone moves, the tracker's
+  poses are used again, carried by the rigid step that puts the tracker's
+  pose from 3 seconds before onto the held one. What the tracker drifted
+  by while the phone stood is taken out.
+
+The step at the end of a hold is the phone's own, so it raises no epoch.
+A phone carried in a hand is never held. A phone picked up from a tripod
+shows the held pose for the 3 seconds the rule needs, then the true one.
+
+`--es hold off` at the start leaves the tracker's poses as they are, to
+compare:
+
+```sh
+adb shell am start -S -n dev.onlooker.app/.MainActivity --es hold off
+```
+
+#### What it found on a Galaxy S24
+
+Two runs of the ARCore experiment, which logs the gyroscope beside
+ARCore's place once a second (`motion`). The rule's two figures come from
+the first run; the marks for the second were written before it
+(`experiment/Marks.kt`). Same room, tripod and phone in both.
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| On the tripod, a person walking and reaching in view, 86 s: seconds the rule says moved | 0 | 0 | pass |
+| In a hand, held still and then moved slowly, 42 s: seconds the rule says still | 0 | 0 | pass |
+| The hand's lowest reading over 3 seconds against the tripod's highest | 2.9 times (0.0176 against 0.0061 rad/s) | 2 times | pass |
+| From picking the phone up to the rule saying moved | 2 s | | |
+| Slid by hand on a table | seen as moved, 2 s after it began | | |
+| ARCore's place on the tripod, from where it began | up to 44 cm in the first run, 86 cm in the second | | |
+| ARCore's jumps on the tripod, second run | 8: seven of 20 to 36 mm, one of 239 mm | | |
+
+- One second alone does not part the two: a footstep took the tripod to
+  0.042 rad/s for a second, over a steady hand's 0.018.
+- The turn the gyroscope adds up to in a second does not part them
+  either: its own offset, about 0.08 degrees a second, is as much as a
+  steady hand's.
+
+Not checked: the hold itself in a take with a headset, a phone moved
+without turning (on a slider), another phone's gyroscope, another floor.
 
 ### What it found on a Galaxy S24
 

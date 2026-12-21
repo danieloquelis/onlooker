@@ -151,9 +151,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             sound = SoundChoice.valueOf(it.sources.name)
         }
         tracker = TrackerView(this, { live?.pairing?.pictures }, ::frame)
+        // A start option for comparing: the pose is not held while the phone
+        // stands still (README.md, "Standing still").
+        tracker.holdOn = intent.getStringExtra("hold") != "off"
         live?.let {
             tracker.sink = it.sinks
             tracker.onShown = it.shown::add
+            it.pictureCounts = tracker.counts
         }
         refreshLastItem()
         setContent { Screens() }

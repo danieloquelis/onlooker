@@ -174,6 +174,9 @@ class PairingSession(val profile: PhoneProfile?, val key: String, private val lo
         val tracks = f.state == TRACKING
         if (tracks != tracking) log?.writeAt("tracking", f.time, "state" to f.state)
         tracking = tracks
+        // The phone moved after standing still: the step to this pose is
+        // its own, not the tracker correcting its map.
+        if (f.released) steps.forget()
         // Only frames that track count: while the tracker finds its place
         // the pose is not one.
         if (steps.add(if (tracks) f.position else null)) epoch++

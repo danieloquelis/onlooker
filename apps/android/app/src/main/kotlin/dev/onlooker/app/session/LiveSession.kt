@@ -22,6 +22,7 @@ import dev.onlooker.app.sound.SoundSources
 import dev.onlooker.app.sound.TakeSound
 import dev.onlooker.app.tracking.CameraFrame
 import dev.onlooker.app.tracking.PhoneClock
+import dev.onlooker.app.tracking.TrackerView
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -46,6 +47,9 @@ class LiveSession(context: Context, private val kept: Kept) : AutoCloseable {
     /** Where the tracker hands each finished picture. */
     val sinks = PictureSinks()
     private val photos = PhotoTaker().also { sinks.photos = it }
+
+    /** The drawing thread's counts of the pictures, for the take log; null: no tracker yet. Set by the activity. */
+    @Volatile var pictureCounts: TrackerView.Counts? = null
 
     /** The headset's pictures as shown, for the top bar. */
     val shown = ShownPictures()
@@ -298,6 +302,9 @@ class LiveSession(context: Context, private val kept: Kept) : AutoCloseable {
                 "pictures" to pairing.pictures.decoded.get(), "passedOver" to pairing.pictures.passedOver.get(),
                 "x" to (c.position?.get(0) ?: Float.NaN), "y" to (c.position?.get(1) ?: Float.NaN),
                 "z" to (c.position?.get(2) ?: Float.NaN),
+                "held" to (pictureCounts?.holding ?: false), "releases" to (pictureCounts?.releases ?: 0),
+                "wanderMM" to (pictureCounts?.wander ?: 0f) * 1000f,
+                "wanderMostMM" to (pictureCounts?.wanderMost ?: 0f) * 1000f,
             )
             lastCounts = now
         }
