@@ -2,6 +2,7 @@ package dev.onlooker.app.picture
 
 import android.content.Context
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.google.ar.core.Frame
 import com.google.ar.core.exceptions.NotYetAvailableException
@@ -61,11 +62,14 @@ class PeopleMask(context: Context) : AutoCloseable {
     private val segmenter = PersonSegmenter(context)
     private val busy = AtomicBoolean(false)
     private val ready = ConcurrentLinkedQueue<Made>()
-    @Volatile private var failed = false
+    // A mask that broke: the next is not asked for before `retryAt`
+    // (SystemClock.elapsedRealtime; 0: none broke). `failures` is the worker's.
+    @Volatile private var retryAt = 0L
+    private var failures = 0
 
     /** Asks for the mask of this frame's camera image, the key image taken at `time` (phone clock, seconds). */
     fun ask(frame: Frame, time: Double) {
-        if (failed) return
+        if (retryAt != 0L && SystemClock.elapsedRealtime() < retryAt) return
         if (!busy.compareAndSet(false, true)) {
             missed.incrementAndGet()
             return
@@ -80,10 +84,23 @@ class PeopleMask(context: Context) : AutoCloseable {
             try {
                 ready.add(Made(time, segmenter.mask(image, (time * 1000).toLong())))
                 made.incrementAndGet()
+                failures = 0
+                retryAt = 0L
             } catch (e: Exception) {
-                // The model did not load or broke: the pictures go on without masks.
-                failed = true
-                Log.e(TAG, "no people mask: $e")
+                // The model did not load or broke on this image. One such
+                // image must not end the masks for the session: the model
+                // is made anew and asked again after a pause, which grows
+                // while it keeps breaking. Until then the pictures go on
+                // without masks.
+                failures++
+                val pause = RETRY_MS shl minOf(failures - 1, RETRY_DOUBLINGS)
+                Log.e(TAG, "no people mask (failure $failures in a row); trying again in $pause ms", e)
+                try {
+                    segmenter.close()
+                } catch (closing: Exception) {
+                    Log.e(TAG, "the people model did not close", closing)
+                }
+                retryAt = SystemClock.elapsedRealtime() + pause
             } finally {
                 image.close()
                 busy.set(false)
@@ -101,5 +118,9 @@ class PeopleMask(context: Context) : AutoCloseable {
 
     private companion object {
         const val TAG = "OnlookerPeople"
+
+        /** The pause after a mask that broke, milliseconds; doubled for each further one in a row, this many times at most. */
+        const val RETRY_MS = 500L
+        const val RETRY_DOUBLINGS = 5
     }
 }
