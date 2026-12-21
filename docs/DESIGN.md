@@ -501,6 +501,37 @@ VideoToolbox, on iPhone and on a Mac:
   oldest is dropped and counted. The frame handed out is the platform's own
   image (a `CVPixelBufferRef`), so the app draws it without a copy.
 
+**Decoder, Android** (`core/src/video/android/mediacodec_decoder.cpp`): the
+NDK's `AMediaCodec`, into memory.
+
+- Found by type, not by name. The parameter sets configure it, and it
+  takes the picture's size from the packet's header. A new decoder session
+  whenever the parameter sets change.
+- Picture units go in as they are, a start code in front of each.
+- Asked to hold no frame back (low latency, real-time priority); if it
+  refuses, it runs on the plain settings.
+- `decode` waits for the picture's own frame, up to a quarter of a second
+  (`kDecodeWait`), so every frame is decoded in order and is out before it
+  returns.
+- The decoder's output format says where its planes are: the colour format
+  (semi-planar or planar), the row stride, the slice height and the crop.
+  The frame handed out is a copy without padding, blue and red taking
+  turns. It is not the platform's own image: an app that draws it uploads
+  the two planes.
+- Decoded frames wait in the same queue of 4.
+
+The core's tests and `onlooker_video_check` build for Android and run on
+the device from the shell (DEVELOPING.md, "Core"). On a Galaxy S24 (Android
+17, `c2.exynos.hevc.decoder`) the four decoder tests pass on the recorded
+headset stream, to the same marks as on the Mac. From the shell a packet
+takes 18 to 19 ms to decode (median of 91, three runs), the slowest 60 to
+79 ms. In the app, with frames coming at 30 a second, the median over a
+second was 8 to 21 ms.
+
+The memory of frames given back is used again. Fresh memory for each frame
+(4.6 MB at this size) took 36 ms a frame, more than the decoding, and held
+the app to 14 frames a second.
+
 Because VideoToolbox also runs on a Mac, the decoder is tested on the host
 against `core/tests/data/headset-stream.olv`, three seconds of a real
 headset's stream (91 packets, 90 frames, three key frames, HEVC, 1440 by
@@ -531,7 +562,7 @@ All of it is in `core/include/onlooker/onlooker.h`:
 - the packed frame's layout, the encoder and the decoder. Each backend sits
   behind a C++ interface (`core/src/video/encoder.hpp`, `decoder.hpp`).
   Where there is none, create returns `ONLOOKER_ERROR_UNSUPPORTED`: the
-  encoder exists on Android only, the decoder on Apple only;
+  encoder exists on Android only, the decoder on Apple and Android;
 - the link, one handle per side (`onlooker_headset_link_*`,
   `onlooker_phone_link_*`), and the phone's stage;
 - sound: the clock, the track, the mix;
@@ -865,6 +896,19 @@ Always.
 
 Where a real hand wins before a cube, the hand drawn on it is not shown:
 the picture is one layer. Content that writes no depth has no distance.
+
+### A phone with no depth sensor
+
+Such a phone can find people in its image but not how far they are. The
+headset knows where its wearer is, so a phone that asks is told (`wr` in
+its `info`; PROTOCOL.md, "The wearer's place"). With each picture it
+draws, the package works out where the app's main camera is in the frame
+of the phone's camera, from the same pose it draws the picture from, and
+hands it to the link (`ExtraView.SendWearer`), which sends it ahead of the
+picture. The phone takes its people to stand that far along the lens's
+look and applies the same rule. The Android app does this as a trial
+(apps/android/README.md, "People in front of content"); the iPhone app
+does not ask.
 
 ### The headset's drawn hands
 

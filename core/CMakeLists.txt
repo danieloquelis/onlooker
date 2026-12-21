@@ -83,7 +83,7 @@ if(APPLE)
     target_link_libraries(onlooker PUBLIC
         "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework CoreFoundation")
 elseif(ANDROID)
-    target_sources(onlooker PRIVATE src/video/android/mediacodec_encoder.cpp src/video/no_decoder.cpp)
+    target_sources(onlooker PRIVATE src/video/android/mediacodec_encoder.cpp src/video/android/mediacodec_decoder.cpp)
     target_link_libraries(onlooker PUBLIC mediandk)
 else()
     target_sources(onlooker PRIVATE src/video/no_decoder.cpp src/video/no_encoder.cpp)

@@ -11,7 +11,7 @@ Version 0.1, alpha. Its limits and what comes next are in
 
 | Path | What |
 |---|---|
-| `core/` | The portable part: one C++17 library behind a C API. Clock, pose history, alignment, control messages, the link, video packets, the decoder (Apple) and encoder (Android), the stand-ins |
+| `core/` | The portable part: one C++17 library behind a C API. Clock, pose history, alignment, control messages, the link, video packets, the decoder (Apple, Android) and encoder (Android), the stand-ins |
 | `plugins/unity/` | The Unity package. `TestApp~/` is its test app and bench |
 | `apps/ios/` | The iPhone app (Swift, SwiftUI) and its `OnlookerKit` package |
 | `docs/` | How it works, the protocol, how to develop, the roadmap |

@@ -107,7 +107,8 @@ size_t PhoneLink::encode_info(double now, char* out, size_t capacity) {
     size_t n = 0;
     if (onlooker_encode_info(details_.model.c_str(), details_.qr_mm, details_.lever_mm,
                              details_.has_intr ? details_.intr : nullptr, details_.takes_sound, details_.takes_depth,
-                             details_.no_hands, details_.world.c_str(), now, out, capacity, &n) != ONLOOKER_OK)
+                             details_.no_hands, details_.takes_wearer, details_.world.c_str(), now, out, capacity,
+                             &n) != ONLOOKER_OK)
         return 0;
     return n;
 }
@@ -163,6 +164,14 @@ bool PhoneLink::next_sound(std::vector<uint8_t>& out) {
     if (sound_queue_.empty()) return false;
     out = std::move(sound_queue_.front());
     sound_queue_.pop_front();
+    return true;
+}
+
+bool PhoneLink::next_wearer(onlooker_wearer& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (wearer_queue_.empty()) return false;
+    out = wearer_queue_.front();
+    wearer_queue_.pop_front();
     return true;
 }
 
@@ -360,6 +369,7 @@ bool PhoneLink::accept_video() {
     std::lock_guard<std::mutex> lock(mutex_);
     video_queue_.restart();
     sound_queue_.clear();
+    wearer_queue_.clear();
     state_.video_open = true;
     state_.video_connections++;
     push_event(ONLOOKER_LINK_VIDEO_OPENED, false, video_peer_);
@@ -413,6 +423,22 @@ void PhoneLink::read_video() {
         incoming_.assign(kRecordLengthSize, 0);
         have_ = 0;
 
+        // A wearer packet is read whole.
+        if (packet_.size() >= ONLOOKER_VIDEO_HEADER_SIZE && packet_[4] == ONLOOKER_WEARER_KIND) {
+            onlooker_wearer wearer{};
+            if (onlooker_wearer_packet_read(packet_.data(), packet_.size(), &wearer) != ONLOOKER_OK) {
+                close_video(true);
+                return;
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            state_.wearer_packets++;
+            if (static_cast<int>(wearer_queue_.size()) >= tuning::kWearerQueued) {
+                wearer_queue_.pop_front();
+                state_.wearer_dropped++;
+            }
+            wearer_queue_.push_back(wearer);
+            continue;
+        }
         // A sound packet has the same 24 bytes with other fields.
         bool sound = packet_[4] == ONLOOKER_SOUND_KIND;
         onlooker_video_header h{};

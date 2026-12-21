@@ -56,6 +56,10 @@ namespace Onlooker
         public event Action<Shot> FrameRendered;
 
         readonly Camera cam;
+        // The phone asked to be told where the wearer's head is (TellWearer),
+        // and the head: the app's main camera. Main thread.
+        bool tellWearer;
+        readonly Transform wearer;
         readonly RenderTexture target, packed;
         readonly Material packMaterial;
         readonly CommandBuffer pack;
@@ -101,6 +105,7 @@ namespace Onlooker
         public ExtraView(float[] intr, IntPtr link, Camera main)
         {
             this.link = link;
+            wearer = main != null ? main.transform : null;
             Width = Tuning.Width & ~1;
             Height = Mathf.RoundToInt(Width * intr[5] / intr[4] / 2f) * 2;
             frameSize = (int)Native.onlooker_packed_frame_size(Width, Height);
@@ -163,6 +168,18 @@ namespace Onlooker
         // the wearer (PROTOCOL.md, `noh`). The phone asks, and may change
         // its mind. Main thread.
         public void LeaveOutHands(bool on) => hands.LeaveOut(on);
+
+        // The phone's word on wearer packets (`wr` in its `info`): with each
+        // picture drawn from now on, it is told where the wearer's head is.
+        // Main thread.
+        public void TellWearer(bool on)
+        {
+            if (on == tellWearer) return;
+            tellWearer = on;
+            if (!on) Log.Info("the wearer's place: no longer sent");
+            else if (wearer != null) Log.Info("the wearer's place: sent with each picture");
+            else Log.Warning("the wearer's place: asked for, but the app has no main camera to take it from");
+        }
 
         // Whether the pictures carry how far their content is from the
         // phone's lens. The phone asks (its `info`), and may change its
@@ -304,6 +321,7 @@ namespace Onlooker
                 double time = shot.Time, poseTime = shot.PoseTime;
 
                 cam.transform.SetPositionAndRotation(shot.Position, shot.Rotation);
+                if (tellWearer && readback) SendWearer(time);
                 hands.Look();
                 cam.enabled = true;
                 yield return endOfFrame;
@@ -337,6 +355,27 @@ namespace Onlooker
                     }
                 });
             }
+        }
+
+        // Tells the phone where the wearer's head is for the picture stamped
+        // `time` (PROTOCOL.md, "The wearer's place"): in the frame of the
+        // phone's camera, which is this camera's with z the other way
+        // (PROTOCOL.md, "Coordinates"), metres. A phone with no depth sensor
+        // takes its people to stand that far.
+        //
+        // Called as the picture is drawn, so it reaches the phone before the
+        // picture, which goes through the encoder. The link leaves it out
+        // when there is no connection. Main thread.
+        void SendWearer(double time)
+        {
+            if (wearer == null) return;
+            Vector3 at = cam.transform.InverseTransformPoint(wearer.position);
+            Wearer w;
+            w.timestamp = time;
+            w.head[0] = at.x;
+            w.head[1] = at.y;
+            w.head[2] = -at.z;
+            Native.onlooker_headset_link_send_wearer(link, &w);
         }
 
         // The worker: owns the encoder. A new video connection to the phone

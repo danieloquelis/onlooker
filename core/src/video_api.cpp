@@ -166,6 +166,7 @@ onlooker_status onlooker_decoder_decode(onlooker_decoder* d, const onlooker_vide
         (h->codec != ONLOOKER_CODEC_H264 && h->codec != ONLOOKER_CODEC_HEVC))
         return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
+        d->decoder->picture_size(h->width, h->height);
         return d->decoder->decode(h->codec, payload, h->payload_size, h->timestamp, h->distances != 0) ? ONLOOKER_OK
                                                                                                          : ONLOOKER_NO_RESULT;
     });

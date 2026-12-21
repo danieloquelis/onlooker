@@ -1,7 +1,7 @@
 // onlooker_fake_phone: stands in for the phone, to test a headset alone,
 // on the core's link.
 //
-//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands]
+//   onlooker_fake_phone [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands] [--wearer]
 //                       [--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]
 //
 // `--key`: the QR's `k` (PROTOCOL.md, "Version 2"); the stand-ins and the
@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -187,7 +188,7 @@ int main(int argc, char** argv) {
     double seconds = 30, camera_delay = 0;
     const char* save = nullptr;
     const char* save_sound = nullptr;
-    bool takes_sound = true, takes_depth = false, no_hands = false, beeps = false;
+    bool takes_sound = true, takes_depth = false, no_hands = false, takes_wearer = false, beeps = false;
     Sound sound;
     int control_port = 0, video_port = 0;
     std::string key = ONLOOKER_STAND_IN_KEY;
@@ -200,6 +201,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-sound") takes_sound = false;
         else if (a == "--depth") takes_depth = true;   // asks the headset for its content's distances
         else if (a == "--no-hands") no_hands = true;   // asks for pictures without the hands the headset draws
+        else if (a == "--wearer") takes_wearer = true; // asks the headset where its wearer is
         else if (a == "--save-sound" && more) save_sound = argv[++i];
         else if (a == "--beeps") beeps = true;
         else if (a == "--control" && more) control_port = std::atoi(argv[++i]);
@@ -207,7 +209,7 @@ int main(int argc, char** argv) {
         else if (a == "--key" && more) key = argv[++i];
         else {
             std::fprintf(stderr,
-                         "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands] "
+                         "usage: %s [--seconds n] [--save stream.olv] [--camera-delay ms] [--no-sound] [--depth] [--no-hands] [--wearer] "
                          "[--save-sound sound.wav] [--beeps] [--control port] [--video port] [--key k]\n",
                          argv[0]);
             return 2;
@@ -237,6 +239,7 @@ int main(int argc, char** argv) {
     details.takes_sound = takes_sound;
     details.takes_depth = takes_depth;
     details.no_hands = no_hands;
+    details.takes_wearer = takes_wearer;
     onlooker_phone_link_set_details(link, &details);
 
     onlooker_decoder* decoder = nullptr;
@@ -258,6 +261,11 @@ int main(int argc, char** argv) {
     double next_pose = clock_now(), tick = clock_now(), end = clock_now() + seconds;
     int frames = 0, keys = 0;
     uint64_t with_distances = 0;
+    // The wearer's places not yet matched to a picture, by timestamp in
+    // microseconds, and what the pictures found.
+    std::map<long long, float> places;
+    uint64_t with_place = 0;
+    std::vector<double> head_metres;
     uint64_t bytes = 0, total_frames = 0, decoded = 0;
     std::vector<double> ages, all_ages;
     while (!stop && clock_now() < end) {
@@ -292,7 +300,20 @@ int main(int argc, char** argv) {
                 std::fwrite(head, 1, sizeof head, out);
                 std::fwrite(payload, 1, h.payload_size, out);
             }
+            // A picture's place is on the connection before the picture.
+            onlooker_wearer wearer;
+            while (onlooker_phone_link_next_wearer(link, &wearer) == ONLOOKER_OK) {
+                places[std::llround(wearer.timestamp * 1e6)] = -wearer.head[2];
+                if (places.size() > 256) places.erase(places.begin());
+            }
             if (h.kind != ONLOOKER_VIDEO_SETTINGS) {
+                // The same timestamp, to the microsecond it goes through the encoder in.
+                auto place = places.lower_bound(std::llround(h.timestamp * 1e6) - 1);
+                if (place != places.end() && place->first <= std::llround(h.timestamp * 1e6) + 1) {
+                    with_place++;
+                    head_metres.push_back(place->second);
+                    places.erase(place);
+                }
                 frames++;
                 total_frames++;
                 keys += h.kind == ONLOOKER_VIDEO_KEY_FRAME;
@@ -338,6 +359,14 @@ int main(int argc, char** argv) {
                 (unsigned long long)s.video_connections, (unsigned long long)s.video_packets,
                 (unsigned long long)total_frames, (unsigned long long)s.bad_packets,
                 (unsigned long long)s.video_dropped);
+    if (takes_wearer) {
+        std::sort(head_metres.begin(), head_metres.end());
+        std::printf("  wearer: asked for; %llu places, %llu of %llu frames had theirs; head %.2f to %.2f m along the "
+                    "lens's look\n",
+                    (unsigned long long)s.wearer_packets, (unsigned long long)with_place,
+                    (unsigned long long)total_frames, head_metres.empty() ? 0.0 : head_metres.front(),
+                    head_metres.empty() ? 0.0 : head_metres.back());
+    }
     if (takes_depth) std::printf("  distances: asked for; %llu frames said they carry them\n", (unsigned long long)with_distances);
     // Each picture against the key images: how far its moment is from the
     // nearest, whether two pictures took the same one, which key images

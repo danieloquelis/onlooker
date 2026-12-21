@@ -115,6 +115,22 @@ bool HeadsetLink::send_sound(double now, double sample_time, int rate, int chann
     return true;
 }
 
+bool HeadsetLink::send_wearer(const onlooker_wearer& wearer) {
+    std::vector<uint8_t> packet(ONLOOKER_WEARER_PACKET_SIZE);
+    if (onlooker_wearer_packet_write(&wearer, packet.data()) != ONLOOKER_OK) return false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!state_.takes_wearer) return false;
+        if (!state_.video_open || static_cast<int>(wearer_queue_.size()) >= tuning::kWearerQueued) {
+            state_.wearer_dropped++;
+            return false;
+        }
+        wearer_queue_.push_back(std::move(packet));
+    }
+    waker_.wake();
+    return true;
+}
+
 HeadsetState HeadsetLink::state() {
     std::lock_guard<std::mutex> lock(mutex_);
     HeadsetState s = state_;
@@ -296,6 +312,7 @@ void HeadsetLink::receive_control() {
             state_.takes_sound = m.sound != 0;
             state_.takes_depth = m.depth != 0;
             state_.no_hands = m.no_hands != 0;
+            state_.takes_wearer = m.wearer != 0;
             state_.world.assign(m.world, strnlen(m.world, sizeof m.world));
         } else if (m.type == ONLOOKER_MESSAGE_PONG) {
             state_.pongs++;
@@ -336,6 +353,7 @@ void HeadsetLink::video_step(short events, double steady) {
         std::lock_guard<std::mutex> lock(mutex_);
         video_queue_.restart();
         sound_queue_.clear();
+        wearer_queue_.clear();
         state_.video_open = true;
         state_.video_connections++;
         return;
@@ -356,13 +374,18 @@ void HeadsetLink::video_step(short events, double steady) {
     if (!(events & POLLOUT)) return;
     // Write until the socket is full. A packet is taken off its queue under
     // the lock, sealed and written outside it, whole, before the next is
-    // taken. Sound goes first: its packets are small, and a key frame would
+    // taken. The wearer's place goes first, so that it is there before its
+    // picture; then sound: its packets are small, and a key frame would
     // hold them back for long.
     for (;;) {
         if (current_.empty()) {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (!sound_queue_.empty()) {
+                if (!wearer_queue_.empty()) {
+                    plain_ = std::move(wearer_queue_.front());
+                    wearer_queue_.pop_front();
+                    current_kind_ = Current::Wearer;
+                } else if (!sound_queue_.empty()) {
                     plain_ = std::move(sound_queue_.front());
                     sound_queue_.pop_front();
                     current_kind_ = Current::Sound;
@@ -392,6 +415,8 @@ void HeadsetLink::video_step(short events, double steady) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (kind == Current::Sound) {
             state_.sound_sent++;
+        } else if (kind == Current::Wearer) {
+            state_.wearer_sent++;
         } else if (kind == Current::Video) {
             state_.video_sent++;
             state_.video_bytes += size;
@@ -409,6 +434,7 @@ void HeadsetLink::close_video(double steady) {
     state_.video_open = false;
     video_queue_.restart();
     sound_queue_.clear();
+    wearer_queue_.clear();
 }
 
 }  // namespace onlooker::link

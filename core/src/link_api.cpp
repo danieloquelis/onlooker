@@ -173,8 +173,17 @@ onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onl
         out->bye_forget = s.bye_forget;
         out->unopened = s.unopened;
         out->old_version = s.old_version;
+        out->takes_wearer = s.takes_wearer;
+        out->wearer_sent = s.wearer_sent;
+        out->wearer_dropped = s.wearer_dropped;
         return ONLOOKER_OK;
     });
+}
+
+onlooker_status onlooker_headset_link_send_wearer(onlooker_headset_link* link, const onlooker_wearer* wearer) {
+    if (!link || !wearer || !std::isfinite(wearer->timestamp) || !finite(wearer->head, 3))
+        return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] { return link->link->send_wearer(*wearer) ? ONLOOKER_OK : ONLOOKER_NO_RESULT; });
 }
 
 onlooker_status onlooker_headset_link_send_sound(onlooker_headset_link* link, double now, double sample_time, int rate,
@@ -250,6 +259,7 @@ onlooker_status onlooker_phone_link_set_details(onlooker_phone_link* link, const
         details.takes_sound = d->takes_sound != 0;
         details.takes_depth = d->takes_depth != 0;
         details.no_hands = d->no_hands != 0;
+        details.takes_wearer = d->takes_wearer != 0;
         details.world.assign(d->world, strnlen(d->world, sizeof d->world));
         link->link->set_details(details);
         return ONLOOKER_OK;
@@ -318,6 +328,11 @@ onlooker_status onlooker_phone_link_next_sound(onlooker_phone_link* link, onlook
     });
 }
 
+onlooker_status onlooker_phone_link_next_wearer(onlooker_phone_link* link, onlooker_wearer* out) {
+    if (!link || !out) return ONLOOKER_ERROR_ARGUMENT;
+    return guarded([&] { return link->link->next_wearer(*out) ? ONLOOKER_OK : ONLOOKER_NO_RESULT; });
+}
+
 onlooker_status onlooker_headset_link_set_pairing(onlooker_headset_link* link, int pairing, int pairings,
                                                   const char* world) {
     if (!link || pairing < ONLOOKER_PAIRING_WAITING || pairing > ONLOOKER_PAIRING_LOCKED || pairings < 0 ||
@@ -383,6 +398,8 @@ onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooke
         out->bad_packets = s.bad_packets;
         out->sound_packets = s.sound_packets;
         out->sound_dropped = s.sound_dropped;
+        out->wearer_packets = s.wearer_packets;
+        out->wearer_dropped = s.wearer_dropped;
         out->sockets_reopened = s.sockets_reopened;
         out->has_key = s.has_key;
         out->lost = s.lost;

@@ -123,6 +123,12 @@ constexpr int kKeyFrameInterval = 1;           // seconds
 // not. Chosen, not measured: 4 frames is 0.13 s at 30 a second.
 constexpr int kDecodedKept = 4;
 
+// How long the Android decoder waits for a picture's frame, in seconds. A
+// frame that has not come by then counts as failed. Chosen: a quarter of a
+// second is 7 frames at 30 a second. On a Galaxy S24 a frame of the
+// headset's stream takes 8 to 21 ms, the slowest of 91 some 80 ms.
+constexpr double kDecodeWait = 0.25;
+
 // ---- The link (DESIGN.md "Link", PROTOCOL.md "Control channel")
 
 // Hello repeated until an info with lever and intr has arrived. Protocol.
@@ -147,6 +153,12 @@ constexpr int kVideoQueued = 15;
 // the headset leaves the new one out and the phone drops its oldest. Chosen,
 // not measured: 1.4 s at the 47 packets a second of the Quest 3 with Unity.
 constexpr int kSoundQueued = 64;
+// Wearer packets waiting to be sent, or to be taken on the phone. When full
+// the headset leaves the new one out and the phone drops its oldest. Chosen:
+// one goes with each picture, so as many as pictures (kVideoQueued) on the
+// headset would do; the phone holds them until their pictures are decoded,
+// which is later, so both hold two seconds' worth at 30 a second.
+constexpr int kWearerQueued = 64;
 // The sound engine's clock against the caller's is taken from the blocks of
 // this long, and of as long again before (sound.hpp). Chosen: several times
 // the longest the hand-overs' pattern can take to repeat, which is under a

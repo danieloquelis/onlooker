@@ -1,4 +1,4 @@
-// The decoder, on the real headset's stream: on a Mac, all 90 frames of
+// The decoder, on the real headset's stream: on a Mac or an Android device, all 90 frames of
 // core/tests/data/headset-stream.olv, recorded from a Quest 3, decode.
 //
 // Pass marks:
@@ -80,7 +80,7 @@ Content content(const onlooker_video_planes& p) {
 TEST(decoder, the_real_headset_stream) {
     onlooker_decoder* d = nullptr;
     onlooker_status status = onlooker_decoder_create(&d);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__ANDROID__)
     CHECK(status == ONLOOKER_OK && d);
 #endif
     if (status != ONLOOKER_OK) {

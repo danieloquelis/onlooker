@@ -53,6 +53,26 @@ how many frames decoded and how fast:
 core/build/onlooker_video_check core/tests/data/headset-stream.olv
 ```
 
+The decoder also runs on Android. To test it on a phone, build the tests for
+the device with the recordings' place on it, push both, and run them from
+the shell:
+
+```sh
+cmake -S core -B core/build-android-tests -DONLOOKER_TESTS=ON \
+    -DONLOOKER_TEST_DATA=/data/local/tmp/onlooker/data \
+    -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+cmake --build core/build-android-tests
+adb shell mkdir -p /data/local/tmp/onlooker/data
+adb push core/build-android-tests/onlooker_tests core/build-android-tests/onlooker_video_check /data/local/tmp/onlooker/
+adb push core/tests/data/. /data/local/tmp/onlooker/data/
+adb shell "cd /data/local/tmp/onlooker && chmod 755 onlooker_tests onlooker_video_check && ./onlooker_tests decoder && ./onlooker_video_check data/headset-stream.olv"
+adb shell rm -rf /data/local/tmp/onlooker     # leave the phone as found
+```
+
+In Git Bash on Windows, set `MSYS_NO_PATHCONV=1` first: without it the
+shell rewrites `/data/...` into a Windows path, in the build and in adb.
+
 The encoder runs only on Android. To check it on the headset (nobody needs
 to wear it), build the device tool, run it from the shell, and decode its
 output on the Mac. `a` is the adb helper from `CLAUDE.local.md`:
@@ -196,6 +216,7 @@ cd build/unity-test
 T=../../plugins/unity/TestApp~
 mkdir -p Assets/Editor && cp $T/TestAppSetup.cs Assets/Editor/
 cp $T/TestAppLoad.cs $T/TestAppHole.shader $T/TestAppTint.shader $T/TestAppVeil.shader Assets/
+cp $T/TestAppGrab.cs $T/TestAppWhere.cs Assets/     # optional, see below
 plugins/unity/build_native.sh            # from the repository root, once
 "$UNITY" -batchmode -nographics -projectPath "$PWD" \
     -executeMethod TestAppSetup.BuildBuiltin -logFile Logs/build.log
@@ -209,6 +230,23 @@ post-processing on the wearer's camera, a full-screen renderer feature) and
 builds that. `TestAppSetup.Build` keeps whatever the project has. Either
 way the scene has two holes that show passthrough, one of each kind Meta
 documents.
+
+Two more files can be copied into `Assets`. Each starts itself; nothing in
+the scene refers to them.
+
+- `TestAppGrab.cs` moves the content with the controllers. Squeeze a grip
+  or a trigger within 20 cm of a cube or the ball and it follows the
+  controller. A or X brings all the content to the wearer: its middle
+  under the head, turned the way the head looks, and as high as suits the
+  head's height, whatever the headset takes the floor to be. Move things
+  before pairing or one at a time after it; A or X after pairing moves
+  everything the phone is filming.
+- `TestAppWhere.cs` writes `content-<time>.jsonl` beside the take log, once
+  a second from the moment a phone has paired: every cube, the ball and the
+  head, in the frame of the package's room anchor, in Unity's axes (the
+  core's with z flipped). A take's video can then be checked against it:
+  where a cube should be in the phone's picture, and how far it is from the
+  lens.
 
 `TestAppMixed.Build` builds a second scene instead, for takes with a
 wearer: what a real mixed reality app has, made only of Meta's
@@ -277,6 +315,15 @@ app's start turns them on whatever the phone says. The package logs
 `distances on` and where it reads them. Then
 `core/build/onlooker_video_check <stream.olv> --distances` on the saved
 stream says what they are and whether they sit on the content.
+
+The wearer's place (PROTOCOL.md, "The wearer's place"): the package says
+where the wearer's head is with each picture when the phone asks. The
+stand-in phone asks with `--wearer`, and says how many places came, how
+many frames had theirs, and how far the head was. The package logs `the
+wearer's place: sent with each picture`. The stand-in headset answers a
+phone that asks with a head 1.5 m in front of the lens, so the Android
+app's people in front of content (apps/android/README.md) can be tried
+with nobody in a headset.
 
 The headset's drawn hands (PROTOCOL.md, `noh`): the package leaves them
 out of its pictures when the phone asks. The stand-in asks with
@@ -555,7 +602,7 @@ Most work can be checked with one device, or none.
 | To test | Use | Needs |
 |---|---|---|
 | Clock, pose history, alignment, protocol | `ctest` and `onlooker_replay` on the Mac ("Core" above) | Nothing |
-| The decoder | `core/tests/data/headset-stream.olv` on the Mac | Nothing |
+| The decoder | `core/tests/data/headset-stream.olv` on the Mac, or on an Android phone from the shell | Nothing, or the phone |
 | The headset side | A stand-in phone on the Mac | Headset on the desk |
 | The phone side | A stand-in headset on the Mac | Phone |
 | Cost on the headset | The bench | Headset on the desk |
