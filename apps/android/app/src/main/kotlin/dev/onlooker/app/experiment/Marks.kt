@@ -35,6 +35,30 @@ object Marks {
     const val RETURN_MM = 30.0
     const val RETURN_DEGREES = 0.5
 
+    /**
+     * Can the motion sensors tell a phone on a tripod from one in a hand,
+     * when ARCore cannot (its place wanders while the phone stands still)?
+     * The rule under test, from the `motion` lines, one a second: the
+     * phone has moved when the gyroscope's root-mean-square turn rate was
+     * over MOTION_LINE in every one of the last MOTION_WINDOW seconds.
+     * Footsteps shake a tripod for a second or two; a hand never rests.
+     *
+     * Both figures come from one run on a Galaxy S24: on the tripod the
+     * quietest of any three seconds in a row reached 0.0058 rad/s at most,
+     * in a hand it was never under 0.0231. The line is between the two.
+     */
+    const val MOTION_LINE = 0.012
+    const val MOTION_WINDOW = 3
+
+    /** On the tripod, with a person walking and reaching in view: seconds in which the rule says moved. None. */
+    const val MOTION_TRIPOD_SECONDS_MOVED = 0
+
+    /** In a hand, held as still as the hand can, moved slowly, and slid sideways without turning: seconds, after the first MOTION_WINDOW, in which the rule says still. None. */
+    const val MOTION_HAND_SECONDS_STILL = 0
+
+    /** The hand's lowest reading over the window against the tripod's highest. Chosen: twice, so the line has room on both sides. */
+    const val MOTION_HAND_OVER_TRIPOD_MIN = 2.0
+
     /** Depth: the share of the image with a distance. Chosen. */
     const val DEPTH_SHARE_MIN = 0.8
 

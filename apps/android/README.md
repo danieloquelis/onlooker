@@ -544,7 +544,10 @@ The lines: `start` and `camera` (what the phone offers and what was
 chosen), `lens`, `counts` every 5 s (the frames' rhythm, how old a frame
 is when it reaches the app, the depth), `tracking` at each change, `jump`
 for a step over 20 mm between two frames, `still` for each stretch of
-standing still, `return` for how far a stretch is from the one before.
+standing still, `return` for how far a stretch is from the one before,
+`motion` every second (the gyroscope's highest and root-mean-square turn
+rate, the turn it adds up to, how much the accelerometer wavered, and
+ARCore's place).
 
 The app asks for `HIGH_SAMPLING_RATE_SENSORS`: without it ARCore gets the
 motion sensors 6 times a second on a Galaxy S24 and tracks one frame in

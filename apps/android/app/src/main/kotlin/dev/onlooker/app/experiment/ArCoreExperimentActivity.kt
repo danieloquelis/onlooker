@@ -100,6 +100,7 @@ class ArCoreExperimentActivity : Activity(), GLSurfaceView.Renderer, SensorEvent
         }
         if (intent.getStringExtra("gyro") != "off") getSystemService(SensorManager::class.java).let { sensors ->
             sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), SensorManager.SENSOR_DELAY_GAME)
+            sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME)
         }
         view.onResume()
     }
@@ -197,11 +198,19 @@ class ArCoreExperimentActivity : Activity(), GLSurfaceView.Renderer, SensorEvent
         }
     }
 
-    // The gyroscope: says when the phone moves, so standing still is not ARCore's own word.
+    // The gyroscope: says when the phone moves, so standing still is not
+    // ARCore's own word. It and the accelerometer also go into the
+    // `motion` lines, a second at a time.
 
     override fun onSensorChanged(event: SensorEvent) {
         val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
-        if (sqrt(x * x + y * y + z * z) > MOVING) measurements.moved(event.timestamp)
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            measurements.pulled(x, y, z)
+            return
+        }
+        val rate = sqrt(x * x + y * y + z * z)
+        measurements.turned(x, y, z, event.timestamp)
+        if (rate > MOVING) measurements.moved(event.timestamp)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

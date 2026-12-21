@@ -51,6 +51,62 @@ class Measurements(private val log: ExperimentLog, private val thermal: () -> In
     /** The gyroscope saw the phone move, at this time on the clock since boot. */
     fun moved(time: Long) { lastMoved = time }
 
+    // The motion sensors between two `motion` lines. Written on the
+    // sensors' thread, read and cleared on the drawing thread.
+    private val motionLock = Any()
+    private var turnMax = 0.0
+    private var turnSquares = 0.0
+    private var turns = 0
+    private val turnNet = DoubleArray(3)
+    private var lastTurn = 0L
+    private val pull = DoubleArray(3)
+    private val pullSquares = DoubleArray(3)
+    private var pulls = 0
+    private var lastMotion = 0L
+
+    /** One gyroscope reading: the turn rates about the phone's axes, rad/s, and its time, ns. */
+    fun turned(x: Float, y: Float, z: Float, time: Long) = synchronized(motionLock) {
+        val rate = Math.sqrt((x * x + y * y + z * z).toDouble())
+        if (rate > turnMax) turnMax = rate
+        turnSquares += rate * rate
+        turns++
+        if (lastTurn != 0L) ((time - lastTurn) / 1e9).let { turnNet[0] += x * it; turnNet[1] += y * it; turnNet[2] += z * it }
+        lastTurn = time
+    }
+
+    /** One accelerometer reading, m/s2, gravity included. */
+    fun pulled(x: Float, y: Float, z: Float) = synchronized(motionLock) {
+        pull[0] += x.toDouble(); pull[1] += y.toDouble(); pull[2] += z.toDouble()
+        pullSquares[0] += x.toDouble() * x; pullSquares[1] += y.toDouble() * y; pullSquares[2] += z.toDouble() * z
+        pulls++
+    }
+
+    /**
+     * One `motion` line a second: what the motion sensors saw in it (the
+     * highest and the root-mean-square turn rate, rad/s; the turn it
+     * adds up to about each of the phone's axes, radians; how much the
+     * acceleration wavered about its mean, m/s2), and where ARCore says
+     * the lens is, metres, or nothing while it does not track.
+     */
+    private fun motion(nowSinceBoot: Long, place: FloatArray?) {
+        if (nowSinceBoot - lastMotion < MOTION) return
+        lastMotion = nowSinceBoot
+        val fields = synchronized(motionLock) {
+            var waver = 0.0
+            if (pulls > 0) for (i in 0..2) waver += pullSquares[i] / pulls - (pull[i] / pulls) * (pull[i] / pulls)
+            val made = arrayOf<Pair<String, Any?>>(
+                "after" to (nowSinceBoot - started) / 1e9, "turnMax" to turnMax,
+                "turnRms" to (if (turns > 0) Math.sqrt(turnSquares / turns) else 0.0),
+                "pullWaver" to Math.sqrt(waver.coerceAtLeast(0.0)), "turns" to turns, "pulls" to pulls,
+                "netX" to turnNet[0], "netY" to turnNet[1], "netZ" to turnNet[2],
+            )
+            turnMax = 0.0; turnSquares = 0.0; turns = 0; turnNet.fill(0.0)
+            pull.fill(0.0); pullSquares.fill(0.0); pulls = 0
+            made
+        }
+        log.line("motion", *fields, "x" to place?.get(0), "y" to place?.get(1), "z" to place?.get(2))
+    }
+
     fun onFrame(frame: Frame, nowSinceBoot: Long, nowMonotonic: Long) {
         val time = frame.timestamp
         if (time == 0L || time == lastTime) return
@@ -92,8 +148,10 @@ class Measurements(private val log: ExperimentLog, private val thermal: () -> In
             }
             lastPose = pose
             if (isStill(time)) still.add(pose) else endStill()
+            motion(nowSinceBoot, pose.p)
         } else {
             endStill()
+            motion(nowSinceBoot, null)
         }
 
         depthSeen(frame, time)
@@ -260,6 +318,8 @@ class Measurements(private val log: ExperimentLog, private val thermal: () -> In
         /** The experiment's own periods, chosen: a report every 5 s, the dearer readings once a second. */
         const val REPORT = 5_000_000_000L
         const val SAMPLE = 1_000_000_000L
+        /** A `motion` line this often. */
+        const val MOTION = 1_000_000_000L
         /** The phone counts as standing still this long after the gyroscope last saw it move. */
         const val STILL_AFTER = 1_500_000_000L
         /** A stretch of standing still is judged from this many seconds on. */
