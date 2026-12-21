@@ -111,7 +111,7 @@ silence for "locked".
 
 | `t` | Fields | When |
 |---|---|---|
-| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd`, `dep`, `noh` (ints, each may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
+| `info` | `model` (string), `qrMM` (number), `lever` (3 numbers), `intr` (6 numbers, absent until the first camera frame), `snd`, `dep`, `noh`, `wr` (ints, each may be absent), `pt` | Answer to each `hello`. Also by itself when what it says has changed: at once, and again after each of the next 3 `ping`s, since a datagram can be lost |
 | `pong` | `id`, `ts` (both copied from the `ping`), `pt` | Answer to each `ping` |
 | `pose` | `pt`, `p` (3 numbers), `q` (4 numbers), `s` (int), `e` (int), `k` (int) | Every camera frame: 60 a second, or 30 when the phone slows its camera |
 | `bye` | `forget` (bool, optional) | The phone's session is stopping ("Ending") |
@@ -148,6 +148,10 @@ pose belongs to, sent with five decimals.
   not know them would close the connection on the first such frame's
   header, and would tint its picture if it did not. The headset goes by
   the newest `info`, as with `snd`.
+- `wr`: 1 if the phone takes wearer packets on the video channel ("The
+  wearer's place"). Absent or 0: it does not, and the headset sends none.
+  A phone that does not know the packet would close the connection on the
+  first one. The headset goes by the newest `info`, as with `snd`.
 - `v`: 2, the protocol version.
 - `w`: the phone's world id, 16 hex characters ("Keeping a pairing").
 - `noh`: 1 if the phone wants its pictures without the hands the headset
@@ -237,7 +241,7 @@ A header of 24 bytes, little-endian, then the payload.
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | The characters `OLV1` |
-| 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame, 3 sound |
+| 4 | 1 | Kind: 0 stream settings, 1 key frame, 2 other frame, 3 sound, 4 the wearer's place |
 | 5 | 1 | Codec, in the low 7 bits: 0 H.264, 1 HEVC. The top bit (128) set: the frame carries distances |
 | 6 | 2 | Pose age: unsigned, in tenths of a millisecond. 0: not said |
 | 8 | 2 | Width of the picture in pixels |
@@ -265,6 +269,11 @@ A sound packet (kind 3) has the same 24 bytes, with other fields from 5 to
 Its payload is the samples, the channels taking turns (left, right, left,
 ...). Its length is a whole number of samples for every channel. See
 "Sound".
+
+A wearer packet (kind 4) has the same 24 bytes. Bytes 5 to 11 are 0, the
+payload length is 12, and the timestamp is that of the picture it goes
+with. Its payload is three 32-bit floats, little-endian: x, y and z. See
+"The wearer's place".
 
 ### The timestamp and the pose age
 
@@ -403,6 +412,30 @@ disagree by.
 
 The numbers (the range, the levels, the margin) are the core's, in one
 place; a wrapper asks for them (`onlooker_depth_rule_get`).
+
+### The wearer's place
+
+A phone with no depth sensor can find the people in its camera image, but
+not how far they are, so it cannot tell which content they stand in front
+of ("Distances"). The headset knows where its wearer is. So it says, to a
+phone whose `info` has `wr: 1`.
+
+One wearer packet goes with each picture, and carries that picture's
+timestamp. Its three numbers are where the wearer's head is at that moment:
+the point midway between the eyes, in the frame of the phone's camera
+("Coordinates"), in metres. The lens looks along -z, so a wearer in front
+of the phone has a negative z, and -z is the head's distance measured as
+the content's distances are: along the way the lens looks.
+
+The headset works the place out as it draws the picture, from the same
+pose of the phone, and sends it at once. The picture then goes through the
+encoder, so the wearer packet is on the connection before its picture. The
+phone keeps the newest places and gives each picture the one with its
+timestamp: equal to within a microsecond, as the picture's own comes back
+from the encoder ("The timestamp and the pose age"). A picture with no
+place has none; the phone does not take another picture's.
+
+A packet may be lost: the headset leaves one out when there is no room.
 
 ## Version 2
 
@@ -662,5 +695,6 @@ Each is a change to this page first, then code.
 |---|---|
 | Picture settings | The headset picks size, rate and codec on its own. Let the phone state what it wants in `info` and the headset confirm in the stream settings |
 | Where the code sits | `info` carries `lever`, the code's position in the camera's frame, but not its rotation; the headset assumes the upright code described under "Coordinates". Add the rotation to `info` as a quaternion next to `lever`, so a phone with another camera frame or another drawing can say so. Absent means the upright code. The core already takes it (`onlooker_aligner_set_qr_in_camera`) |
+| More of the wearer | A wearer packet says where the head is, and the phone takes the whole person to be that far. A hand held out towards the phone is nearer. Add the wrists as more points in the same packet |
 | IPv6 | Only IPv4 addresses are handled |
 | Finding a phone whose address changed | Takes a new scan; discovery on the network is not designed |

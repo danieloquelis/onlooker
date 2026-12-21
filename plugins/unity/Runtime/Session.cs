@@ -140,8 +140,9 @@ namespace Onlooker
             }
             var sizes = new (string name, int have, int want)[]
             {
-                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 248),
-                ("link state", sizeof(HeadsetLinkState), 208), ("pairing record", sizeof(PairingRecord), 156),
+                ("pair info", sizeof(PairInfo), 104), ("message", sizeof(Message), 256),
+                ("link state", sizeof(HeadsetLinkState), 232), ("wearer", sizeof(Wearer), 24),
+                ("pairing record", sizeof(PairingRecord), 156),
                 ("encoder settings", sizeof(EncoderSettings), 24),
                 ("encoder info", sizeof(EncoderInfo), 184), ("tracker profile", sizeof(TrackerProfile), 72),
                 ("QR reading", sizeof(QrReading), 64), ("aligner event", sizeof(AlignerEvent), 120),
@@ -644,6 +645,8 @@ namespace Onlooker
             view?.SetDistances(forceDistances || s.takes_depth != 0);
             // And for pictures without the hands the headset draws.
             view?.LeaveOutHands(s.no_hands != 0);
+            // And for where the wearer's head is.
+            view?.TellWearer(s.takes_wearer != 0);
             if (s.clock_known == 0) return false;
             leadFromSystem = FrameClock.Lead(out lead);
             double display = Now + lead;

@@ -69,6 +69,7 @@ namespace Onlooker
         public int has_drawing;
         public int drawing;
         public int session;
+        public int wearer;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -95,6 +96,17 @@ namespace Onlooker
         public int bye_forget;
         public ulong unopened;
         public ulong old_version;
+        public int takes_wearer;
+        public ulong wearer_sent, wearer_dropped;
+    }
+
+    // onlooker_wearer: where the wearer's head is for one picture, in the
+    // frame of the phone's camera (the core's axes), metres.
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct Wearer
+    {
+        public double timestamp;
+        public fixed float head[3];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -239,7 +251,7 @@ namespace Onlooker
         // Messages, encoded again for the take log.
         [DllImport(Lib)] public static extern Status onlooker_encode_pose(double pt, float* position, float* rotation, int state, int epoch, int key, byte* buffer, UIntPtr capacity, UIntPtr* written);
         [DllImport(Lib)] public static extern Status onlooker_encode_pong(int id, double ts, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
-        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, byte* world, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
+        [DllImport(Lib)] public static extern Status onlooker_encode_info(byte* model, float qrMm, float* leverMm, float* intr, int sound, int depth, int noHands, int wearer, byte* world, double pt, byte* buffer, UIntPtr capacity, UIntPtr* written);
 
         [DllImport(Lib)] public static extern UIntPtr onlooker_packed_frame_size(int width, int height);
         // Depth: a distance as the level that carries it.
@@ -254,6 +266,7 @@ namespace Onlooker
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_video(IntPtr link, byte* packet, UIntPtr size);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_send_sound(IntPtr link, double now, double sampleTime, int rate, int channels, float* samples, UIntPtr frames);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_sound_delay(IntPtr link, double seconds);
+        [DllImport(Lib)] public static extern Status onlooker_headset_link_send_wearer(IntPtr link, Wearer* wearer);
         [DllImport(Lib)] public static extern Status onlooker_headset_link_get_state(IntPtr link, HeadsetLinkState* state);
         // `world`: nul-terminated, IdLength characters at most; null for none.
         [DllImport(Lib)] public static extern Status onlooker_headset_link_set_pairing(IntPtr link, int pairing, int pairings, byte* world);

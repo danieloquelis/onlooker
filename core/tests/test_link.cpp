@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -694,6 +695,81 @@ TEST(link, a_phone_that_changes_its_mind_says_so) {
     d.no_hands = 0;
     CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
     CHECK(wait_for([&] { state(); return !hs.no_hands; }, 3));
+
+    // And for wearer packets (PROTOCOL.md, `wr`).
+    CHECK(!hs.takes_wearer);
+    d.takes_wearer = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.takes_wearer && hs.takes_sound; }, 3));
+    d.takes_wearer = 0;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return !hs.takes_wearer; }, 3));
+
+    onlooker_headset_link_destroy(headset);
+    onlooker_phone_link_destroy(phone);
+}
+
+TEST(link, the_wearers_place_is_there_before_its_picture) {
+    onlooker_phone_link* phone = nullptr;
+    CHECK(onlooker_phone_link_create(48850, 48851, phone_now(), nullptr, &phone, nullptr, 0) == ONLOOKER_OK);
+    onlooker_phone_link_set_key(phone, kTestKey);
+    onlooker_phone_details d = details();
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    onlooker_pair_info pair = pair_to(48850);
+    onlooker_headset_link* headset = nullptr;
+    CHECK(onlooker_headset_link_create(&pair, 48851, headset_now(), nullptr, &headset, nullptr, 0) == ONLOOKER_OK);
+
+    onlooker_headset_link_state hs{};
+    Inbox inbox;
+    auto state = [&] {
+        inbox.drain(headset);
+        onlooker_headset_link_get_state(headset, &hs);
+    };
+    CHECK(wait_for([&] { state(); return hs.video_open && hs.has_details; }, 3));
+
+    // A phone that does not ask gets none, and none counts as left out.
+    onlooker_wearer w{};
+    w.timestamp = 10.0;
+    w.head[0] = 0.1f;
+    w.head[1] = 0.8f;
+    w.head[2] = -1.5f;
+    CHECK(!hs.takes_wearer);
+    CHECK(onlooker_headset_link_send_wearer(headset, &w) == ONLOOKER_NO_RESULT);
+    onlooker_wearer got{};
+    CHECK(onlooker_phone_link_next_wearer(phone, &got) == ONLOOKER_NO_RESULT);
+
+    d.takes_wearer = 1;
+    CHECK(onlooker_phone_link_set_details(phone, &d) == ONLOOKER_OK);
+    CHECK(wait_for([&] { state(); return hs.takes_wearer; }, 3));
+
+    // Ten pictures, each with its place sent first, as the wrapper does.
+    for (int i = 0; i < 10; i++) {
+        w.timestamp = 10.0 + i / 30.0;
+        w.head[2] = -1.5f - 0.01f * static_cast<float>(i);
+        CHECK(onlooker_headset_link_send_wearer(headset, &w) == ONLOOKER_OK);
+        std::vector<uint8_t> p = packet(i == 0 ? ONLOOKER_VIDEO_KEY_FRAME : ONLOOKER_VIDEO_FRAME, 1000, w.timestamp, 2);
+        CHECK(onlooker_headset_link_send_video(headset, p.data(), p.size()) == ONLOOKER_OK);
+    }
+    // Whenever a picture can be taken, its place can be taken too.
+    for (int i = 0; i < 10; i++) {
+        onlooker_video_header v;
+        const uint8_t* payload;
+        CHECK(wait_for([&] { return onlooker_phone_link_next_video(phone, &v, &payload) == ONLOOKER_OK; }, 3));
+        CHECK(onlooker_phone_link_next_wearer(phone, &got) == ONLOOKER_OK);
+        CHECK(got.timestamp == v.timestamp && got.timestamp == 10.0 + i / 30.0);
+        CHECK(got.head[0] == 0.1f && got.head[1] == 0.8f && got.head[2] == -1.5f - 0.01f * static_cast<float>(i));
+    }
+    CHECK(onlooker_phone_link_next_wearer(phone, &got) == ONLOOKER_NO_RESULT);
+    onlooker_phone_link_state ps{};
+    onlooker_phone_link_get_state(phone, &ps);
+    CHECK(wait_for([&] { state(); return hs.wearer_sent == 10; }, 3));
+    CHECK(ps.wearer_packets == 10 && ps.wearer_dropped == 0 && ps.video_packets == 10 && ps.bad_packets == 0);
+    CHECK(hs.wearer_dropped == 0 && hs.video_sent == 10);
+
+    w.head[0] = std::nanf("");
+    CHECK(onlooker_headset_link_send_wearer(headset, &w) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_headset_link_send_wearer(headset, nullptr) == ONLOOKER_ERROR_ARGUMENT);
+    CHECK(onlooker_phone_link_next_wearer(nullptr, &got) == ONLOOKER_ERROR_ARGUMENT);
 
     onlooker_headset_link_destroy(headset);
     onlooker_phone_link_destroy(phone);

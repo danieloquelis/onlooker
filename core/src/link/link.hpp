@@ -81,6 +81,8 @@ struct HeadsetState {
     bool takes_depth = false;   // the phone's info says so
     bool no_hands = false;      // the phone's info asks for pictures without the drawn hands
     uint64_t sound_sent = 0, sound_dropped = 0;
+    bool takes_wearer = false;  // the phone's info says so
+    uint64_t wearer_sent = 0, wearer_dropped = 0;
     bool lost = false;          // heard once, then nothing for kHeadsetLostAfter, or a bye
     int phone_sessions = 0;     // the phone's sids heard
     std::string world;          // from the newest info
@@ -109,6 +111,9 @@ public:
     bool send_sound(double now, double sample_time, int rate, int channels, const float* samples, size_t frames);
     // From a block's hand-over to its being heard (onlooker_headset_link_set_sound_delay).
     void set_sound_delay(double seconds);
+    // Where the wearer's head is for one picture (onlooker_headset_link_send_wearer).
+    // False if left out.
+    bool send_wearer(const onlooker_wearer& wearer);
     HeadsetState state();
     // Carried by every ping from now on; a change sends one at once.
     // `world`: the phone's world the alignment in use was made in, or empty.
@@ -144,6 +149,7 @@ private:
     std::deque<std::pair<onlooker_message, double>> inbox_;
     PacketQueue video_queue_;
     std::deque<std::vector<uint8_t>> sound_queue_;
+    std::deque<std::vector<uint8_t>> wearer_queue_;
     SoundClock sound_clock_;
     int sound_rate_ = 0;
     double sound_delay_ = 0;
@@ -164,7 +170,7 @@ private:
     StreamSealer sealer_;
     std::vector<uint8_t> current_;   // the record being written; empty between two
     std::vector<uint8_t> plain_;     // the packet it was sealed from
-    enum class Current { Start, Video, Sound } current_kind_ = Current::Start;
+    enum class Current { Start, Video, Sound, Wearer } current_kind_ = Current::Start;
     size_t written_ = 0;             // of it
     double next_connect_ = 0, connect_deadline_ = 0, next_hello_ = 0, next_ping_ = 0;
     bool first_hello_ = true;
@@ -182,12 +188,14 @@ struct PhoneDetails {
     bool takes_sound = false;
     bool takes_depth = false;
     bool no_hands = false;
+    bool takes_wearer = false;
     std::string world;
 
     bool operator==(const PhoneDetails& o) const {
         return model == o.model && qr_mm == o.qr_mm && std::equal(lever_mm, lever_mm + 3, o.lever_mm) &&
                has_intr == o.has_intr && std::equal(intr, intr + 6, o.intr) && takes_sound == o.takes_sound &&
-               takes_depth == o.takes_depth && no_hands == o.no_hands && world == o.world;
+               takes_depth == o.takes_depth && no_hands == o.no_hands && takes_wearer == o.takes_wearer &&
+               world == o.world;
     }
 };
 
@@ -210,6 +218,7 @@ struct PhoneState {
     uint64_t hellos = 0, pings = 0, poses_sent = 0, bad_messages = 0;
     uint64_t video_connections = 0, video_packets = 0, video_bytes = 0, video_dropped = 0, bad_packets = 0;
     uint64_t sound_packets = 0, sound_dropped = 0;
+    uint64_t wearer_packets = 0, wearer_dropped = 0;
     uint64_t sockets_reopened = 0;   // a listening socket died and was made again
     bool has_key = false;
     bool lost = false;               // heard once, then no ping for kPhoneLostAfter, or a bye
@@ -237,6 +246,8 @@ public:
     bool next_video(std::vector<uint8_t>& out);
     // The oldest sound packet not yet taken, header and samples.
     bool next_sound(std::vector<uint8_t>& out);
+    // The oldest wearer packet not yet taken.
+    bool next_wearer(onlooker_wearer& out);
     PhoneState state();
     // Makes both listening sockets again, soon, on the link's thread
     // (onlooker_phone_link_reopen).
@@ -289,6 +300,7 @@ private:
     std::deque<LinkEvent> events_;
     PacketQueue video_queue_;
     std::deque<std::vector<uint8_t>> sound_queue_;
+    std::deque<onlooker_wearer> wearer_queue_;
     PhoneState state_;
 
     // The thread's own.

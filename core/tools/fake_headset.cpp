@@ -74,6 +74,10 @@ bool load(const char* path, std::vector<std::vector<uint8_t>>& packets) {
 
 }  // namespace
 
+// How far in front of the phone's lens the stand-in's wearer stands, metres.
+// Chosen: a usual distance for a take.
+static const float kWearerAhead = 1.5f;
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
@@ -193,6 +197,14 @@ int main(int argc, char** argv) {
                 last_key = picture.key_time;
                 off_key.push_back(std::fabs(moment - picture.key_time));
                 pose_ages.push_back(moment - picture.pose_time);
+                // A phone that asks is told where the wearer's head is for this
+                // picture, before the picture (PROTOCOL.md, "The wearer's
+                // place"): the stand-in's wearer stands kWearerAhead in front
+                // of the lens. Left out unless the phone asks.
+                onlooker_wearer wearer{};
+                wearer.timestamp = moment;
+                wearer.head[2] = -kWearerAhead;
+                onlooker_headset_link_send_wearer(link, &wearer);
                 // The next frame of the stream, with any stream settings in
                 // front of it, stamped with the frame's moment and the
                 // pose's time.
@@ -280,6 +292,9 @@ int main(int argc, char** argv) {
                     off_key[off_key.size() / 2] * 1000, off_key.back() * 1000,
                     pose_ages[pose_ages.size() / 2] * 1000, pose_ages.back() * 1000);
     }
+    if (s.takes_wearer)
+        std::printf("  wearer: asked for; %llu places written, %llu left out\n", (unsigned long long)s.wearer_sent,
+                    (unsigned long long)s.wearer_dropped);
     if (sound)
         std::printf("  sound: %llu blocks handed over, %llu written, %llu left out (%s)\n",
                     (unsigned long long)sound_handed, (unsigned long long)s.sound_sent,

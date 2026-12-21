@@ -133,6 +133,7 @@ typedef struct onlooker_message {
      * counting from 1. It goes up when the sender's app starts again (a new
      * sid). 0 from the decoder alone. */
     int session;
+    int wearer;          /* info: 1 if the phone takes wearer packets */
 } onlooker_message;
 
 /* Where the headset's pairing stands (PROTOCOL.md, `ping`). */
@@ -166,11 +167,12 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
  * millimetres; `intr` may be null before the first camera frame. `sound`
  * and `depth`: 1 if the phone takes sound packets, and frames that carry
  * distances. `no_hands`: 1 if it wants pictures without the hands the
- * headset draws. `world`: the phone's world id, or null or empty to leave
- * it out. Carries `v: 1`. */
+ * headset draws. `wearer`: 1 if it takes wearer packets. `world`: the
+ * phone's world id, or null or empty to leave it out. Carries `v: 1`. */
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3],
-                                     const float intr[6], int sound, int depth, int no_hands, const char* world,
-                                     double pt, char* buffer, size_t capacity, size_t* written);
+                                     const float intr[6], int sound, int depth, int no_hands, int wearer,
+                                     const char* world, double pt, char* buffer, size_t capacity,
+                                     size_t* written);
 onlooker_status onlooker_encode_pong(int id, double ts, double pt, char* buffer, size_t capacity,
                                      size_t* written);
 onlooker_status onlooker_encode_pose(double pt, const float position[3], const float rotation[4],
@@ -239,6 +241,32 @@ onlooker_status onlooker_sound_header_write(const onlooker_sound_header* header,
 /* ONLOOKER_ERROR_FORMAT for anything that is not a sound packet's header. */
 onlooker_status onlooker_sound_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADER_SIZE],
                                            onlooker_sound_header* out);
+
+/* ---------------------------------------------------------- wearer packets */
+
+/* The kind byte of a wearer packet (PROTOCOL.md, "The wearer's place"). It
+ * travels on the video channel, between the video's and the sound's
+ * packets. */
+#define ONLOOKER_WEARER_KIND 4
+/* A whole wearer packet: the 24 bytes and three floats. */
+#define ONLOOKER_WEARER_PACKET_SIZE (ONLOOKER_VIDEO_HEADER_SIZE + 12)
+
+/* Where the wearer's head is at `timestamp` (phone clock, the timestamp of
+ * the picture it goes with): the point midway between the eyes, in the
+ * frame of the phone's camera, metres. The lens looks along -z, so -z is
+ * the head's distance as the content's distances are measured. */
+typedef struct onlooker_wearer {
+    double timestamp;
+    float head[3];
+} onlooker_wearer;
+
+/* A whole wearer packet. ONLOOKER_ERROR_ARGUMENT for a number that is not
+ * finite. */
+onlooker_status onlooker_wearer_packet_write(const onlooker_wearer* wearer,
+                                             uint8_t out[ONLOOKER_WEARER_PACKET_SIZE]);
+/* Reads the 24 bytes and the payload after them, `size` bytes in all.
+ * ONLOOKER_ERROR_FORMAT for anything that is not a wearer packet. */
+onlooker_status onlooker_wearer_packet_read(const uint8_t* in, size_t size, onlooker_wearer* out);
 
 /* Where a recording's sound goes, so that the track has no holes
  * (PROTOCOL.md, "Sound"). Packets' samples follow one another; a packet
@@ -575,6 +603,9 @@ typedef struct onlooker_headset_link_state {
     int bye_forget;             /* that bye asked to drop the pairing */
     uint64_t unopened;          /* datagrams that did not open with the key: another phone, or a wrong key */
     uint64_t old_version;       /* datagrams of an older protocol version: the phone's app is too old */
+    int takes_wearer;           /* the phone's info says it takes wearer packets */
+    uint64_t wearer_sent;       /* wearer packets written to the connection */
+    uint64_t wearer_dropped;    /* left out: no connection or no room */
 } onlooker_headset_link_state;
 
 /* Starts the link to the phone in `pair` (from onlooker_pair_url_parse): a
@@ -638,6 +669,15 @@ onlooker_status onlooker_headset_link_send_sound(onlooker_headset_link* link, do
  * ONLOOKER_ERROR_ARGUMENT if it is negative or more than a second. */
 onlooker_status onlooker_headset_link_set_sound_delay(onlooker_headset_link* link, double seconds);
 
+/* Where the wearer's head is for the picture stamped `wearer->timestamp`
+ * (onlooker_wearer; PROTOCOL.md, "The wearer's place"). Call it as the
+ * picture is drawn, before the picture goes to the encoder, so that it
+ * reaches the phone first. Never waits for the network.
+ * ONLOOKER_NO_RESULT if it was left out: the phone does not take wearer
+ * packets (takes_wearer in the state), there is no video connection, or
+ * there is no room. */
+onlooker_status onlooker_headset_link_send_wearer(onlooker_headset_link* link, const onlooker_wearer* wearer);
+
 onlooker_status onlooker_headset_link_get_state(onlooker_headset_link* link, onlooker_headset_link_state* out);
 
 /* Where the pairing stands (onlooker_pairing), how many times the
@@ -672,6 +712,7 @@ typedef struct onlooker_phone_details {
     int takes_depth;        /* 1: tell the headset to put its content's distances in the frames */
     int no_hands;           /* 1: ask the headset for pictures without the hands it draws for the wearer */
     char world[ONLOOKER_ID_LENGTH + 1]; /* the world id of the phone's map; empty: none sent */
+    int takes_wearer;       /* 1: tell the headset to say where its wearer is (onlooker_phone_link_next_wearer) */
 } onlooker_phone_details;
 
 typedef struct onlooker_phone_link_state {
@@ -697,6 +738,8 @@ typedef struct onlooker_phone_link_state {
     uint64_t old_version;   /* datagrams of an older protocol version: the headset's app is too old */
     int old_headset;        /* such a headset is calling: one of those datagrams came within the lost time */
     uint64_t video_refused; /* video connections from an address that has not said hello */
+    uint64_t wearer_packets;    /* wearer packets read */
+    uint64_t wearer_dropped;    /* of those, not taken in time: the oldest go */
 } onlooker_phone_link_state;
 
 /* ---- what the phone shows (PROTOCOL.md, "What the phone shows") */
@@ -786,6 +829,13 @@ onlooker_status onlooker_phone_link_next_video(onlooker_phone_link* link, onlook
  * be the one that takes the video. ONLOOKER_NO_RESULT if none. */
 onlooker_status onlooker_phone_link_next_sound(onlooker_phone_link* link, onlooker_sound_header* header,
                                                const uint8_t** payload);
+
+/* The oldest wearer packet not yet taken. From any one thread.
+ * ONLOOKER_NO_RESULT if none. A wearer packet is on the connection before
+ * the picture it goes with, so once onlooker_phone_link_next_video has
+ * given a picture's packet, that picture's wearer packet, if one was sent,
+ * can be taken here. */
+onlooker_status onlooker_phone_link_next_wearer(onlooker_phone_link* link, onlooker_wearer* out);
 
 onlooker_status onlooker_phone_link_get_state(onlooker_phone_link* link, onlooker_phone_link_state* out);
 

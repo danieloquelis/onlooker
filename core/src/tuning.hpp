@@ -153,6 +153,12 @@ constexpr int kVideoQueued = 15;
 // the headset leaves the new one out and the phone drops its oldest. Chosen,
 // not measured: 1.4 s at the 47 packets a second of the Quest 3 with Unity.
 constexpr int kSoundQueued = 64;
+// Wearer packets waiting to be sent, or to be taken on the phone. When full
+// the headset leaves the new one out and the phone drops its oldest. Chosen:
+// one goes with each picture, so as many as pictures (kVideoQueued) on the
+// headset would do; the phone holds them until their pictures are decoded,
+// which is later, so both hold two seconds' worth at 30 a second.
+constexpr int kWearerQueued = 64;
 // The sound engine's clock against the caller's is taken from the blocks of
 // this long, and of as long again before (sound.hpp). Chosen: several times
 // the longest the hand-overs' pattern can take to repeat, which is under a

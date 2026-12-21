@@ -256,6 +256,9 @@ onlooker_status onlooker_message_decode(const char* data, size_t size, onlooker_
             int no_hands = 0;
             if (m.find("noh") && !get_int(m, "noh", no_hands, false)) return ONLOOKER_ERROR_FORMAT;
             out->no_hands = no_hands != 0;
+            int wearer = 0;
+            if (m.find("wr") && !get_int(m, "wr", wearer, false)) return ONLOOKER_ERROR_FORMAT;
+            out->wearer = wearer != 0;
             if (const Value* world = m.find("w")) {
                 if (!world->is_string() || world->string.size() > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_FORMAT;
                 copy_text(world->string, out->world, sizeof out->world);
@@ -301,8 +304,8 @@ onlooker_status onlooker_encode_ping(int id, double ts, int pairing, int pairing
 }
 
 onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float lever_mm[3], const float intr[6],
-                                     int sound, int depth, int no_hands, const char* world, double pt,
-                                     char* buffer, size_t capacity, size_t* written) {
+                                     int sound, int depth, int no_hands, int wearer, const char* world,
+                                     double pt, char* buffer, size_t capacity, size_t* written) {
     if (!model || !lever_mm || !std::isfinite(pt)) return ONLOOKER_ERROR_ARGUMENT;
     if (world && std::strlen(world) > ONLOOKER_ID_LENGTH) return ONLOOKER_ERROR_ARGUMENT;
     return guarded([&] {
@@ -327,6 +330,7 @@ onlooker_status onlooker_encode_info(const char* model, float qr_mm, const float
         if (sound) s += ",\"snd\":1";
         if (depth) s += ",\"dep\":1";
         if (no_hands) s += ",\"noh\":1";
+        if (wearer) s += ",\"wr\":1";
         if (world && world[0]) {
             s += ",\"w\":";
             onlooker::json::append_string(s, world);
@@ -548,6 +552,50 @@ onlooker_status onlooker_sound_header_read(const uint8_t in[ONLOOKER_VIDEO_HEADE
     out->rate = static_cast<int>(rate);
     out->payload_size = size;
     out->timestamp = timestamp;
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_wearer_packet_write(const onlooker_wearer* w, uint8_t out[ONLOOKER_WEARER_PACKET_SIZE]) {
+    if (!w || !out) return ONLOOKER_ERROR_ARGUMENT;
+    if (!std::isfinite(w->timestamp) || !std::isfinite(w->head[0]) || !std::isfinite(w->head[1]) ||
+        !std::isfinite(w->head[2]))
+        return ONLOOKER_ERROR_ARGUMENT;
+    std::memcpy(out, "OLV1", 4);
+    out[4] = ONLOOKER_WEARER_KIND;
+    std::memset(out + 5, 0, 7);
+    put32(out + 12, ONLOOKER_WEARER_PACKET_SIZE - ONLOOKER_VIDEO_HEADER_SIZE);
+    uint64_t bits;
+    std::memcpy(&bits, &w->timestamp, 8);
+    put32(out + 16, static_cast<uint32_t>(bits));
+    put32(out + 20, static_cast<uint32_t>(bits >> 32));
+    for (int i = 0; i < 3; i++) {
+        uint32_t f;
+        std::memcpy(&f, &w->head[i], 4);
+        put32(out + ONLOOKER_VIDEO_HEADER_SIZE + 4 * i, f);
+    }
+    return ONLOOKER_OK;
+}
+
+onlooker_status onlooker_wearer_packet_read(const uint8_t* in, size_t size, onlooker_wearer* out) {
+    if (!in || !out) return ONLOOKER_ERROR_ARGUMENT;
+    *out = onlooker_wearer{};
+    if (size != ONLOOKER_WEARER_PACKET_SIZE || std::memcmp(in, "OLV1", 4) != 0 || in[4] != ONLOOKER_WEARER_KIND ||
+        get32(in + 12) != ONLOOKER_WEARER_PACKET_SIZE - ONLOOKER_VIDEO_HEADER_SIZE)
+        return ONLOOKER_ERROR_FORMAT;
+    for (int i = 5; i < 12; i++)
+        if (in[i] != 0) return ONLOOKER_ERROR_FORMAT;
+    uint64_t bits = get32(in + 16) | (static_cast<uint64_t>(get32(in + 20)) << 32);
+    double timestamp;
+    std::memcpy(&timestamp, &bits, 8);
+    if (!std::isfinite(timestamp)) return ONLOOKER_ERROR_FORMAT;
+    float head[3];
+    for (int i = 0; i < 3; i++) {
+        uint32_t f = get32(in + ONLOOKER_VIDEO_HEADER_SIZE + 4 * i);
+        std::memcpy(&head[i], &f, 4);
+        if (!std::isfinite(head[i])) return ONLOOKER_ERROR_FORMAT;
+    }
+    out->timestamp = timestamp;
+    std::copy(head, head + 3, out->head);
     return ONLOOKER_OK;
 }
 
