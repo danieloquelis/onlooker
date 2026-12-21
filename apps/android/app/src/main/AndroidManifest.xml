@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The link: control over UDP and video over TCP, on the local network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The pairing code carries the phone's address on the local network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The phone's own sound in a video, if the person filming wants it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- ARCore reads the motion sensors itself. Without this it gets them 6 times
+         a second on a Galaxy S24 (Android 17), and tracks one frame in three. -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- The link check. Started by hand: see README.md, "The link check". -->
+        <activity
+            android:name=".check.LinkCheckActivity"
+            android:exported="true"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".experiment.ArCoreExperimentActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+
+        <!-- Sharing a photo or video hands the other app this one file to read. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <meta-data android:name="com.google.ar.core" android:value="required" />
+    </application>
+
+</manifest>

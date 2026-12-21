@@ -123,6 +123,12 @@ constexpr int kKeyFrameInterval = 1;           // seconds
 // not. Chosen, not measured: 4 frames is 0.13 s at 30 a second.
 constexpr int kDecodedKept = 4;
 
+// How long the Android decoder waits for a picture's frame, in seconds. A
+// frame that has not come by then counts as failed. Chosen: a quarter of a
+// second is 7 frames at 30 a second. On a Galaxy S24 a frame of the
+// headset's stream takes 8 to 21 ms, the slowest of 91 some 80 ms.
+constexpr double kDecodeWait = 0.25;
+
 // ---- The link (DESIGN.md "Link", PROTOCOL.md "Control channel")
 
 // Hello repeated until an info with lever and intr has arrived. Protocol.

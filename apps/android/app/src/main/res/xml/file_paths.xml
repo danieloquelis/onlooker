@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The library's folder, in either place MediaLibrary may keep it. -->
+<paths>
+    <external-files-path name="media" path="Media/" />
+    <files-path name="media_inside" path="Media/" />
+</paths>

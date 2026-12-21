@@ -2,6 +2,7 @@
 // there (DESIGN.md, "What the core must not depend on"):
 //
 //   apple/videotoolbox_decoder.cpp   VideoToolbox, iOS and macOS
+//   android/mediacodec_decoder.cpp   the NDK's AMediaCodec
 //   no_decoder.cpp                   everywhere else: make_decoder gives null
 //
 // Not thread-safe: one thread at a time.
@@ -16,7 +17,8 @@ namespace onlooker::video {
 // A decoded frame: `width` by `height` is the whole frame, twice the
 // picture's height. `native` is the backend's image, with one reference held
 // for whoever has the frame (Apple: a CVPixelBufferRef in
-// 420YpCbCr8BiPlanarVideoRange).
+// 420YpCbCr8BiPlanarVideoRange; Android: the backend's own copy, read with
+// map_native).
 struct DecodedFrame {
     double timestamp = 0;   // as the packet header gave it
     int width = 0;
@@ -46,6 +48,9 @@ struct FramePlanes {
 class Decoder {
 public:
     virtual ~Decoder() = default;
+    // The picture's size, as the packet's header says it, before each
+    // decode. A backend that reads the size from the stream leaves it.
+    virtual void picture_size(int /*width*/, int /*height*/) {}
     // One packet's payload. Decodes it before returning; every frame must be
     // decoded, in order, because each builds on the one before. True if it
     // gave a frame. `distances` is the header's word on the frame, handed

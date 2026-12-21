@@ -525,6 +525,16 @@ TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
         return hs.video_open && hs.clock_known;
     }, 3));
 
+    uint64_t pings = 0;
+#ifdef __linux__
+    // Linux and Android: a socket lives on while the link's thread waits on
+    // it, and so does its hold on the port. Nothing else can take the ports
+    // before the link has them again, so the resting cannot be set up here.
+    // The mending is checked.
+    kill_socket(phone->control_fd_for_tests());
+    kill_socket(phone->listener_fd_for_tests());
+    pings = phone->state().pings;
+#else
     // Both die, and the ports cannot be had again: something else holds them.
     kill_socket(phone->control_fd_for_tests());
     kill_socket(phone->listener_fd_for_tests());
@@ -541,11 +551,12 @@ TEST(link, a_phone_whose_sockets_die_rests_and_mends_them) {
     double used = processor_seconds() - before;
     CHECK(used < 0.1);
     CHECK(phone->state().sockets_reopened == 0);
-    uint64_t pings = phone->state().pings;
+    pings = phone->state().pings;
 
     // The ports come free: the link takes them again by itself and answers.
     held_control.reset();
     held_video.reset();
+#endif
     CHECK(wait_for([&] {
         phone->set_details(d);
         return phone->state().sockets_reopened == 2 && phone->state().pings > pings + 2;
