@@ -216,6 +216,7 @@ cd build/unity-test
 T=../../plugins/unity/TestApp~
 mkdir -p Assets/Editor && cp $T/TestAppSetup.cs Assets/Editor/
 cp $T/TestAppLoad.cs $T/TestAppHole.shader $T/TestAppTint.shader $T/TestAppVeil.shader Assets/
+cp $T/TestAppGrab.cs $T/TestAppWhere.cs Assets/     # optional, see below
 plugins/unity/build_native.sh            # from the repository root, once
 "$UNITY" -batchmode -nographics -projectPath "$PWD" \
     -executeMethod TestAppSetup.BuildBuiltin -logFile Logs/build.log
@@ -229,6 +230,23 @@ post-processing on the wearer's camera, a full-screen renderer feature) and
 builds that. `TestAppSetup.Build` keeps whatever the project has. Either
 way the scene has two holes that show passthrough, one of each kind Meta
 documents.
+
+Two more files can be copied into `Assets`. Each starts itself; nothing in
+the scene refers to them.
+
+- `TestAppGrab.cs` moves the content with the controllers. Squeeze a grip
+  or a trigger within 20 cm of a cube or the ball and it follows the
+  controller. A or X brings all the content to the wearer: its middle
+  under the head, turned the way the head looks, and as high as suits the
+  head's height, whatever the headset takes the floor to be. Move things
+  before pairing or one at a time after it; A or X after pairing moves
+  everything the phone is filming.
+- `TestAppWhere.cs` writes `content-<time>.jsonl` beside the take log, once
+  a second from the moment a phone has paired: every cube, the ball and the
+  head, in the frame of the package's room anchor, in Unity's axes (the
+  core's with z flipped). A take's video can then be checked against it:
+  where a cube should be in the phone's picture, and how far it is from the
+  lens.
 
 `TestAppMixed.Build` builds a second scene instead, for takes with a
 wearer: what a real mixed reality app has, made only of Meta's
@@ -297,6 +315,15 @@ app's start turns them on whatever the phone says. The package logs
 `distances on` and where it reads them. Then
 `core/build/onlooker_video_check <stream.olv> --distances` on the saved
 stream says what they are and whether they sit on the content.
+
+The wearer's place (PROTOCOL.md, "The wearer's place"): the package says
+where the wearer's head is with each picture when the phone asks. The
+stand-in phone asks with `--wearer`, and says how many places came, how
+many frames had theirs, and how far the head was. The package logs `the
+wearer's place: sent with each picture`. The stand-in headset answers a
+phone that asks with a head 1.5 m in front of the lens, so the Android
+app's people in front of content (apps/android/README.md) can be tried
+with nobody in a headset.
 
 The headset's drawn hands (PROTOCOL.md, `noh`): the package leaves them
 out of its pictures when the phone asks. The stand-in asks with
