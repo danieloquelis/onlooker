@@ -282,13 +282,13 @@ class Compositor {
 
     /**
      * The people mask for a kept image: its own, or the one of the image
-     * taken nearest to it, no more than PEOPLE_MASK_REACH key images away.
+     * taken nearest to it, no more than PEOPLE_MASK_HELD key images away.
      */
     private fun peopleFor(image: Kept): Kept? {
         if (image.masked) return image
         val times = kept.map { it.time }.filter { !it.isNaN() }.sorted()
-        val reach = usualStep(times) * (PEOPLE_MASK_REACH + 0.5)
-        return kept.filter { it.masked && !it.time.isNaN() && abs(it.time - image.time) <= reach }
+        val held = usualStep(times) * (PEOPLE_MASK_HELD + 0.5)
+        return kept.filter { it.masked && !it.time.isNaN() && abs(it.time - image.time) <= held }
             .minByOrNull { abs(it.time - image.time) }
     }
 
@@ -558,11 +558,16 @@ class Compositor {
         const val TURN_WORTH_UNDOING = 0.005
 
         /**
-         * A key image with no people mask of its own takes the mask of one
-         * this many key images away at most. Chosen: at 30 a second a
-         * swinging hand moves about 3 cm in one.
+         * A key image with no people mask of its own takes the mask of the
+         * nearest one that has, this many key images away at most. At 30 a
+         * second a swinging hand moves about 3 cm in one, so a far mask
+         * sits a little off; but a person shown with a mask a fifth of a
+         * second old is seen less than one who drops behind the content
+         * for a picture and comes back. Chosen: with a reach of 1, about
+         * one picture in ten found no mask on a Galaxy S24, and they came
+         * singly.
          */
-        const val PEOPLE_MASK_REACH = 1
+        const val PEOPLE_MASK_HELD = 6
 
         /** The time from one key image to the next, until three are kept to read it from. */
         const val KEY_IMAGE_SPACING = 1.0 / 30

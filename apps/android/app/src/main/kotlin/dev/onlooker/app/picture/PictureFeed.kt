@@ -55,6 +55,10 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
     // The newest wearer packets, each one's time and distance, until their
     // pictures are decoded. The feed's thread's own.
     private val wearerAt = ArrayDeque<Pair<Double, Float>>()
+    // The last picture whose packet put the head in front of the lens: its
+    // time and that distance (WEARER_HELD). The feed's thread's own.
+    private var heldAt = Double.NaN
+    private var heldMetres = 0f
 
     private val lock = Any()
     private val waiting = ArrayDeque<Picture>()
@@ -126,7 +130,13 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
                         // As the frame's own packet said.
                         picture.distances = it.distances
                         val stamp = it.timestamp
-                        picture.wearerMetres = wearerAt.firstOrNull { w -> abs(w.first - stamp) < WEARER_SAME }?.second ?: 0f
+                        val told = wearerAt.firstOrNull { w -> abs(w.first - stamp) < WEARER_SAME }?.second ?: 0f
+                        if (told > 0f) {
+                            heldAt = stamp
+                            heldMetres = told
+                        }
+                        // A picture with no distance of its own takes the last one, while that is fresh.
+                        picture.wearerMetres = if (told > 0f) told else if (abs(stamp - heldAt) <= WEARER_HELD) heldMetres else 0f
                         decoded.incrementAndGet()
                         synchronized(lock) {
                             waiting.addLast(picture)
@@ -171,6 +181,15 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
          * age"). Chosen: ten of those, and pictures are 33 ms apart.
          */
         private const val WEARER_SAME = 0.00001
+
+        /**
+         * A picture whose packet is missing, or puts the head behind the
+         * lens, takes the distance of the last picture that had one, if
+         * that picture is no older than this, seconds. Chosen: a walking
+         * wearer moves about 0.3 m in it, and without it the people drop
+         * behind the content for that picture.
+         */
+        private const val WEARER_HELD = 0.25
 
         /** How long the thread rests when the link has no packet, milliseconds. */
         private const val IDLE_MS = 2L
