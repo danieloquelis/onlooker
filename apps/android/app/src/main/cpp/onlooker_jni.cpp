@@ -103,7 +103,7 @@ JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkSetKey(JNIEnv*
 // first camera frame.
 JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkSetDetails(
     JNIEnv* env, jobject, jlong link, jstring model, jfloat qr_mm, jfloatArray lever, jfloatArray intr,
-    jboolean takes_sound, jboolean takes_depth, jboolean no_hands, jstring world) {
+    jboolean takes_sound, jboolean takes_depth, jboolean no_hands, jboolean takes_wearer, jstring world) {
     onlooker_phone_details d{};
     copy_text(env, model, d.model, sizeof d.model);
     copy_text(env, world, d.world, sizeof d.world);
@@ -116,6 +116,7 @@ JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkSetDetails(
     d.takes_sound = takes_sound;
     d.takes_depth = takes_depth;
     d.no_hands = no_hands;
+    d.takes_wearer = takes_wearer;
     return onlooker_phone_link_set_details(handle<onlooker_phone_link>(link), &d);
 }
 
@@ -183,6 +184,20 @@ JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkState(JNIEnv* 
 // ONLOOKER_NO_RESULT if the link has none. Otherwise `header` gets the
 // packet's kind, codec, width, height, payload size, distances and whether
 // it gave a frame, and `times` its timestamp and pose time.
+// The oldest wearer packet not yet taken (PROTOCOL.md, "The wearer's
+// place"). `out` (4 values) gets its timestamp and the head's x, y and z in
+// the camera's frame, metres.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_phoneLinkNextWearer(JNIEnv* env, jobject, jlong link,
+                                                                             jdoubleArray out) {
+    if (!out || env->GetArrayLength(out) < 4) return ONLOOKER_ERROR_ARGUMENT;
+    onlooker_wearer w{};
+    onlooker_status status = onlooker_phone_link_next_wearer(handle<onlooker_phone_link>(link), &w);
+    if (status != ONLOOKER_OK) return status;
+    const jdouble values[4] = {w.timestamp, w.head[0], w.head[1], w.head[2]};
+    env->SetDoubleArrayRegion(out, 0, 4, values);
+    return ONLOOKER_OK;
+}
+
 JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_decodeNextVideo(JNIEnv* env, jobject, jlong link,
                                                                          jlong decoder, jintArray header,
                                                                          jdoubleArray times) {
@@ -287,6 +302,17 @@ JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_pictureCorrection(JNIEn
     onlooker_status status = onlooker_picture_correction(lens, from, to, matrix);
     if (status == ONLOOKER_OK) env->SetFloatArrayRegion(out, 0, 9, matrix);
     return status;
+}
+
+// The rule of depth's numbers (onlooker_depth_rule_get): range, zero level,
+// far level, far slack, margin, ramp.
+JNIEXPORT jint JNICALL Java_dev_onlooker_app_core_Native_depthRule(JNIEnv* env, jobject, jfloatArray out) {
+    if (!out || env->GetArrayLength(out) != 6) return ONLOOKER_ERROR_ARGUMENT;
+    onlooker_depth_rule rule{};
+    onlooker_depth_rule_get(&rule);
+    const float numbers[6] = {rule.range, rule.zero_level, rule.far_level, rule.far_slack, rule.margin, rule.ramp};
+    env->SetFloatArrayRegion(out, 0, 6, numbers);
+    return ONLOOKER_OK;
 }
 
 // The stage the phone shows (onlooker_phone_stage_of) for the link as it

@@ -33,6 +33,7 @@ import dev.onlooker.app.core.PhoneLink
 import dev.onlooker.app.media.MediaItem
 import dev.onlooker.app.pairing.LocalAddress
 import dev.onlooker.app.pairing.PairingSession
+import dev.onlooker.app.picture.PeopleInFront
 import dev.onlooker.app.session.Kept
 import dev.onlooker.app.session.LiveSession
 import dev.onlooker.app.sound.SoundSources
@@ -138,6 +139,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         kept = Kept(this)
+        // A trial, before the session answers its first hello: people in
+        // front of content (README.md, "People in front of content").
+        PeopleInFront.set(intent.getStringExtra("people"))
         welcomed = kept.welcomed
         onboarded = kept.onboarded
         readPermissions()
@@ -526,6 +530,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 p.age * 1000, p.oldest * 1000,
             ) + "stage ${st?.stage} locks ${st?.link?.pairings} jumps ${s.jumps} shift %.0f mm; ".format(s.shift * 1000) +
             "recording ${st?.recording} dropped ${st?.dropped} sound ${st?.link?.soundPackets}")
+        if (PeopleInFront.on) Log.d(TAG, "people: masks ${p.masks}, key images without ${p.unmasked}; pictures with a mask " +
+            "${p.withPeople}, without ${p.withoutPeople}; head told ${s.pictures.wearers.get()} times, last %.2f m".format(
+                s.pictures.lastWearer,
+            ))
     }
 
     private companion object {

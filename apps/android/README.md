@@ -14,6 +14,7 @@ gradle/libs.versions.toml               the versions of the plugins and librarie
 app/
   build.gradle.kts                      the app: SDK levels, the NDK, the core's CMake build
   src/main/cpp/                         the core built from source, and its JNI wrapper
+  src/main/assets/                      the model that finds people (Google's selfie segmenter, Apache License 2.0)
   src/main/kotlin/dev/onlooker/app/
     core/OnlookerCore.kt                the core's version, and the JNI functions
     core/PhoneLink.kt                   the phone's side of the link
@@ -22,14 +23,15 @@ app/
     session/                            one run of the app: what it keeps, its state for the screen, the take log
     pairing/                            the key, the phone's address, the phone models, the poses
     tracking/                           the tracker (ARCore), the phone's clock, the hold while it stands still
-    picture/                            the headset's pictures: decoding them, and putting them over the camera's images
+    picture/                            the headset's pictures: decoding them, and putting them over the camera's images;
+                                        the people masks
     recording/                          the video file, and photos
     sound/                              the headset's sound and the microphone, placed and mixed for a file
     media/                              the photos and videos kept in the app
     ui/                                 the look (colours, typeface, glass, the tile) and each screen
   src/test/                             tests of the app's own rules, run on the computer
     check/                              the link check
-    experiment/                         the ARCore experiment
+    experiment/                         the ARCore experiment and the people-mask experiment
 ```
 
 ## Building
@@ -242,6 +244,7 @@ them. Each line goes to the file at once.
 | `pairAgain` | the person asks to pair again | |
 | `link` | the link's state changes | the headset's pairing, locks, world and drawing, and the link's counts |
 | `counts` | every 5 seconds | frames, tracking, key frames, poses sent, epoch, jumps, shift, pictures; whether the pose is held, how many holds have ended, and how far the tracker has wandered from the held pose, now and at most |
+| `people` | every 5 seconds, while people are put in front of content | masks made and key images that got none, pictures composed with a mask and without, how often the headset said where the head is, and the last distance |
 | `goodbye`, `returned` | the app goes to the back, comes to the front | |
 | `sound`, `microphone`, `microphoneFormat` | the sound choice, the microphone on or off, its format | |
 | `record`, `recordEnd` | a recording starts, ends | the file, the sound's format; dropped pictures and each source's breaks, silence, skipped and late samples |
@@ -255,7 +258,9 @@ There is no line for each picture.
 on the computer, without a phone: the tracker's jumps and summed
 corrections, the camera hint, closing the code after pairing again, the
 top bar's numbers, the take log's lines, the pairing screen's status
-line, the sound held before a recording and the rate conversion. What
+line, the sound held before a recording and the rate conversion, the
+start option for people in front of content and the head's distance from
+a wearer packet. What
 needs the camera, the encoder, the screen or the core is checked on a
 phone.
 
@@ -399,7 +404,77 @@ The code is in front until the headset's pings say it has an alignment made
 in the tracker's map. "Pair again" shows the code again; it goes when the
 headset's count of locks has gone up (PROTOCOL.md, `ping`).
 
-Not built: recording, photos, sound, people in front of content, depth.
+Not built: recording, photos, sound, depth. People in front of content is
+a trial, below.
+
+## People in front of content
+
+A trial, off unless the app is started so. The phone has no depth sensor,
+so it cannot tell how far a real thing is, as the iPhone does (PROTOCOL.md,
+"Distances"). It can find people in its image, and the headset knows where
+its wearer is. Together:
+
+- `picture/PersonSegmenter` finds the people in a camera image: MediaPipe's
+  image segmenter with Google's selfie model, on the graphics chip. The
+  image goes in upright at half size, 240 by 320.
+- `picture/PeopleMask` makes the mask of each key image on a thread of its
+  own. A key image that comes while the one before is being worked on gets
+  none; a picture for such an image takes the mask of the key image next to
+  it.
+- The phone asks the headset for the content's distances and for where its
+  wearer is (`dep` and `wr` in `info`).
+- `Compositor` shows the camera in place of the content wherever the mask
+  says person and the content there is farther than the person, by the
+  core's rule and its numbers (`onlooker_depth_rule_get`): nearer by more
+  than the margin, over the ramp. Content with no distance stays in front.
+- The person's distance is the wearer's head's, along the way the lens
+  looks, which the headset sends with each picture (PROTOCOL.md, "The
+  wearer's place"). Everyone the phone sees is taken to stand there, as a
+  flat sheet.
+
+```sh
+adb shell am start -S -n dev.onlooker.app/.MainActivity --es people head
+adb shell am start -S -n dev.onlooker.app/.MainActivity --es people 1.5
+```
+
+`head` uses the headset's distance and leaves a picture alone that came
+without one. A number of metres is used for such pictures instead: for a
+take with a headset app that does not send the head's place. Opened from
+the launcher, the app does none of this. The take log's `people` line says
+what happened.
+
+What it does not do:
+
+- A hand held out towards the phone is taken to be as far as the head, so
+  it goes behind content that is between the two.
+- Another person in the picture is taken to be as far as the wearer.
+- Content that is see-through has no distance in the frame, and stays in
+  front of everyone.
+
+### What it found on a Galaxy S24
+
+With a Quest 3, the plain test app, one room, one wearer.
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| Masks a second, in the app, pictures coming | 30 | | |
+| Key images that got no mask | 2 in 100 | | |
+| Head's distance along the floor, wearer on tape marks at 1.0, 1.5, 2.0 m | 1.00, 1.54 to 1.55, 1.98 to 2.06 m | within 10 cm | pass |
+| Cubes 1.19 and 1.29 m from the lens, wearer at 1.0 m: wearer in front | 6 stills of 6 | 9 in 10 | pass |
+| The same cubes, wearer at 2.0 m: cubes in front | 7 stills of 7 | 9 in 10 | pass |
+| Standing still: the cube changes sides | never, at one still a second | never | pass |
+
+- The marks for the last four rows were set before the take. The first two
+  rows are counts from the take log, with no mark.
+- The head's distance was read from the two devices' logs and the test
+  app's content log, not from the picture.
+- With the phone tilted 4.8 degrees down and the head 0.8 m above the
+  lens, the distance along the lens's look is 7 cm less than along the
+  floor. The phone uses the first, as the content's distances are measured.
+- The mask's edge trails a fast arm, and is ragged or missing when the
+  person is nearer than about half a metre or half out of the picture.
+- A cube level with the wearer was not tried, nor a hand held out, nor two
+  people.
 
 ### What it found on a Galaxy S24
 
@@ -642,3 +717,56 @@ Android 17, ARCore 1.58, indoors, one phone, three runs. Marks are in
   no depth sensor. Standing still, ARCore is sure of 6 in 100 of its raw
   depth; after the phone has moved, of about 40. ARCore gives no mask of
   people.
+
+## The people-mask experiment
+
+Can the phone find the person in its own camera image fast enough and well
+enough to put them in front of the headset's content? In numbers against
+pass marks written beforehand (`experiment/MaskMarks.kt`). ARCore's camera
+as the app sets it up; each camera image goes to the model
+(`picture/PersonSegmenter`) when the one before is done. The screen shows
+the camera with the mask over it and the figures, and a still of the screen
+is saved every three seconds beside the log: by turns the person tinted,
+and everything but the person covered.
+
+```sh
+adb shell am start -S -n dev.onlooker.app/.experiment.MaskExperimentActivity
+adb logcat -s OnlookerExperiment
+adb pull /sdcard/Android/data/dev.onlooker.app/files/experiment <out>/
+```
+
+Start options: `--es delegate cpu` runs the model on the processor,
+`--es stills off` saves none. The phone's screen must be on: the experiment
+stops while it is off.
+
+The lines: `start`, `masks` (how many masks the model gives, and their
+size), and `counts` every 5 s: camera frames and masks a second, one mask's
+time and its parts (the model's picture, the model, reading the mask out),
+a mask's age when it is ready, and the phone's thermal state.
+
+### What it found on a Galaxy S24
+
+Android 17, indoors, one run of 166 s on the graphics chip with stills on,
+a person moving in the picture. Each figure is the middle of the run's 33
+`counts` lines; the marks are in `experiment/MaskMarks.kt`.
+
+| What | Measured | Mark | |
+|---|---|---|---|
+| Camera frames a second | 30.0 | 29 | pass |
+| Masks a second | 27.3 | 29 | fail |
+| One mask, 95 in 100 under | 32 ms | 33 ms | pass |
+| A mask's age when ready, 95 in 100 under | 100 ms | 100 ms | at the mark |
+| Thermal state, the whole run | 0 | 1 at most | pass |
+
+- A mask is 240 by 320. Making one is the model's picture (6 ms), the
+  model (18 ms) and reading the mask out (2 ms).
+- The thread that makes the masks has the display's priority. At the
+  default, Android moves it to the slow cores after a few seconds and the
+  masks come about half as fast.
+- What spoils a mask, in the stills: a fast arm or leg (the mask is of an
+  older image than the one it is drawn over here), and a person nearer than
+  about half a metre. The whole-body mark was not counted still by still.
+- The processor in place of the graphics chip was not measured in a run
+  that was kept.
+- In the app, with a headset's pictures coming, the masks came at 30 a
+  second ("People in front of content").

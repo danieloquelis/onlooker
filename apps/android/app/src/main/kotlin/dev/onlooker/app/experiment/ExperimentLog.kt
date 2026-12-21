@@ -6,10 +6,10 @@ import java.io.File
 import java.io.Writer
 import java.util.Locale
 
-/** The experiment's log: one JSON line for each thing, to logcat (tag OnlookerExperiment) and a file. */
-class ExperimentLog(context: Context) {
+/** An experiment's log: one JSON line for each thing, to logcat (tag OnlookerExperiment) and a file named after the experiment. */
+class ExperimentLog(context: Context, name: String = "arcore") {
     val file: File = File(context.getExternalFilesDir(null), "experiment").apply { mkdirs() }
-        .let { File(it, "arcore-${System.currentTimeMillis()}.jsonl") }
+        .let { File(it, "$name-${System.currentTimeMillis()}.jsonl") }
     private val writer: Writer = file.bufferedWriter()
 
     @Synchronized

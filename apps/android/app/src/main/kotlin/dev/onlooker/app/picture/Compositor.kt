@@ -24,6 +24,12 @@ import kotlin.math.min
  *   the result, the picture moved first by as much as the phone turned
  *   since the pose it was drawn from.
  * - `showResult` and `showCamera` draw to the screen.
+ * - `mask` gives a kept image its people mask (PeopleMask). With
+ *   `peopleOn`, `compose` lets the camera show where the mask says person
+ *   and the picture's content is farther than the person, by the core's
+ *   rule of depth (PROTOCOL.md, "Distances"). The person's distance is the
+ *   one the headset sent with the picture (Picture.wearerMetres), or
+ *   `peopleMetres`.
  *
  * Everything here is in the camera texture's own coordinates, 0 to 1
  * across and down the camera image, so the screen's rotation only matters
@@ -48,7 +54,36 @@ class Compositor {
     class Kept internal constructor(internal val texture: Int, internal val buffer: Int) {
         internal var time = Double.NaN
         internal val rotation = FloatArray(4)
+        /** The people mask's texture, 0 until one is made, and whether it is this image's. */
+        internal var mask = 0
+        internal var masked = false
     }
+
+    /** People are shown in front of content that is farther than they are (PeopleInFront). */
+    var peopleOn = false
+
+    /**
+     * How far people are taken to stand from the lens, metres, in pictures
+     * the headset sends no distance of the wearer's with. 0: such pictures
+     * are composed without the mask.
+     */
+    var peopleMetres = 0f
+
+    /**
+     * While `peopleOn`: pictures composed with a people mask, and without
+     * one. Without: the person's distance was not known, the frame carried
+     * no distances, or no mask was made near the picture's key image.
+     */
+    var withPeople = 0L
+        private set
+    var withoutPeople = 0L
+        private set
+
+    // The core's rule of depth: range, zero level, far level, far slack, margin, ramp.
+    private val rule: FloatArray by lazy { OnlookerCore.depthRule() }
+    private val imageCorners = floats(FloatArray(8))
+    // From the camera texture's coordinates to the camera image's, column by column.
+    private val toImage = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
 
     private var width = 0
     private var height = 0
@@ -123,6 +158,14 @@ class Compositor {
             // Along the bottom edge the image's second coordinate changes
             // when the image lies on its side.
             turned = upright[0] == upright[2]
+            if (peopleOn) {
+                whole.position(0)
+                imageCorners.position(0)
+                frame.transformCoordinates2d(
+                    Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, whole, Coordinates2d.IMAGE_NORMALIZED, imageCorners,
+                )
+                textureToImage()
+            }
         }
     }
 
@@ -143,6 +186,7 @@ class Compositor {
         newest = (newest + 1) % kept.size
         val image = kept[newest]
         image.time = time
+        image.masked = false
         rotation.copyInto(image.rotation)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, image.buffer)
         GLES20.glViewport(0, 0, width, height)
@@ -169,9 +213,91 @@ class Compositor {
         return if (time > times.last()) Match.Wait else Match.None
     }
 
+    /**
+     * Works out `toImage` from the screen's corners, which `frame` has just
+     * given in both coordinates: the camera texture's (`screenAt`) and the
+     * camera image's (`imageCorners`). The people mask is made from the
+     * camera image, which is not the same part of the sensor as the
+     * texture, so a place in one is not the same place in the other. Both
+     * are 0 to 1 across and down, and the way between them is straight:
+     *
+     *     image = i + [c d] [a b]^-1 (texture - t)
+     *
+     * with t and i the first corner in each, a and b the texture's steps to
+     * the second and third corners, c and d the image's.
+     */
+    private fun textureToImage() {
+        val tx = screenAt.get(0)
+        val ty = screenAt.get(1)
+        val ax = screenAt.get(2) - tx
+        val ay = screenAt.get(3) - ty
+        val bx = screenAt.get(4) - tx
+        val by = screenAt.get(5) - ty
+        val ix = imageCorners.get(0)
+        val iy = imageCorners.get(1)
+        val cx = imageCorners.get(2) - ix
+        val cy = imageCorners.get(3) - iy
+        val dx = imageCorners.get(4) - ix
+        val dy = imageCorners.get(5) - iy
+        val det = ax * by - bx * ay
+        // The corners in a line: the last matrix stays.
+        if (abs(det) < 1e-9f) return
+        val m00 = (cx * by - dx * ay) / det
+        val m01 = (dx * ax - cx * bx) / det
+        val m10 = (cy * by - dy * ay) / det
+        val m11 = (dy * ax - cy * bx) / det
+        toImage[0] = m00
+        toImage[1] = m10
+        toImage[2] = 0f
+        toImage[3] = m01
+        toImage[4] = m11
+        toImage[5] = 0f
+        toImage[6] = ix - m00 * tx - m01 * ty
+        toImage[7] = iy - m10 * tx - m11 * ty
+        toImage[8] = 1f
+    }
+
+    /**
+     * Gives the key image taken at `time` its people mask, if that image
+     * is still kept: a mask can take longer than twelve key images.
+     */
+    fun mask(time: Double, mask: PersonSegmenter.Mask) {
+        val image = kept.firstOrNull { it.time == time } ?: return
+        if (image.mask == 0) {
+            val names = IntArray(1)
+            GLES20.glGenTextures(1, names, 0)
+            image.mask = names[0]
+            plain(image.mask)
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, image.mask)
+        // The mask's rows are as long as it is wide, whatever its width.
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        mask.bytes.position(0)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, mask.width, mask.height, 0,
+            GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, mask.bytes,
+        )
+        image.masked = true
+    }
+
+    /**
+     * The people mask for a kept image: its own, or the one of the image
+     * taken nearest to it, no more than PEOPLE_MASK_REACH key images away.
+     */
+    private fun peopleFor(image: Kept): Kept? {
+        if (image.masked) return image
+        val times = kept.map { it.time }.filter { !it.isNaN() }.sorted()
+        val reach = usualStep(times) * (PEOPLE_MASK_REACH + 0.5)
+        return kept.filter { it.masked && !it.time.isNaN() && abs(it.time - image.time) <= reach }
+            .minByOrNull { abs(it.time - image.time) }
+    }
+
     /** Forgets the key images and the turns: the tracker has started again. */
     fun forget() {
-        for (image in kept) image.time = Double.NaN
+        for (image in kept) {
+            image.time = Double.NaN
+            image.masked = false
+        }
         poseTimes.fill(Double.NaN)
     }
 
@@ -196,6 +322,29 @@ class Compositor {
         GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(composeProgram, "to_picture"), 1, false, matrix, 0)
         // Keeps a sample of one half a whole row away from the other half.
         GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "edge"), 1f / pictureHeight)
+        // The headset's word for the wearer's distance where it gives one, else the set one.
+        val personMetres = if (picture.wearerMetres > 0f) picture.wearerMetres else peopleMetres
+        val people = if (peopleOn && personMetres > 0f && picture.distances) peopleFor(match.image) else null
+        if (peopleOn) {
+            if (people != null) withPeople++ else withoutPeople++
+        }
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "people"), if (people != null) 1f else 0f)
+        if (people != null) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, people.mask)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(composeProgram, "mask"), 3)
+            GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(composeProgram, "to_image"), 1, false, toImage, 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "person_metres"), personMetres)
+            // The rule's numbers: metres a level, the level at 0 m, the last level that is a distance, margin, ramp.
+            val (range, zero, far, slack) = rule
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "metres_a_level"), range / (far - zero))
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "zero_level"), zero)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "last_level"), far - slack)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "margin"), rule[4])
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(composeProgram, "ramp"), rule[5])
+            // One distance stands for two by two pixels: each is read whole, not blended with its neighbour.
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(composeProgram, "distances"), pictureWidth / 2f, pictureHeight / 2f)
+        }
         quad(composeProgram, wholeAt)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
     }
@@ -313,6 +462,8 @@ class Compositor {
         if (old.isNotEmpty()) {
             GLES20.glDeleteFramebuffers(old.size, old.map { it.buffer }.toIntArray(), 0)
             GLES20.glDeleteTextures(old.size, old.map { it.texture }.toIntArray(), 0)
+            val masks = old.map { it.mask }.filter { it != 0 }.toIntArray()
+            if (masks.isNotEmpty()) GLES20.glDeleteTextures(masks.size, masks, 0)
         }
         width = newWidth
         height = newHeight
@@ -406,6 +557,13 @@ class Compositor {
          */
         const val TURN_WORTH_UNDOING = 0.005
 
+        /**
+         * A key image with no people mask of its own takes the mask of one
+         * this many key images away at most. Chosen: at 30 a second a
+         * swinging hand moves about 3 cm in one.
+         */
+        const val PEOPLE_MASK_REACH = 1
+
         /** The time from one key image to the next, until three are kept to read it from. */
         const val KEY_IMAGE_SPACING = 1.0 / 30
 
@@ -453,6 +611,16 @@ class Compositor {
             uniform sampler2D chroma;
             uniform mat3 to_picture;
             uniform float edge;
+            uniform float people;
+            uniform sampler2D mask;
+            uniform mat3 to_image;
+            uniform float person_metres;
+            uniform float metres_a_level;
+            uniform float zero_level;
+            uniform float last_level;
+            uniform float margin;
+            uniform float ramp;
+            uniform vec2 distances;
             varying vec2 at;
             vec3 to_linear(vec3 c) {
                 return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
@@ -466,6 +634,7 @@ class Compositor {
                 vec2 q = p.xy / p.z;
                 vec3 colour = vec3(0.0);
                 float alpha = 0.0;
+                float real = 0.0;
                 // Where the moved picture does not cover the image there is
                 // no content, and the camera shows.
                 if (p.z > 0.0 && q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) {
@@ -475,8 +644,45 @@ class Compositor {
                     vec2 c = (texture2D(chroma, colour_at).ra - 128.0 / 255.0) * (255.0 / 224.0);
                     colour = clamp(vec3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x), 0.0, 1.0);
                     alpha = clamp((texture2D(luma, alpha_at).r - 16.0 / 255.0) * (255.0 / 219.0), 0.0, 1.0);
+                    if (people > 0.5) {
+                        // How much of the camera shows in place of the
+                        // content, 0 to 1: the core's rule
+                        // (onlooker_real_in_front), the real thing being a
+                        // person at person_metres. 0 where the content has no
+                        // distance, else 0 until the person is nearer by the
+                        // margin, then up to 1 over the ramp.
+
+                        // The content's distance here, as a level. One level
+                        // stands for two by two pixels, so a place at the rim
+                        // of content can have alpha and yet read as far, and
+                        // the content would show as a line around the person:
+                        // the nearest of the place and its neighbours is
+                        // taken. Each is read at its middle, not blended.
+                        vec2 level_at = (floor(alpha_at * distances) + 0.5) / distances;
+                        float level = 255.0;
+                        for (int dy = -1; dy <= 1; dy++) {
+                            for (int dx = -1; dx <= 1; dx++) {
+                                vec2 near_at = level_at + vec2(float(dx), float(dy)) / distances;
+                                // Not over the middle of the frame into the colour half.
+                                near_at.y = max(near_at.y, 0.5 + 0.5 / distances.y);
+                                level = min(level, texture2D(chroma, near_at).r * 255.0);
+                            }
+                        }
+                        // The person here. The mask is of the camera image
+                        // made upright, a quarter turn clockwise: its x runs
+                        // against the image's y, its y along the image's x.
+                        // From unsure to sure over the middle fifth of the
+                        // model's sureness: chosen, for an edge that is
+                        // neither hard nor wide.
+                        vec2 image_at = (to_image * vec3(at, 1.0)).xy;
+                        float person = smoothstep(0.4, 0.6, texture2D(mask, vec2(1.0 - image_at.y, image_at.x)).r);
+                        float content = (level - zero_level) * metres_a_level;
+                        float nearer = clamp((content - person_metres - margin) / ramp, 0.0, 1.0);
+                        real = person * nearer * step(level, last_level);
+                    }
                 }
-                gl_FragColor = vec4(from_linear(to_linear(colour) + to_linear(behind) * (1.0 - alpha)), 1.0);
+                vec3 mixed = to_linear(colour) + to_linear(behind) * (1.0 - alpha);
+                gl_FragColor = vec4(from_linear(mix(mixed, to_linear(behind), real)), 1.0);
             }
         """
     }

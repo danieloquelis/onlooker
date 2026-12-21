@@ -12,6 +12,7 @@ import dev.onlooker.app.media.MediaItem
 import dev.onlooker.app.media.MediaLibrary
 import dev.onlooker.app.pairing.PairingSession
 import dev.onlooker.app.pairing.PhoneProfile
+import dev.onlooker.app.picture.PeopleInFront
 import dev.onlooker.app.recording.PhotoTaker
 import dev.onlooker.app.recording.PictureSink
 import dev.onlooker.app.recording.PictureSinks
@@ -305,6 +306,13 @@ class LiveSession(context: Context, private val kept: Kept) : AutoCloseable {
                 "held" to (pictureCounts?.holding ?: false), "releases" to (pictureCounts?.releases ?: 0),
                 "wanderMM" to (pictureCounts?.wander ?: 0f) * 1000f,
                 "wanderMostMM" to (pictureCounts?.wanderMost ?: 0f) * 1000f,
+            )
+            // The trial's counts (README.md, "People in front of content").
+            val p = pictureCounts
+            if (PeopleInFront.on && p != null && lastCounts.isFinite()) log?.writeAt(
+                "people", now, "masks" to p.masks, "unmasked" to p.unmasked, "withMask" to p.withPeople,
+                "withoutMask" to p.withoutPeople, "headTold" to pairing.pictures.wearers.get(),
+                "headMetres" to pairing.pictures.lastWearer,
             )
             lastCounts = now
         }

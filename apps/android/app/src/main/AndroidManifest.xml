@@ -36,6 +36,10 @@
             android:name=".experiment.ArCoreExperimentActivity"
             android:exported="true"
             android:screenOrientation="portrait" />
+        <activity
+            android:name=".experiment.MaskExperimentActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
 
         <!-- Sharing a photo or video hands the other app this one file to read. -->
         <provider

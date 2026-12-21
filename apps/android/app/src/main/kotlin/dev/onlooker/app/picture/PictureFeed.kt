@@ -4,6 +4,7 @@ import dev.onlooker.app.core.PhoneLink
 import dev.onlooker.app.core.VideoDecoder
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * One decoded picture from the headset, copied out of the decoder: the
@@ -16,6 +17,15 @@ class Picture(val width: Int, val height: Int) {
     var time = 0.0
     /** The time of the phone's pose it was drawn from; 0: not said. */
     var poseTime = 0.0
+    /** The frame carries its content's distances (PROTOCOL.md, "Distances"). */
+    var distances = false
+    /**
+     * How far the wearer's head is from the lens, along the way the lens
+     * looks, metres: measured as the content's distances are. 0: the
+     * headset did not say, or the head is not in front of the lens
+     * (PhoneLink.Wearer).
+     */
+    var wearerMetres = 0f
 }
 
 /**
@@ -38,6 +48,13 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
      */
     @Volatile var onSound: ((PhoneLink.Sound, ByteBuffer) -> Unit)? = null
     private val sound: ByteBuffer = ByteBuffer.allocateDirect(SOUND_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+    /** Wearer packets taken (PhoneLink.nextWearer), and the last one's distance along the lens's look, metres. */
+    val wearers = AtomicLong()
+    @Volatile var lastWearer = 0f
+    // The newest wearer packets, each one's time and distance, until their
+    // pictures are decoded. The feed's thread's own.
+    private val wearerAt = ArrayDeque<Pair<Double, Float>>()
 
     private val lock = Any()
     private val waiting = ArrayDeque<Picture>()
@@ -82,6 +99,15 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
                 onSound?.invoke(block, sound)
             }
             val packet = link.decodeNextVideo(decoder)
+            // After the packet, not before: a picture's place is on the
+            // connection before the picture, so it is there by now.
+            while (true) {
+                val wearer = link.nextWearer() ?: break
+                wearerAt.addLast(wearer.timestamp to wearer.metres)
+                if (wearerAt.size > WEARERS_HELD) wearerAt.removeFirst()
+                wearers.incrementAndGet()
+                lastWearer = wearer.metres
+            }
             if (packet == null) {
                 if (!heard) Thread.sleep(IDLE_MS)
                 continue
@@ -97,6 +123,10 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
                         // The decoder gives a packet's own frame back, so
                         // the pose time of the packet is this frame's.
                         picture.poseTime = if (it.timestamp == packet.timestamp) packet.poseTime else 0.0
+                        // As the frame's own packet said.
+                        picture.distances = it.distances
+                        val stamp = it.timestamp
+                        picture.wearerMetres = wearerAt.firstOrNull { w -> abs(w.first - stamp) < WEARER_SAME }?.second ?: 0f
                         decoded.incrementAndGet()
                         synchronized(lock) {
                             waiting.addLast(picture)
@@ -129,6 +159,18 @@ class PictureFeed(private val link: PhoneLink) : AutoCloseable {
          * bytes. A larger one is lost.
          */
         private const val SOUND_BYTES = 1 shl 16
+
+        /** Wearer packets kept for their pictures: two seconds of them, far longer than a picture takes to come. */
+        private const val WEARERS_HELD = 64
+
+        /**
+         * A wearer packet is a picture's if their times are this near,
+         * seconds. They are the same number on the headset; the picture's
+         * goes through the encoder in whole microseconds and comes back
+         * equal to within one (PROTOCOL.md, "The timestamp and the pose
+         * age"). Chosen: ten of those, and pictures are 33 ms apart.
+         */
+        private const val WEARER_SAME = 0.00001
 
         /** How long the thread rests when the link has no packet, milliseconds. */
         private const val IDLE_MS = 2L

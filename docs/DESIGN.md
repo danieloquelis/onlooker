@@ -897,6 +897,19 @@ Always.
 Where a real hand wins before a cube, the hand drawn on it is not shown:
 the picture is one layer. Content that writes no depth has no distance.
 
+### A phone with no depth sensor
+
+Such a phone can find people in its image but not how far they are. The
+headset knows where its wearer is, so a phone that asks is told (`wr` in
+its `info`; PROTOCOL.md, "The wearer's place"). With each picture it
+draws, the package works out where the app's main camera is in the frame
+of the phone's camera, from the same pose it draws the picture from, and
+hands it to the link (`ExtraView.SendWearer`), which sends it ahead of the
+picture. The phone takes its people to stand that far along the lens's
+look and applies the same rule. The Android app does this as a trial
+(apps/android/README.md, "People in front of content"); the iPhone app
+does not ask.
+
 ### The headset's drawn hands
 
 In the picture or not by the choice of the person filming, hidden unless

@@ -2,6 +2,7 @@ package dev.onlooker.app.pairing
 
 import android.os.Build
 import dev.onlooker.app.core.PhoneLink
+import dev.onlooker.app.picture.PeopleInFront
 import dev.onlooker.app.picture.PictureFeed
 import dev.onlooker.app.session.TakeLog
 import dev.onlooker.app.session.TrackerSteps
@@ -206,7 +207,8 @@ class PairingSession(val profile: PhoneProfile?, val key: String, private val lo
     // the first camera frame.
     private fun sendDetails() {
         if (profile != null) link.setDetails(
-            PhoneLink.Details(Build.MODEL, QR_MM, profile.leverMm, intr, takesSound = takesSound, world = world),
+            PhoneLink.Details(Build.MODEL, QR_MM, profile.leverMm, intr, takesSound = takesSound,
+                takesDepth = PeopleInFront.on, takesWearer = PeopleInFront.on, world = world),
         )
     }
 

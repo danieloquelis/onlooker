@@ -34,6 +34,14 @@ object OnlookerCore {
         return if (Native.pictureCorrection(intr, drawn, image, out) == OK) out else null
     }
 
+    /**
+     * The rule of depth's numbers, as the core has them (PROTOCOL.md,
+     * "Distances"; onlooker_depth_rule_get): metres the levels are laid
+     * over, the level at 0 m, the level for far or nothing, how close to
+     * that still reads as far, the margin and the ramp in metres.
+     */
+    fun depthRule(): FloatArray = FloatArray(6).also { check(Native.depthRule(it) == OK) }
+
     /** onlooker_status: what a call that gives a status returns. */
     const val OK = 0
     const val NO_RESULT = 1
@@ -50,8 +58,9 @@ internal object Native {
     external fun phoneLinkSetKey(link: Long, key: String): Int
     external fun phoneLinkSetDetails(
         link: Long, model: String, qrMm: Float, lever: FloatArray, intr: FloatArray?,
-        takesSound: Boolean, takesDepth: Boolean, noHands: Boolean, world: String,
+        takesSound: Boolean, takesDepth: Boolean, noHands: Boolean, takesWearer: Boolean, world: String,
     ): Int
+    external fun phoneLinkNextWearer(link: Long, out: DoubleArray): Int
     external fun phoneLinkSendPose(
         link: Long, pt: Double, position: FloatArray, rotation: FloatArray, state: Int, epoch: Int, key: Boolean,
     ): Int
@@ -67,6 +76,7 @@ internal object Native {
     external fun decoderNextFrame(decoder: Long, size: IntArray, timestamp: DoubleArray): Long
     external fun frameCopy(frame: Long, luma: java.nio.ByteBuffer, chroma: java.nio.ByteBuffer): Int
     external fun frameRelease(frame: Long)
+    external fun depthRule(out: FloatArray): Int
     external fun pictureCorrection(intr: FloatArray, drawn: FloatArray, image: FloatArray, out: FloatArray): Int
     external fun phoneLinkStage(link: Long, paired: Boolean, findingRoom: Boolean, pictures: Boolean, world: String): Int
     external fun phoneLinkLinedUp(link: Long, world: String): Boolean

@@ -22,6 +22,8 @@ class PhoneLink private constructor(private var handle: Long) : AutoCloseable {
         val takesSound: Boolean = false,
         val takesDepth: Boolean = false,
         val noHands: Boolean = false,
+        /** Asks the headset to say where its wearer is with each picture (nextWearer). */
+        val takesWearer: Boolean = false,
         /** The world id of the phone's map; empty: none sent. */
         val world: String = "",
     )
@@ -91,7 +93,7 @@ class PhoneLink private constructor(private var handle: Long) : AutoCloseable {
     /** Hellos are answered only once these are set. */
     fun setDetails(d: Details): Boolean =
         Native.phoneLinkSetDetails(
-            handle, d.model, d.qrMm, d.leverMm, d.intr, d.takesSound, d.takesDepth, d.noHands, d.world,
+            handle, d.model, d.qrMm, d.leverMm, d.intr, d.takesSound, d.takesDepth, d.noHands, d.takesWearer, d.world,
         ) == OnlookerCore.OK
 
     /** One camera frame's pose. False if no headset has said hello yet. */
@@ -118,6 +120,26 @@ class PhoneLink private constructor(private var handle: Long) : AutoCloseable {
         val texts = arrayOfNulls<String>(2)
         Native.phoneLinkState(handle, numbers, texts)
         return State(numbers, texts[0] ?: "", texts[1] ?: "")
+    }
+
+    /**
+     * Where the wearer's head is at `timestamp`, the timestamp of the
+     * picture it goes with (PROTOCOL.md, "The wearer's place"): in the
+     * frame of the phone's camera, metres. The lens looks along -z.
+     */
+    class Wearer(val timestamp: Double, val x: Float, val y: Float, val z: Float) {
+        /** The head's distance along the way the lens looks, as the content's distances are measured. */
+        val metres: Float get() = -z
+    }
+
+    /**
+     * The oldest wearer packet not yet taken, or null. A picture's is
+     * there once decodeNextVideo has given that picture's packet.
+     */
+    fun nextWearer(): Wearer? {
+        val out = DoubleArray(4)
+        if (Native.phoneLinkNextWearer(handle, out) != OnlookerCore.OK) return null
+        return Wearer(out[0], out[1].toFloat(), out[2].toFloat(), out[3].toFloat())
     }
 
     /**

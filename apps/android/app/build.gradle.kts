@@ -67,5 +67,7 @@ dependencies {
     implementation(libs.arcore)
     implementation(libs.zxing.core)
     implementation(libs.media3.muxer)
+    // The people masks (picture/PersonSegmenter.kt).
+    implementation(libs.mediapipe.tasks.vision)
     testImplementation(libs.junit)
 }

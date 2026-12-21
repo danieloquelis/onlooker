@@ -15,9 +15,12 @@ import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Coordinates2d
+import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import dev.onlooker.app.picture.Compositor
+import dev.onlooker.app.picture.PeopleInFront
+import dev.onlooker.app.picture.PeopleMask
 import dev.onlooker.app.picture.Picture
 import dev.onlooker.app.picture.PictureFeed
 import dev.onlooker.app.recording.PictureSink
@@ -82,6 +85,12 @@ class TrackerView(
         @Volatile var oldest = 0.0
         /** The camera texture's place for the camera image's top left corner. */
         @Volatile var topLeft: FloatArray? = null
+        /** While people are shown in front of content (PeopleInFront): masks made, and key images that got none. */
+        @Volatile var masks = 0L
+        @Volatile var unmasked = 0L
+        /** Pictures composed with a mask, and without one. */
+        @Volatile var withPeople = 0L
+        @Volatile var withoutPeople = 0L
         /** Standing still (StillHold): whether the pose is held, how many holds have ended, and how far the tracker has wandered from the held pose, metres. */
         @Volatile var holding = false
         @Volatile var releases = 0
@@ -115,6 +124,8 @@ class TrackerView(
     // and pause, which the main thread calls while that thread is stopped.
     private var session: Session? = null
     private var compositor: Compositor? = null
+    // The people masks, made once PeopleInFront is on.
+    private var people: PeopleMask? = null
     private var pictureAt = Double.NEGATIVE_INFINITY
     private var pictureWidth = DEFAULT_PICTURE_WIDTH
     private var installAsked = false
@@ -181,6 +192,8 @@ class TrackerView(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     fun close() {
+        people?.close()
+        people = null
         session?.close()
         session = null
     }
@@ -271,6 +284,7 @@ class TrackerView(
                 compositor.keep(f.time, f.rotation, f.intr, pictureWidth)
                 counts.keyImages++
             }
+            people(compositor, frame, f, key)
             val composed = compose(compositor, f)
             // No headset picture: the camera's own key image is the picture.
             if (!composed && key && PhoneClock.now() - pictureAt > PICTURE_TIMEOUT) {
@@ -293,6 +307,28 @@ class TrackerView(
         } catch (e: Exception) {
             problem = "The tracker stopped: ${e.message ?: e.javaClass.simpleName}"
         }
+    }
+
+    /**
+     * People in front of content (PeopleInFront): asks for the mask of each
+     * key image, and gives the compositor the masks that are ready. A mask
+     * is ready a frame or two after its image, before the headset's picture
+     * for that image has come.
+     */
+    private fun people(compositor: Compositor, frame: Frame, f: CameraFrame, key: Boolean) {
+        compositor.peopleOn = PeopleInFront.on
+        compositor.peopleMetres = PeopleInFront.metres
+        if (!PeopleInFront.on) return
+        val people = people ?: PeopleMask(activity).also { people = it }
+        if (key) people.ask(frame, f.time)
+        while (true) {
+            val made = people.take() ?: break
+            compositor.mask(made.time, made.mask)
+        }
+        counts.masks = people.made.get()
+        counts.unmasked = people.missed.get()
+        counts.withPeople = compositor.withPeople
+        counts.withoutPeople = compositor.withoutPeople
     }
 
     /**
